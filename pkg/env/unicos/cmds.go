@@ -233,7 +233,7 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 			return 1
 		}
 		usr, _ := e.LookupPersonaUser(name)
-		acct = account{name: usr.Name, uid: usr.UID, gid: usr.GID, group: usr.Group}
+		acct = account{name: usr.Name, uid: usr.UID, gid: usr.GID, acid: usr.GID, group: usr.Group}
 	}
 	pick := func(id int, label string) string {
 		if n {
@@ -415,24 +415,30 @@ type psFilter struct {
 }
 
 func (f *psFilter) match(pr *proc) bool {
-	switch {
-	case len(f.users) > 0:
-		uid := ""
-		if a, ok := lookupAccount(pr.user); ok {
-			uid = strconv.Itoa(a.uid)
+	if len(f.users) > 0 || len(f.pids) > 0 || len(f.jids) > 0 {
+		if len(f.users) > 0 {
+			uid := ""
+			if a, ok := lookupAccount(pr.user); ok {
+				uid = strconv.Itoa(a.uid)
+			}
+			if slices.Contains(f.users, pr.user) || slices.Contains(f.users, uid) {
+				return true
+			}
 		}
-		return slices.Contains(f.users, pr.user) || slices.Contains(f.users, uid)
-	case len(f.pids) > 0:
-		return slices.Contains(f.pids, strconv.Itoa(pr.pid))
-	case len(f.jids) > 0:
-		return slices.Contains(f.jids, strconv.Itoa(pr.jid))
-	case f.all:
-		return true
-	default:
-		// Without -e, ps lists the caller's processes on its terminal; a
-		// session with no terminal sees its own job instead.
-		return pr.user == f.user && (pr.tty == f.tty || f.tty == "" && pr.jid == f.jid)
+		if len(f.pids) > 0 && slices.Contains(f.pids, strconv.Itoa(pr.pid)) {
+			return true
+		}
+		if len(f.jids) > 0 && slices.Contains(f.jids, strconv.Itoa(pr.jid)) {
+			return true
+		}
+		return false
 	}
+	if f.all {
+		return true
+	}
+	// Without -e, ps lists the caller's processes on its terminal; a
+	// session with no terminal sees its own job instead.
+	return pr.user == f.user && (pr.tty == f.tty || f.tty == "" && pr.jid == f.jid)
 }
 
 // cmdPs is the UNICOS ps(1): System V options plus -j for job IDs. It has
@@ -800,6 +806,7 @@ func (e *Env) subnet() string {
 // the cloning route for the Ethernet and the ARP host routes it has made.
 func (e *Env) netstatRoutes(p *shell.Proc, numeric bool) {
 	gw := e.Config.Gateway
+	sub := e.subnet()
 	routes := []struct {
 		dst, numDst, gw, numGW, flags, ifname string
 		refs, use                             int
@@ -807,11 +814,11 @@ func (e *Env) netstatRoutes(p *shell.Proc, numeric bool) {
 		{"default", "default", "gw-atmos", gw, "UG", "en0", 4, 1877204},
 		{"loopback", "127", "localhost", "127.0.0.1", "UR", "lo0", 0, 0},
 		{"localhost", "127.0.0.1", "localhost", "127.0.0.1", "UH", "lo0", 6, 40112},
-		{"atmos-net/24", e.subnet() + "/24", "link#1", "link#1", "UC", "en0", 0, 0},
+		{"atmos-net/24", sub + "/24", "link#1", "link#1", "UC", "en0", 0, 0},
 		{"gw-atmos", gw, "0:0:c:7:ac:1", "0:0:c:7:ac:1", "UHL", "en0", 1, 211},
-		{"stratus", "10.62.8.5", "8:0:20:7a:3c:91", "8:0:20:7a:3c:91", "UHL", "en0", 2, 6402917},
-		{"koala", "10.62.8.31", "8:0:69:2:e1:5d", "8:0:69:2:e1:5d", "UHL", "en0", 1, 88410},
-		{"banff", "10.62.8.44", "8:0:69:7:4b:a2", "8:0:69:7:4b:a2", "UHL", "en0", 0, 1294},
+		{"stratus", sub + ".5", "8:0:20:7a:3c:91", "8:0:20:7a:3c:91", "UHL", "en0", 2, 6402917},
+		{"koala", sub + ".31", "8:0:69:2:e1:5d", "8:0:69:2:e1:5d", "UHL", "en0", 1, 88410},
+		{"banff", sub + ".44", "8:0:69:7:4b:a2", "8:0:69:7:4b:a2", "UHL", "en0", 0, 1294},
 	}
 	p.Printf("Routing tables\n%-16.16s %-18.18s %-6.6s  %6.6s%8.8s  %s\n", "Destination", "Gateway", "Flags", "Refs", "Use", "Interface")
 	for _, r := range routes {
@@ -863,21 +870,50 @@ func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdNslookup(_ context.Context, p *shell.Proc) int {
+	nsIP := e.subnet() + ".5"
+	nsName := "stratus." + e.Config.Domain
 	if len(p.Args) < 2 {
-		p.Printf("Default Server:  ns1.%s\nAddress:  %s\n\n> ", e.Config.Domain, e.Config.Gateway)
+		p.Printf("Default Server:  %s\nAddress:  %s\n\n> ", nsName, nsIP)
 		return 0
 	}
 	name := p.Args[len(p.Args)-1]
-	p.Printf("Server:  ns1.%s\nAddress:  %s\n\n", e.Config.Domain, e.Config.Gateway)
-	switch strings.TrimSuffix(strings.ToLower(name), ".") {
-	case "localhost", e.Config.Hostname, e.fqdn():
+	p.Printf("Server:  %s\nAddress:  %s\n\n", nsName, nsIP)
+	q := strings.TrimSuffix(strings.ToLower(name), ".")
+	qShort := strings.TrimSuffix(q, "."+strings.ToLower(e.Config.Domain))
+	sub := e.subnet()
+	switch qShort {
+	case "localhost", "loopback":
+		p.Printf("Name:    localhost\nAddress:  127.0.0.1\n\n")
+		return 0
+	case strings.ToLower(e.Config.Hostname), "cray", "j90":
 		p.Printf("Name:    %s\nAddress:  %s\n\n", e.fqdn(), e.Config.IPv4)
+		return 0
+	case "gw-atmos":
+		p.Printf("Name:    gw-atmos.%s\nAddress:  %s\n\n", e.Config.Domain, e.Config.Gateway)
+		return 0
+	case "stratus":
+		p.Printf("Name:    stratus.%s\nAddress:  %s.5\n\n", e.Config.Domain, sub)
+		return 0
+	case "oper1":
+		p.Printf("Name:    oper1.%s\nAddress:  %s.20\n\n", e.Config.Domain, sub)
+		return 0
+	case "koala":
+		p.Printf("Name:    koala.%s\nAddress:  %s.31\n\n", e.Config.Domain, sub)
+		return 0
+	case "banff":
+		p.Printf("Name:    banff.%s\nAddress:  %s.44\n\n", e.Config.Domain, sub)
+		return 0
+	case "jasper":
+		p.Printf("Name:    jasper.%s\nAddress:  %s.57\n\n", e.Config.Domain, sub)
+		return 0
+	case "nimbus":
+		p.Printf("Name:    nimbus.%s\nAddress:  %s.90\n\n", e.Config.Domain, sub)
 		return 0
 	}
 	if e.OnOutbound != nil {
 		e.OnOutbound("nslookup", p.Args[1:])
 	}
-	p.Printf("*** ns1.%s can't find %s: Non-existent host/domain\n", e.Config.Domain, name)
+	p.Printf("*** %s can't find %s: Non-existent host/domain\n", nsName, name)
 	return 1
 }
 

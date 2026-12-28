@@ -60,6 +60,7 @@ type transcriptBlock struct {
 type webShellView struct {
 	browserTheme
 	Location, Name, CVE string
+	PlainHTTP           bool
 	Rows                []transcriptBlock
 }
 
@@ -124,6 +125,7 @@ func webShell(sess *store.Session, blocks []transcriptBlock) *webShellView {
 	if strings.HasPrefix(sess.AuthMethod, "https") {
 		scheme = "https"
 	}
+	view.PlainHTTP = scheme == "http"
 	view.Location = scheme + "://" + host + "/"
 	if strings.HasPrefix(first.Path, "/") {
 		view.Location = scheme + "://" + host + first.Path

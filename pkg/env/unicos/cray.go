@@ -22,6 +22,7 @@ const (
 	nqsSpool   = "/usr/spool/nqs/private/requests"
 	nqsDeleted = "/usr/spool/nqs/private/deleted"
 	dmRecalled = "/usr/spool/dm/recalled"
+	dmMigrated = "/usr/spool/dm/migrated"
 	nextSeq    = 4126
 )
 
@@ -179,7 +180,7 @@ func (e *Env) cmdQstat(_ context.Context, p *shell.Proc) int {
 			rows = append(rows, r)
 		}
 		if len(rows) == 0 {
-			return 0
+			return 1
 		}
 	} else {
 		if !all && user == "" && p.Sh.FS.User != "root" {
@@ -637,7 +638,7 @@ func (e *Env) jaSummary(p *shell.Proc, abs string, enabled time.Time, commands i
 	acct, ok := lookupAccount(user)
 	if !ok {
 		usr, _ := e.LookupPersonaUser(user)
-		acct = account{name: user, uid: usr.UID, gid: usr.GID}
+		acct = account{name: user, uid: usr.UID, gid: usr.GID, acid: usr.GID}
 	}
 	start := enabled.In(zone)
 	now := time.Now().In(zone)
@@ -988,15 +989,40 @@ var dmfFiles = map[string]string{
 func dmState(fsys *vfs.FS, abs string) string {
 	state, ok := dmfFiles[abs]
 	if !ok {
-		return "REG"
+		state = "REG"
 	}
-	if state == "OFL" {
-		if data, err := rootView(fsys).ReadFileLimit(dmRecalled, 64<<10); err == nil &&
+	if fsys != nil {
+		root := rootView(fsys)
+		if data, err := root.ReadFileLimit(dmMigrated, 64<<10); err == nil &&
 			slices.Contains(strings.Split(string(data), "\n"), abs) {
-			return "DUL"
+			return "OFL"
+		}
+		if state == "OFL" {
+			if data, err := root.ReadFileLimit(dmRecalled, 64<<10); err == nil &&
+				slices.Contains(strings.Split(string(data), "\n"), abs) {
+				return "DUL"
+			}
 		}
 	}
 	return state
+}
+
+func removeLineFromFile(root *vfs.FS, filePath, target string) {
+	data, err := root.ReadFileLimit(filePath, 64<<10)
+	if err != nil {
+		return
+	}
+	var kept []string
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if line != "" && line != target {
+			kept = append(kept, line)
+		}
+	}
+	var out string
+	if len(kept) > 0 {
+		out = strings.Join(kept, "\n") + "\n"
+	}
+	_ = root.WriteFile(filePath, []byte(out), 0o644, false) //nolint:errcheck // best-effort DMF state update
 }
 
 // cmdDmget is dmget(1) and dmput(1): recall migrated files from tape, or
@@ -1029,8 +1055,16 @@ func cmdDmget(_ context.Context, p *shell.Proc) int {
 			rc = 1
 		case name == "dmget" && dmState(p.Sh.FS, abs) == "OFL":
 			root := rootView(p.Sh.FS)
+			removeLineFromFile(root, dmMigrated, abs)
 			if err := root.WriteFile(dmRecalled, []byte(abs+"\n"), 0o644, true); err != nil {
 				p.Errorf("%s: %s: recall failed: %v", name, f, err)
+				rc = 1
+			}
+		case name == "dmput" && dmState(p.Sh.FS, abs) != "OFL":
+			root := rootView(p.Sh.FS)
+			removeLineFromFile(root, dmRecalled, abs)
+			if err := root.WriteFile(dmMigrated, []byte(abs+"\n"), 0o644, true); err != nil {
+				p.Errorf("%s: %s: migration failed: %v", name, f, err)
 				rc = 1
 			}
 		default:

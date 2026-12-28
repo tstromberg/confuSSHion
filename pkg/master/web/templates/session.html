@@ -24,7 +24,7 @@
   {{$rows := .Transcript}}
   {{with $browser}}
   {{$rows = .Rows}}
-  <section class="navigator" data-browser="{{.Skin}}" aria-label="Recorded web shell in {{.Browser}}">
+  <section class="navigator" data-browser="{{.Skin}}" aria-label="Recorded web shell in {{.Browser}}{{with .Remote}} ({{.}}){{end}}" data-desktop="{{.Desktop}}" data-toolkit="{{.Toolkit}}">
     {{template "browser-chrome" .}}
     <div class="nav-document">
       <header class="shell-head">
@@ -110,7 +110,7 @@
   {{end}}
   {{if $browser}}
     </div>
-    {{if ne $browser.Skin "firefox"}}<div class="nav-status" aria-hidden="true">Document: Done</div>{{end}}
+    {{with $browser.Status}}<div class="nav-status" aria-hidden="true">{{.}}</div>{{end}}
   </section>
   {{end}}
 </div>
@@ -244,19 +244,34 @@
 {{/* The browser chrome is decorative. Captured addresses and commands are inert. */}}
 {{define "shell-title"}}{{if eq .Name "React2Shell"}}ReactShell spl0it{{else if .Name}}{{.Name}}{{else}}NullShell v1.3b{{end}}{{if .CVE}} <bdi>- {{.CVE}}</bdi>{{end}}{{end}}
 {{define "browser-chrome"}}
-  <div class="nav-chrome{{if .Tabs}} nav-tabbed{{end}}" aria-hidden="true">
+  <div class="nav-chrome{{if and (eq .Tabs "top") (or (eq .Skin "firefox") (eq .Skin "chromium") (eq .Skin "edge"))}} nav-integrated{{end}}" aria-hidden="true">
     <div class="nav-title">
-      <span class="nav-caption">{{if not .Tabs}}<span class="nav-page-title">{{template "shell-title" .}} · </span>{{end}}{{.Browser}}</span>
+      <span class="nav-window-menu">▾</span>
+      <span class="nav-caption">{{.Browser}}{{with .Remote}} · {{.}}{{end}}{{if and (not .Tabs) (ne .Skin "rio")}}<span class="nav-page-title"> · {{template "shell-title" .}}</span>{{end}}</span>
       <span class="nav-controls"><i>−</i><i>□</i><i>×</i></span>
     </div>
     {{if .Menu}}<div class="nav-menu">{{.Menu}}</div>{{end}}
-    {{if .Tabs}}<div class="nav-tabs"><span>{{template "shell-title" .}}</span></div>{{end}}
-    <div class="nav-actions">
-      <span><b>←</b><small>Back</small></span>
-      <span><b>→</b><small>Forward</small></span>
-      <span><b>↻</b><small>Reload</small></span>
-      <span><b>⌂</b><small>Home</small></span>
-    </div>
-    <div class="nav-address">{{if .Address}}<span>{{.Address}}</span>{{end}}<code>{{.Location}}</code></div>
+    {{if eq .Tabs "top"}}{{template "browser-tab" .}}{{end}}
+    {{if eq .Skin "rio"}}
+      <div class="nav-mothra"><span>{{template "shell-title" .}}</span><code>{{.Location}}</code><div class="nav-mothra-history"><span>History</span><span>{{template "shell-title" .}}</span></div><code class="nav-mothra-command">g<span> </span></code></div>
+    {{else}}
+      <div class="nav-navigation{{if .Inline}} nav-inline{{end}}">
+        {{if .Buttons}}<div class="nav-actions{{if .TextButtons}} nav-text-buttons{{end}}">
+          {{range .Buttons}}<span title="{{.Label}}"><b>{{.Icon}}</b><small>{{.Label}}</small></span>{{end}}
+          {{if .Badge}}<div class="nav-badge">{{.Badge}}</div>{{end}}
+        </div>{{end}}
+        <div class="nav-address">
+          {{with .Address}}<span>{{.}}</span>{{end}}
+          <code>{{if and .PlainHTTP (or (eq .Skin "firefox") (eq .Skin "chromium") (eq .Skin "edge"))}}<span class="nav-http-label" title="HTTP connection">i</span>{{end}}{{.Location}}</code>
+          {{with .Search}}<span class="nav-search">{{.}}</span>{{end}}
+          {{with .Extra}}<span class="nav-extra">{{.}}</span>{{end}}
+        </div>
+      </div>
+    {{end}}
+    {{if eq .Tabs "bottom"}}{{template "browser-tab" .}}{{end}}
   </div>
+{{end}}
+
+{{define "browser-tab"}}
+  <div class="nav-tabs"><span>{{template "shell-title" .}}</span><i>+</i></div>
 {{end}}

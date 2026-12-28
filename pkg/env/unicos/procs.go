@@ -117,10 +117,10 @@ func (r nqsRequest) memNow() int {
 func (r nqsRequest) timeLeft() int { return r.reqTim - int(r.cpuUsed().Seconds()) }
 
 // processes returns every process on the machine for p's session: the boot
-// daemons, Apache, the running batch jobs, and the caller's own shell and
-// the programs it started.
+// daemons, Apache, the currently running batch jobs (reflecting qdel -k),
+// and the caller's own shell and the programs it started.
 func (e *Env) processes(p *shell.Proc) []proc {
-	out := e.systemProcs()
+	out := e.systemProcsFor(activeRequests(p.Sh.FS))
 	user := p.Sh.FS.User
 	tty := "?"
 	if p.Sh.TTY != nil {
@@ -150,9 +150,13 @@ func (e *Env) processes(p *shell.Proc) []proc {
 	return out
 }
 
-// systemProcs returns the processes every session sees: the boot daemons,
-// Apache, and the running batch jobs.
+// systemProcs returns the processes every session sees at boot: the boot
+// daemons, Apache, and the running batch jobs.
 func (e *Env) systemProcs() []proc {
+	return e.systemProcsFor(requests)
+}
+
+func (e *Env) systemProcsFor(reqs []nqsRequest) []proc {
 	up := time.Since(e.BootTime)
 	var out []proc
 	for _, d := range daemons {
@@ -169,8 +173,8 @@ func (e *Env) systemProcs() []proc {
 			cpu: d.CPU, sz: 88 + i, state: 'S',
 		})
 	}
-	for i := range requests {
-		r := &requests[i]
+	for i := range reqs {
+		r := &reqs[i]
 		if !r.running() {
 			continue
 		}

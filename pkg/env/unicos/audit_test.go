@@ -431,3 +431,63 @@ func TestLogsAreChronological(t *testing.T) {
 		}
 	}
 }
+
+func TestUnicosConsistencyAuditFixes(t *testing.T) {
+	e := newEnv(t)
+	root := newSession(t, e, "root")
+
+	// 1. qdel -k on a running batch job removes its processes from ps and jstat.
+	if out := mustRun(t, root, "ps -ef"); !strings.Contains(out, "ccm3.x") {
+		t.Fatalf("expected ccm3.x before qdel -k")
+	}
+	mustRun(t, root, "qdel -k 4113.sn9417")
+	if out := mustRun(t, root, "ps -ef"); strings.Contains(out, "ccm3.x") {
+		t.Errorf("ps -ef still lists ccm3.x after qdel -k:\n%s", out)
+	}
+	if out := mustRun(t, root, "jstat"); strings.Contains(out, "ccm3.x") {
+		t.Errorf("jstat still lists ccm3.x after qdel -k:\n%s", out)
+	}
+
+	// 2. ps -u and -p are OR'd (System V union).
+	if out := mustRun(t, root, "ps -u nosuch -p 1"); !strings.Contains(out, "init") {
+		t.Errorf("ps -u nosuch -p 1 = %q, want PID 1 init", out)
+	}
+
+	// 3. qstat on non-existent request returns non-zero.
+	if _, errOut, rc := root.run("qstat 9999"); rc == 0 || !strings.Contains(errOut, "does not exist") {
+		t.Errorf("qstat 9999: rc=%d err=%q", rc, errOut)
+	}
+
+	// 4. Dynamic user gets acid=gid (not acid=0(root)) in id -a and ja -s.
+	guest := newSession(t, e, "visitor")
+	if out := mustRun(t, guest, "id -a"); out != "acid=1(other)\n" {
+		t.Errorf("visitor id -a = %q, want acid=1(other)", out)
+	}
+
+	// 5. dmput transitions DMF file back to (OFL) after dmget.
+	mr := newSession(t, e, "mrivera")
+	const dmfFile = "/dmf/mrivera/ccm3/t42_amip_1989-1998.tar"
+	mustRun(t, mr, "dmget "+dmfFile)
+	if out := mustRun(t, mr, "dmls -l "+dmfFile); !strings.Contains(out, "(DUL)") {
+		t.Fatalf("dmls after dmget = %q", out)
+	}
+	mustRun(t, mr, "dmput "+dmfFile)
+	if out := mustRun(t, mr, "dmls -l "+dmfFile); !strings.Contains(out, "(OFL)") {
+		t.Errorf("dmls after dmput = %q, want (OFL)", out)
+	}
+
+	// 6. nslookup resolves localhost to 127.0.0.1 and /etc/hosts peers consistently.
+	if out := mustRun(t, root, "nslookup localhost"); !strings.Contains(out, "127.0.0.1") {
+		t.Errorf("nslookup localhost = %q", out)
+	}
+	if out := mustRun(t, root, "nslookup stratus"); !strings.Contains(out, "10.62.8.5") {
+		t.Errorf("nslookup stratus = %q", out)
+	}
+
+	// 7. Startup hooks referenced in /etc/rc and /etc/config/daemons exist.
+	for _, p := range []string{"/etc/rc.pre", "/etc/rc.post", "/etc/newsys"} {
+		if _, err := root.sh.FS.Stat(p); err != nil {
+			t.Errorf("expected %s to exist: %v", p, err)
+		}
+	}
+}

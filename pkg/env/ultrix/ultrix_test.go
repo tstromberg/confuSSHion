@@ -289,3 +289,86 @@ func TestUltrixBourneShellVariants(t *testing.T) {
 		}
 	}
 }
+
+func TestUltrixConsistencyAuditFixes(t *testing.T) {
+	e, err := New(nil, Config{IPv4: "10.88.5.24", Gateway: "10.88.5.1"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	// 1. Daemon binaries referenced by ps, /etc/inetd.conf, and /etc/ttys exist on disk.
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "system"}
+	for _, bin := range []string{
+		"/etc/init", "/etc/update", "/etc/syslogd", "/etc/getty",
+		"/usr/etc/inetd", "/usr/etc/ftpd", "/usr/etc/telnetd",
+	} {
+		if _, err := fsys.Stat(bin); err != nil {
+			t.Errorf("expected daemon binary %s to exist: %v", bin, err)
+		}
+	}
+
+	// 2. Primary groups from /etc/group and per-user SHELL in InitialEnv.
+	if u, ok := e.LookupPersonaUser("operator"); !ok || u.Group != "operator" {
+		t.Errorf("operator user = %+v (ok=%v), want group operator", u, ok)
+	}
+	if u, ok := e.LookupPersonaUser("daemon"); !ok || u.Group != "daemon" {
+		t.Errorf("daemon user = %+v (ok=%v), want group daemon", u, ok)
+	}
+	if got := e.InitialEnv("dreed")["SHELL"]; got != "/bin/csh" {
+		t.Errorf("dreed SHELL = %q, want /bin/csh", got)
+	}
+
+	// 3. Custom IPv4 reflected in ifconfig broadcast and netstat -rn subnet; unknown iface fails.
+	var out, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/", e.InitialEnv("root"))
+	sh.Cmds = e.Commands()
+	sh.Stdout, sh.Stderr = &out, &errBuf
+	run := func(cmd string) (string, string, int) {
+		out.Reset()
+		errBuf.Reset()
+		rc := sh.RunCommand(t.Context(), cmd)
+		return out.String(), errBuf.String(), rc
+	}
+	if got, _, rc := run("ifconfig ln0"); rc != 0 || !strings.Contains(got, "broadcast 10.88.5.255") {
+		t.Errorf("ifconfig ln0 = %q (rc=%d), want broadcast 10.88.5.255", got, rc)
+	}
+	if _, errStr, rc := run("ifconfig eth0"); rc == 0 || !strings.Contains(errStr, "no such interface") {
+		t.Errorf("ifconfig eth0 = rc=%d err=%q", rc, errStr)
+	}
+	if got, _, rc := run("netstat -rn"); rc != 0 || !strings.Contains(got, "10.88.5 ") {
+		t.Errorf("netstat -rn = %q (rc=%d), want 10.88.5 subnet", got, rc)
+	}
+
+	// 4. df operands, sizer flags, setld subset filter, uerf EVENT TIME, dmesg real mem, route usage.
+	if got, _, rc := run("df /usr"); rc != 0 || strings.Contains(got, "/dev/rz0a") || !strings.Contains(got, "/dev/rz0g") {
+		t.Errorf("df /usr = %q (rc=%d)", got, rc)
+	}
+	if _, errStr, rc := run("df /no/such/path"); rc == 0 || !strings.Contains(errStr, "No such file or directory") {
+		t.Errorf("df /no/such/path = rc=%d err=%q", rc, errStr)
+	}
+	if got, _, rc := run("sizer -v"); rc != 0 || !strings.Contains(got, "ULTRIX V4.5") {
+		t.Errorf("sizer -v = %q (rc=%d)", got, rc)
+	}
+	if got, _, rc := run("setld -i UDTBASE450"); rc != 0 || !strings.Contains(got, "UDTBASE450") || strings.Contains(got, "UDTMAN450") {
+		t.Errorf("setld -i UDTBASE450 = %q (rc=%d)", got, rc)
+	}
+	if got, _, rc := run("uerf -r 300"); rc != 0 || !strings.Contains(got, "EVENT TIME") {
+		t.Errorf("uerf -r 300 = %q (rc=%d)", got, rc)
+	}
+	if got, _, rc := run("dmesg"); rc != 0 || !strings.Contains(got, "real mem  = 67108864") {
+		t.Errorf("dmesg = %q (rc=%d)", got, rc)
+	}
+	if _, errStr, rc := run("route"); rc == 0 || !strings.Contains(errStr, "usage: route") {
+		t.Errorf("bare route = rc=%d err=%q", rc, errStr)
+	}
+
+	// 5. ps shows -csh for dreed.
+	dreedFS := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "dreed", Group: "users"}
+	dreedSh := shell.New(dreedFS, 1205, "/usr/users/dreed", e.InitialEnv("dreed"))
+	dreedSh.Cmds = e.Commands()
+	dreedSh.Stdout, dreedSh.Stderr = &out, &errBuf
+	out.Reset()
+	errBuf.Reset()
+	if rc := dreedSh.RunCommand(t.Context(), "ps"); rc != 0 || !strings.Contains(out.String(), "-csh") {
+		t.Errorf("dreed ps = %q (rc=%d), want -csh", out.String(), rc)
+	}
+}

@@ -47,11 +47,11 @@ func TestHTTPConsole(t *testing.T) {
 		strings.Count(body, `class="shell-record"`) != 6 || strings.Count(body, "506 bytes captured") != 6 {
 		t.Fatal("expected one collapsed group preserving all six script captures")
 	}
-	if strings.Count(body, `class="navigator" data-browser="irix"`) != 1 || strings.Count(body, `<button type="button" disabled`) != 2 {
+	if strings.Count(body, `class="navigator" data-browser="netscape"`) != 1 || strings.Count(body, `<button type="button" disabled`) != 2 {
 		t.Fatal("expected one browser window with two inert command buttons")
 	}
 	const title = "ReactShell spl0it <bdi>- CVE-2025-55182</bdi>"
-	if !strings.Contains(body, title+" · </span>Netscape Navigator 4.0") ||
+	if !strings.Contains(body, `Netscape Navigator 4.8<span class="nav-page-title"> · `+title) ||
 		!strings.Contains(body, "<h2>"+title+"</h2>") {
 		t.Error("expected the exploit name and CVE in both visible titles")
 	}
@@ -59,7 +59,7 @@ func TestHTTPConsole(t *testing.T) {
 		t.Fatalf("expected three collapsed requests and one gap: %s", body)
 	}
 	for _, want := range []string{"HTTP 500", "HTTP 303", "note.txt", "echo hello", "&lt;hello&gt;", "+2.5s",
-		`<details class="http-long">`, long, "[exit 1]", `data-fmt="datetime-tz"`, "Netscape Navigator 4.0",
+		`<details class="http-long">`, long, "[exit 1]", `data-fmt="datetime-tz"`, "Netscape Navigator 4.8",
 		"https://example/app", "React2Shell", "Suspected CVE-2025-55182", "POST /app → HTTP 303 after 2s",
 		"guest@example", "Embedded JavaScript", "No shell output was recorded", "+2s", "53ms",
 		"93 B", "Internal Server Error", "&lt;b&gt;error&lt;/b&gt;"} {

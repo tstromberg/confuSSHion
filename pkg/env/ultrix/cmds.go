@@ -43,7 +43,7 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	reg(e.cmdUname, "/bin/uname")
 	reg(e.cmdHostname, "/bin/hostname")
-	reg(cmdUerf, "/usr/etc/uerf")
+	reg(e.cmdUerf, "/usr/etc/uerf")
 	reg(cmdSizer, "/etc/sizer")
 	reg(cmdSetld, "/etc/setld")
 	reg(cmdPstat, "/etc/pstat")
@@ -58,7 +58,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdW, "/usr/ucb/w")
 	reg(unixcmd.Who(e.host()), "/bin/who")
 	reg(e.cmdID, "/bin/id")
-	reg(cmdPs, "/bin/ps")
+	reg(e.cmdPs, "/bin/ps")
 	reg(cmdDf, "/bin/df")
 	reg(cmdMount, "/etc/mount")
 	reg(cmdUmount, "/etc/umount")
@@ -139,12 +139,13 @@ func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdUerf(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdUerf(_ context.Context, p *shell.Proc) int {
 	p.Printf("uerf version 4.2-011 (123)\n\n")
 	p.Printf("********************************* ENTRY     1. *********************************\n")
 	p.Printf("----- EVENT INFORMATION -----\n")
 	p.Printf("EVENT CLASS                             OPERATIONAL EVENT\n")
 	p.Printf("OS EVENT TYPE                  300.     SYSTEM STARTUP\n")
+	p.Printf("EVENT TIME                              %s\n", e.BootTime.Format("Mon Jan _2 15:04:05 2006"))
 	p.Printf("MESSAGE                                 ULTRIX V4.5 (Rev. 47) System #1\n")
 	p.Printf("                                        real mem  = 67108864\n")
 	p.Printf("                                        avail mem = 56844288\n")
@@ -157,22 +158,48 @@ func cmdUerf(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdSizer(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "-m") {
-		p.Printf("64\n")
-		return 0
+	for _, a := range p.Args[1:] {
+		switch a {
+		case "-m":
+			p.Printf("64\n")
+			return 0
+		case "-v":
+			p.Printf("ULTRIX V4.5 (Rev. 47)\n")
+			return 0
+		case "-r":
+			p.Printf("rz0a\n")
+			return 0
+		case "-b":
+			p.Printf("/vmunix\n")
+			return 0
+		}
 	}
 	p.Printf("cpu\t\t\"DS5000_300\"\n")
 	return 0
 }
 
 func cmdSetld(_ context.Context, p *shell.Proc) int {
+	subsets := []struct{ id, desc string }{
+		{"UDTBASE450", "Base System"},
+		{"UDTBIN450", "Additional Commands and Utilities"},
+		{"UDTINET450", "TCP/IP Networking Utilities"},
+		{"UDTDEV450", "Software Development Utilities"},
+		{"UDTMAN450", "Reference Pages"},
+	}
+	var want []string
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			want = append(want, a)
+		}
+	}
 	p.Printf("Subset          Status          Description\n")
 	p.Printf("------          ------          -----------\n")
-	p.Printf("UDTBASE450      installed       Base System\n")
-	p.Printf("UDTBIN450       installed       Additional Commands and Utilities\n")
-	p.Printf("UDTINET450      installed       TCP/IP Networking Utilities\n")
-	p.Printf("UDTDEV450       installed       Software Development Utilities\n")
-	p.Printf("UDTMAN450       installed       Reference Pages\n")
+	for _, s := range subsets {
+		if len(want) > 0 && !slices.Contains(want, s.id) {
+			continue
+		}
+		p.Printf("%-15s installed       %s\n", s.id, s.desc)
+	}
 	return 0
 }
 
@@ -191,9 +218,10 @@ func cmdPstat(_ context.Context, p *shell.Proc) int {
 		}
 	}
 	if showTables {
+		procCount := 5 + len(shell.ListProcs(p.Sh.FS)) + 3
 		p.Printf(" 42/128  files\n")
 		p.Printf(" 78/240  gnode\n")
-		p.Printf(" 18/96   processes\n")
+		p.Printf("%3d/96   processes\n", procCount)
 		p.Printf("12840/48128 swap\n")
 		if !showSwap {
 			return 0
@@ -409,7 +437,7 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 	})
 }
 
-func cmdPs(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	allProcs, allUsers, noTTY, userFmt, long := false, false, false, false, false
 	for _, arg := range p.Args[1:] {
 		clean := strings.TrimPrefix(arg, "-")
@@ -438,6 +466,10 @@ func cmdPs(_ context.Context, p *shell.Proc) int {
 	parents := map[int]int{42: 1, 84: 1, 112: 1, 140: 1, p.Sh.PID: p.Sh.PID - 1, p.PID: p.Sh.PID}
 	curUser := p.Sh.FS.User
 	sshdSessPID := max(p.Sh.PID-1, 141)
+	loginShell := "-sh"
+	if usr, ok := e.LookupPersonaUser(curUser); ok && usr.Shell != "" {
+		loginShell = "-" + path.Base(usr.Shell)
+	}
 	all := []uRow{
 		{"root", "?", "I", "0:04", "/etc/init -", 1, 412, 248, 0.4},
 		{"root", "?", "S", "0:12", "/etc/update", 42, 310, 184, 0.3},
@@ -453,7 +485,7 @@ func cmdPs(_ context.Context, p *shell.Proc) int {
 	}
 	all = append(all,
 		uRow{curUser, "?", "S", "0:00", "sshd: " + curUser + "@ttyp0", sshdSessPID, 1480, 880, 1.2},
-		uRow{curUser, "p0", "S", "0:00", "-sh", p.Sh.PID, 640, 380, 0.6},
+		uRow{curUser, "p0", "S", "0:00", loginShell, p.Sh.PID, 640, 380, 0.6},
 		uRow{curUser, "p0", "R", "0:00", strings.Join(p.Args, " "), p.PID, 420, 240, 0.4},
 	)
 	hasScope := allUsers || noTTY
@@ -497,8 +529,11 @@ func cmdPs(_ context.Context, p *shell.Proc) int {
 
 func cmdDf(_ context.Context, p *shell.Proc) int {
 	showInodes := false
-	for _, arg := range p.Args[1:] {
+	var operands []string
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
 		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			operands = append(operands, arg)
 			continue
 		}
 		for _, ch := range arg[1:] {
@@ -506,6 +541,9 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 			case 'i':
 				showInodes = true
 			case 't':
+				if i+1 < len(p.Args) {
+					i++
+				}
 			default:
 				// Authentic ULTRIX 4.5 df rejects GNU -h!
 				p.Errorf("df: illegal option -- %c\nusage: df [ -i ] [ -t type ] [ file | file_system ... ]", ch)
@@ -513,18 +551,44 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 			}
 		}
 	}
+	type dfRow struct {
+		dev, mount, plain, inodes string
+	}
+	rows := []dfRow{
+		{"/dev/rz0a", "/", "/dev/rz0a        31671   18420   10084    65%  /\n", "/dev/rz0a        31671   18420   10084    65%    2140   14244    13% /\n"},
+		{"/dev/rz0g", "/usr", "/dev/rz0g       324180  142810  148952    49%  /usr\n", "/dev/rz0g       324180  142810  148952    49%   18420  145420    11% /usr\n"},
+	}
+	var selected []dfRow
+	if len(operands) == 0 {
+		selected = rows
+	} else {
+		for _, op := range operands {
+			abs := p.Abs(op)
+			if _, err := p.Sh.FS.Stat(abs); err != nil {
+				p.Errorf("%s: No such file or directory", op)
+				return 1
+			}
+			if op == "/dev/rz0g" || abs == "/usr" || strings.HasPrefix(abs, "/usr/") {
+				selected = append(selected, rows[1])
+			} else {
+				selected = append(selected, rows[0])
+			}
+		}
+	}
 	if showInodes {
 		p.Printf("Filesystem      Total    kbytes  kbytes  %%     iused   ifree  %%iused\n")
 		p.Printf("node            kbytes   used    free    used  inodes  inodes inodes Mounted on\n")
-		p.Printf("/dev/rz0a        31671   18420   10084    65%%    2140   14244    13%% /\n")
-		p.Printf("/dev/rz0g       324180  142810  148952    49%%   18420  145420    11%% /usr\n")
+		for _, r := range selected {
+			p.Printf("%s", r.inodes)
+		}
 		return 0
 	}
 	// Classic two-line ULTRIX 4.5 df header.
 	p.Printf("Filesystem      Total    kbytes  kbytes  %%\n")
 	p.Printf("node            kbytes   used    free    used  Mounted on\n")
-	p.Printf("/dev/rz0a        31671   18420   10084    65%%  /\n")
-	p.Printf("/dev/rz0g       324180  142810  148952    49%%  /usr\n")
+	for _, r := range selected {
+		p.Printf("%s", r.plain)
+	}
 	return 0
 }
 
@@ -532,6 +596,14 @@ func cmdMount(_ context.Context, p *shell.Proc) int {
 	p.Printf("/dev/rz0a on / type ufs (rw)\n")
 	p.Printf("/dev/rz0g on /usr type ufs (rw)\n")
 	return 0
+}
+
+func (e *Env) subnetPrefix() string {
+	parts := strings.Split(e.Config.IPv4, ".")
+	if len(parts) == 4 {
+		return strings.Join(parts[:3], ".")
+	}
+	return "10.45.0"
 }
 
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
@@ -542,9 +614,13 @@ func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 			break
 		}
 	}
+	if target != "" && target != "ln0" && target != "lo0" {
+		p.Errorf("ifconfig: ioctl (SIOCGIFFLAGS): no such interface")
+		return 1
+	}
 	if target == "" || target == "ln0" {
 		p.Printf("ln0: flags=c63<UP,BROADCAST,NOTRAILERS,RUNNING,DYNPROTO,MULTICAST>\n"+
-			"\tinet %s netmask ffffff00 broadcast 10.45.0.255 ipmtu 1500\n", e.Config.IPv4)
+			"\tinet %s netmask ffffff00 broadcast %s.255 ipmtu 1500\n", e.Config.IPv4, e.subnetPrefix())
 	}
 	if target == "" || target == "lo0" {
 		p.Printf("lo0: flags=c49<UP,LOOPBACK,RUNNING,NOARP,DYNPROTO,MULTICAST>\n" +
@@ -554,6 +630,14 @@ func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) < 2 {
+		p.Errorf("usage: route [ -f ] [ -n ] [ cmd [ args ] ]")
+		return 1
+	}
+	if p.Sh.FS.User != "root" {
+		p.Errorf("route: must be super-user")
+		return 1
+	}
 	p.Printf("default %s UG ln0\n", e.Config.Gateway)
 	return 0
 }
@@ -565,7 +649,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 		}
 		p.Printf("Routing tables\nDestination      Gateway            Flags     Refs     Use  Interface\n")
 		p.Printf("default          %-18s UG           2    12480  ln0\n", e.Config.Gateway)
-		p.Printf("10.45.0          %-18s U            4     3120  ln0\n", e.Config.IPv4)
+		p.Printf("%-16s %-18s U            4     3120  ln0\n", e.subnetPrefix(), e.Config.IPv4)
 		p.Printf("127.0.0.1        127.0.0.1          UH           1      140  lo0\n")
 		return 0
 	}

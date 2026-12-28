@@ -132,15 +132,21 @@ func (e *Env) Prompt(user, _ string) string {
 // InitialEnv implements env.Persona.
 func (e *Env) InitialEnv(user string) map[string]string {
 	home := "/"
-	if usr, ok := e.LookupPersonaUser(user); ok && usr.Home != "" {
-		home = usr.Home
+	sh := "/bin/sh"
+	if usr, ok := e.LookupPersonaUser(user); ok {
+		if usr.Home != "" {
+			home = usr.Home
+		}
+		if usr.Shell != "" {
+			sh = usr.Shell
+		}
 	}
 	return map[string]string{
 		"HOME":    home,
 		"USER":    user,
 		"LOGNAME": user,
 		"PATH":    "/bin:/usr/bin:/usr/ucb:/etc:/usr/etc:/usr/local/bin:/usr/local/sbin",
-		"SHELL":   "/bin/sh",
+		"SHELL":   sh,
 		"TERM":    "vt220",
 	}
 }
@@ -306,9 +312,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/protocols", "ip\t0\tIP\nicmp\t1\tICMP\ntcp\t6\tTCP\nudp\t17\tUDP\n")
 	putFile("/etc/syslog.conf", "*.err;kern.debug\t/dev/console\n*.info\t\t\t/usr/adm/messages\n")
 	putFile("/usr/adm/messages", fmt.Sprintf("%s %s vmunix: ULTRIX V4.5 (Rev. 47) System #1\n"+
+		"%s %s vmunix: real mem  = 67108864\n"+
+		"%s %s vmunix: avail mem = 56844288\n"+
 		"%s %s vmunix: DECstation 5000/240 (KN03-AA), MIPS R3000A 40MHz\n"+
 		"%s %s vmunix: ln0 at ioasic0 ( %s )\n"+
 		"%s %s vmunix: asc0 at ioasic0, rz0 at asc0 target 0 (DEC RZ25)\n",
+		now.Format("Jan _2 15:04:05"), e.Config.Hostname,
+		now.Format("Jan _2 15:04:05"), e.Config.Hostname,
 		now.Format("Jan _2 15:04:05"), e.Config.Hostname,
 		now.Format("Jan _2 15:04:05"), e.Config.Hostname,
 		now.Format("Jan _2 15:04:05"), e.Config.Hostname, defaultMAC,
@@ -352,6 +362,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"ifconfig", "route", "mount", "umount", "swapon", "chpt", "rzdisk", "dmesg",
 		"setld", "sizer", "reboot", "halt", "shutdown", "chown", "pstat",
 		"adduser", "useradd", "usermod", "userdel", "groupadd",
+		"init", "update", "syslogd", "getty",
 	} {
 		putExec("/etc/" + name)
 	}
@@ -359,7 +370,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, name := range []string{"uptime", "w", "whoami", "logname", "groups", "which", "vmstat", "netstat", "ftp", "telnet", "crontab", "vi", "view"} {
 		putExec("/usr/ucb/" + name)
 	}
-	for _, name := range []string{"uerf"} {
+	for _, name := range []string{"uerf", "inetd", "ftpd", "telnetd"} {
 		putExec("/usr/etc/" + name)
 	}
 	putExec("/usr/etc/ping")
@@ -376,6 +387,20 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 }
 
 func parseUsers(nodes map[string]*vfs.Node) []env.User {
+	gidNames := map[int]string{32767: "nobody"}
+	if gn := nodes["/etc/group"]; gn != nil {
+		for line := range strings.SplitSeq(string(gn.Data), "\n") {
+			f := strings.Split(strings.TrimSpace(line), ":")
+			if len(f) < 3 {
+				continue
+			}
+			if gid, err := strconv.Atoi(f[2]); err == nil {
+				if _, exists := gidNames[gid]; !exists {
+					gidNames[gid] = f[0]
+				}
+			}
+		}
+	}
 	n := nodes["/etc/passwd"]
 	if n == nil {
 		return nil
@@ -391,9 +416,9 @@ func parseUsers(nodes map[string]*vfs.Node) []env.User {
 		if err1 != nil || err2 != nil {
 			continue
 		}
-		grp := "users"
-		if gid == 0 {
-			grp = "system"
+		grp := gidNames[gid]
+		if grp == "" {
+			grp = "users"
 		}
 		out = append(out, env.User{
 			Name: f[0], Group: grp, Home: f[5], Shell: f[6], UID: uid, GID: gid, Locked: f[1] == "*",
