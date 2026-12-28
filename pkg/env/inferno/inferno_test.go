@@ -171,6 +171,22 @@ func TestInteractive(t *testing.T) {
 	if !strings.Contains(out.String(), "sh: stdin: parse error: syntax error\n") || !strings.Contains(out.String(), "kept\n") || len(cmds) != 3 {
 		t.Errorf("dangling op swallowed next line: cmds=%q out=%q", cmds, out.String())
 	}
+
+	// Bare sh reads piped stdin when non-interactive, and spawns an interactive
+	// subshell when connected to the terminal (exit returns to the parent).
+	if pipedOut, pipedErr, code := run(t, e, fsys, "echo 'echo from-pipe' | sh"); code != 0 || pipedOut != "from-pipe\n" || pipedErr != "" {
+		t.Errorf("piped sh = %d %q %q, want 0 from-pipe", code, pipedOut, pipedErr)
+	}
+	in3 := strings.NewReader("sh\necho inner\nexit\necho outer\nexit\n")
+	out.Reset()
+	cmds = nil
+	e.RunInteractive(t.Context(), fsys, "/usr/inferno", struct {
+		io.Reader
+		io.Writer
+	}{in3, &out}, nil, func(cmd, _ string, _ int) { cmds = append(cmds, cmd) }, nil)
+	if !strings.Contains(out.String(), "inner\n") || !strings.Contains(out.String(), "outer\n") || len(cmds) != 5 {
+		t.Errorf("interactive subshell: cmds=%q out=%q", cmds, out.String())
+	}
 }
 
 func TestHost(t *testing.T) {

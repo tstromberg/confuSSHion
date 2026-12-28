@@ -44,7 +44,7 @@ func TestBusyBoxDispatchAndCommands(t *testing.T) {
 		},
 	}
 	SeedDevices(nodes, now, 3)
-	SeedSymlinks(nodes, now, []string{"sh", "ls", "uname", "hostname", "uptime", "free", "ps", "top", "pidof", "id", "who"}, []string{"reboot"})
+	SeedSymlinks(nodes, now, []string{"sh", "ls", "cat", "uname", "hostname", "uptime", "free", "ps", "top", "pidof", "id", "who"}, []string{"reboot"})
 
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
@@ -151,6 +151,25 @@ func TestBusyBoxDispatchAndCommands(t *testing.T) {
 	errBuf.Reset()
 	if code := sh.RunCommand(t.Context(), "ls /nope"); code != 1 || errBuf.String() != "ls: /nope: No such file or directory\n" {
 		t.Errorf("ls /nope => code=%d err=%q, want 1 + BusyBox format", code, errBuf.String())
+	}
+
+	// BusyBox cat reports EISDIR at read() time ("cat: read error: Is a directory")
+	// and BusyBox ash reports Permission denied (126) when executing a directory.
+	sh.Dialect = shell.DialectBusyBox
+	out.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "cat /bin"); code != 1 || errBuf.String() != "cat: read error: Is a directory\n" {
+		t.Errorf("cat /bin => code=%d err=%q, want 1 + BusyBox read error", code, errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "cat /nope"); code != 1 || errBuf.String() != "cat: can't open '/nope': No such file or directory\n" {
+		t.Errorf("cat /nope => code=%d err=%q, want 1 + BusyBox can't open", code, errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "./"); code != 126 || !strings.HasSuffix(errBuf.String(), "./: Permission denied\n") {
+		t.Errorf("./ => code=%d err=%q, want 126 + Permission denied", code, errBuf.String())
 	}
 
 	// BusyBox who omits rows without a PTY and prints 12-char TIME (no seconds) with a PTY.

@@ -98,6 +98,7 @@ func TestApplyPopulatesProcAndSys(t *testing.T) {
 		SelfComm:      "sh",
 		SelfCmdline:   "sh\x00",
 		SelfExe:       "/bin/busybox",
+		LibcPath:      "/lib/libuClibc-0.9.33.2.so",
 		Bits:          32,
 		DmesgRestrict: "0",
 		IPForward:     "1",
@@ -107,6 +108,9 @@ func TestApplyPopulatesProcAndSys(t *testing.T) {
 		ListenTCP: []ListenSocket{
 			{Port: 22},
 			{Port: 80},
+		},
+		Procs: []ProcEntry{
+			{PID: 412, PPID: 1, Comm: "dropbear", Cmdline: "/usr/sbin/dropbear\x00-p\x0022\x00", Exe: "/usr/sbin/dropbear"},
 		},
 		BlockDevices: []BlockDevice{
 			{Name: "mtdblock0", Size: 512, Rotational: 0},
@@ -124,6 +128,24 @@ func TestApplyPopulatesProcAndSys(t *testing.T) {
 	}
 	if len(exe) < 52 || string(exe[:4]) != "\x7fELF" {
 		t.Fatalf("invalid ELF from /proc/self/exe: len=%d", len(exe))
+	}
+	for _, tc := range []struct {
+		path string
+		want string
+	}{
+		{"/proc/1/maps", "/bin/busybox"},
+		{"/proc/412/maps", "/usr/sbin/dropbear"},
+	} {
+		data, err := fsys.ReadFile(tc.path)
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", tc.path, err)
+		}
+		if !strings.Contains(string(data), tc.want) || !strings.Contains(string(data), "/lib/libuClibc-0.9.33.2.so") {
+			t.Errorf("%s missing %q or libc:\n%s", tc.path, tc.want, data)
+		}
+	}
+	if _, err := fsys.Stat("/proc/2/maps"); err == nil {
+		t.Errorf("kernel thread /proc/2/maps should not be synthesized")
 	}
 	route, err := fsys.ReadFile("/proc/net/route")
 	if err != nil {

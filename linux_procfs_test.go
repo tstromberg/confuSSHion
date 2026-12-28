@@ -173,7 +173,7 @@ func verifyLinuxProcAndSys(t *testing.T, tc *linuxProcfsCase) {
 		"/proc/cpuinfo", "/proc/meminfo", "/proc/version", "/proc/uptime",
 		"/proc/loadavg", "/proc/mounts", "/proc/cmdline", "/proc/stat",
 		"/proc/filesystems", "/proc/partitions", "/proc/swaps", "/proc/modules",
-		"/proc/1/cmdline", "/proc/1/comm", "/proc/1/exe", "/proc/1/status", "/proc/1/environ",
+		"/proc/1/cmdline", "/proc/1/comm", "/proc/1/exe", "/proc/1/status", "/proc/1/environ", "/proc/1/maps",
 		"/proc/self/cmdline", "/proc/self/comm", "/proc/self/exe", "/proc/self/status", "/proc/self/environ",
 		"/proc/self/stat", "/proc/self/maps", "/proc/self/mounts",
 		"/proc/self/fd/0", "/proc/self/fd/1", "/proc/self/fd/2",

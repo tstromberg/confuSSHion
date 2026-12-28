@@ -145,7 +145,7 @@ type Spec struct {
 	SelfCmdline string // NUL-separated, e.g. "bash\x00"
 	SelfExe     string // symlink target for /proc/self/exe, e.g. "/bin/busybox" or "/usr/bin/bash"
 	SelfCgroup  string // optional /proc/self/cgroup (empty omits)
-	LibcPath    string // optional libc path for /proc/self/maps (e.g. "/lib/ld-musl-mipsel-sf.so.1")
+	LibcPath    string // optional libc path for /proc/self/maps and /proc/<pid>/maps (e.g. "/lib/ld-musl-mipsel-sf.so.1")
 
 	// Sysctl defaults (all optional; sensible Linux defaults used when empty).
 	DmesgRestrict    string // "0" or "1"
@@ -326,6 +326,15 @@ func (b *builder) applyProcPIDs(spec *Spec) {
 		b.ensureExec(spec.InitExe, spec.ELFHeader)
 		b.putSymlink("/proc/1/exe", spec.InitExe)
 	}
+	initExe := spec.InitExe
+	if initExe == "" {
+		if arg0, _, _ := strings.Cut(initCmd, "\x00"); strings.HasPrefix(arg0, "/") {
+			initExe = path.Clean(arg0)
+		} else {
+			initExe = "/sbin/init"
+		}
+	}
+	b.putIfMissing("/proc/1/maps", formatProcMaps(initExe, spec.LibcPath, spec.Bits), 0o444)
 
 	selfComm := defaultStr(spec.SelfComm, "sh")
 	selfCmd := defaultStr(spec.SelfCmdline, selfComm+"\x00")
@@ -447,6 +456,21 @@ func (b *builder) putProcEntry(p *ProcEntry, spec *Spec) {
 			Group: "root",
 			MTime: b.now,
 		}
+	}
+	if !isKernel {
+		mapsExe := exe
+		if mapsExe == "" {
+			for _, d := range []string{"/usr/bin", "/usr/sbin", "/bin", "/sbin"} {
+				if b.nodes[d+"/"+comm] != nil {
+					mapsExe = d + "/" + comm
+					break
+				}
+			}
+		}
+		if mapsExe == "" {
+			mapsExe = "/usr/bin/" + comm
+		}
+		b.putIfMissing(dir+"/maps", formatProcMaps(mapsExe, spec.LibcPath, spec.Bits), 0o444)
 	}
 }
 

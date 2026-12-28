@@ -1140,7 +1140,21 @@ func cmdSh(ctx context.Context, s *session, args []string, sio stdio) string {
 		status, _ := s.runFile(ctx, rest[0], rest[1:], sio) //nolint:errcheck // as above
 		return status
 	default:
-		return ""
+		if s.depth >= maxDepth {
+			return "stack overflow"
+		}
+		child := s.subSession()
+		if s.term != nil && sio.in == s.termIn {
+			if s.flushCmd != nil {
+				s.flushCmd()
+			}
+			status := child.interactiveLoop(ctx)
+			if child.eof {
+				s.exited = true
+			}
+			return status
+		}
+		return child.runStream(ctx, sio.in, sio)
 	}
 }
 

@@ -232,6 +232,9 @@ func runCat(p *shell.Proc, busyboxErr bool) int {
 		}
 		if err != nil {
 			switch {
+			case busyboxErr && errors.Is(err, vfs.ErrIsDir):
+				p.Errorf("cat: read error: Is a directory")
+				status = 1
 			case busyboxErr:
 				p.Errorf("cat: can't open '%s': %s", name, vfsErrMsg(err))
 				status = 1

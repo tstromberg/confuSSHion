@@ -462,14 +462,14 @@ func (s *Shell) notFound(f fds, name string, err error) int {
 		return s.ExecFailureStatus(127)
 	case errors.Is(err, vfs.ErrPerm):
 		switch s.Dialect {
-		case DialectBash, DialectDash, DialectAsh:
+		case DialectBash, DialectDash, DialectAsh, DialectBusyBox:
 			s.errorf(f.err, "%s: Permission denied", name)
 		default:
 			s.errorf(f.err, "%s: cannot execute", name)
 		}
 		return s.ExecFailureStatus(126)
 	case strings.Contains(name, "/") && errors.Is(err, vfs.ErrIsDir):
-		if s.Dialect == DialectDash || s.Dialect == DialectAsh {
+		if s.Dialect == DialectDash || s.Dialect == DialectAsh || s.Dialect == DialectBusyBox {
 			s.errorf(f.err, "%s: Permission denied", name)
 		} else {
 			s.errorf(f.err, "%s: %s", name, s.isDirText())

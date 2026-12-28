@@ -2,7 +2,11 @@ package vfs
 
 import (
 	"context"
+	"io/fs"
 	"math"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -109,5 +113,49 @@ func TestWorkloadOrphansAfterBatchLauncherDeath(t *testing.T) {
 		if len(after) != 1 || after[0].PID != ps[1].PID || after[0].PPID != ppid {
 			t.Fatalf("child lifecycle with retained parent ID %v: %+v", keep, after)
 		}
+	}
+}
+
+func TestWorkloadProcMaps(t *testing.T) {
+	now := time.Now()
+	base, err := NewBase(map[string]*Node{
+		"/":                {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: now},
+		"/proc":            {Mode: fs.ModeDir | 0o555, Owner: "root", Group: "root", MTime: now},
+		"/proc/self":       {Mode: fs.ModeDir | 0o555, Owner: "root", Group: "root", MTime: now},
+		"/proc/self/exe":   {Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root", MTime: now, Target: "/usr/bin/bash"},
+		"/proc/self/maps": {Mode: 0o444, Owner: "root", Group: "root", MTime: now, Data: []byte("55a4b8200000-55a4b8312000 r-xp 00000000 08:01 131074 /usr/bin/bash\n7f8c2a400000-7f8c2a5b8000 r-xp 00000000 08:01 262148 /usr/lib/x86_64-linux-gnu/libc.so.6\n")},
+		"/usr":            {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: now},
+		"/usr/bin":        {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: now},
+		"/usr/bin/render": {Mode: 0o755, Owner: "root", Group: "root", MTime: now},
+	})
+	if err != nil {
+		t.Fatalf("NewBase: %v", err)
+	}
+	w := NewWorkload(WorkloadSpec{User: "worker", Command: "/usr/bin/render", WorkerCPU: 50}, now)
+	over := NewOverlay(nil)
+	over.Workload = w
+	fsys := &FS{Base: base, Over: over, User: "root", Group: "root"}
+
+	ps, _, _ := w.Snapshot()
+	if len(ps) != 1 {
+		t.Fatalf("expected 1 workload proc, got %+v", ps)
+	}
+	pidDir := "/proc/" + strconv.Itoa(ps[0].PID)
+	kids, err := fsys.ReadDir(pidDir)
+	if err != nil {
+		t.Fatalf("ReadDir(%s): %v", pidDir, err)
+	}
+	if !slices.Contains(kids, "maps") {
+		t.Errorf("ReadDir(%s) = %v, want maps", pidDir, kids)
+	}
+	mapsData, err := fsys.ReadFile(pidDir + "/maps")
+	if err != nil {
+		t.Fatalf("ReadFile(%s/maps): %v", pidDir, err)
+	}
+	if !strings.Contains(string(mapsData), "/usr/bin/render") || !strings.Contains(string(mapsData), "libc.so.6") {
+		t.Errorf("unexpected workload maps:\n%s", mapsData)
+	}
+	if strings.Contains(string(mapsData), "/usr/bin/bash") {
+		t.Errorf("workload maps should not retain /usr/bin/bash:\n%s", mapsData)
 	}
 }

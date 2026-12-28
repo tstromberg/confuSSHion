@@ -249,6 +249,9 @@ func (f *FS) procExtraKids(p string) []string {
 	}
 	if _, active := f.findProcSelf(pid); !active && !f.isShellProcPID(pid) {
 		if _, ok := f.workloadProc(pid); ok && !hasRest && f.Base.nodes["/proc/"+seg] == nil {
+			if f.Base.nodes["/proc/self/maps"] != nil {
+				return []string{"cmdline", "comm", "exe", "maps", "stat", "status"}
+			}
 			return []string{"cmdline", "comm", "exe", "stat", "status"}
 		}
 		return nil
@@ -369,6 +372,12 @@ func (f *FS) workloadProcNode(w WorkloadProcess, name string, hasName bool) *Nod
 			Size:     int64(len(target)),
 			Internal: true,
 		}
+	case "maps":
+		base := f.Base.nodes["/proc/self/maps"]
+		if base == nil {
+			return nil
+		}
+		n.Data = patchProcMaps(base.Data, f.baseSelfExe(), f.workloadExePath(w))
 	case "status":
 		n.Data = fmt.Appendf(nil, "Name:\t%s\nState:\t%s (%s)\nTgid:\t%d\nPid:\t%d\nPPid:\t%d\nVmSize:\t%d kB\nVmRSS:\t%d kB\nThreads:\t%d\n",
 			comm, state, stateText, w.PID, w.PID, w.PPID, w.RSSKB*2, w.RSSKB, w.Threads)

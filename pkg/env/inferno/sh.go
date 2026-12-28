@@ -46,26 +46,77 @@ func (f failure) Error() string { return "fail:" + f.status }
 // errExit unwinds the shell for the exit builtin.
 var errExit = errors.New("exit")
 
+// termState holds the shared interactive terminal I/O and logging hooks for a
+// login shell and any interactive subshells spawned by sh(1).
+type termState struct {
+	reader  *env.LineReader
+	rw      io.ReadWriter
+	onStart func(string)
+	onCmd   func(string, string, int)
+}
+
 // session is one Inferno sh process: its variables, functions, loaded
 // builtin modules, and the namespace changes its commands made.
 type session struct {
-	login   time.Time // when the session began, as the host's utmp records it
-	env     *Env
-	fsys    *vfs.FS
-	fns     map[string]string
-	blocks  map[string][]*stmt
-	user    string
-	cwd     string
-	status  string
-	vars    []map[string][]string // scopes, outermost first
-	binds   []string              // ns lines added by bind and mount
-	loaded  []string              // builtin modules loaded, as load names them
-	pid     int
-	nextPID int
-	steps   int
-	depth   int
-	exited  bool
-	std     bool // std's builtins are loaded
+	login    time.Time // when the session began, as the host's utmp records it
+	env      *Env
+	fsys     *vfs.FS
+	fns      map[string]string
+	blocks   map[string][]*stmt
+	term     *termState
+	termIn   io.Reader
+	flushCmd func()
+	user     string
+	cwd      string
+	status   string
+	vars     []map[string][]string // scopes, outermost first
+	binds    []string              // ns lines added by bind and mount
+	loaded   []string              // builtin modules loaded, as load names them
+	pid      int
+	nextPID  int
+	steps    int
+	depth    int
+	exited   bool
+	eof      bool
+	std      bool // std's builtins are loaded
+}
+
+func (s *session) subSession() *session {
+	vars := make([]map[string][]string, len(s.vars))
+	for i, scope := range s.vars {
+		c := make(map[string][]string, len(scope))
+		for k, v := range scope {
+			c[k] = slices.Clone(v)
+		}
+		vars[i] = c
+	}
+	fns := make(map[string]string, len(s.fns))
+	for k, v := range s.fns {
+		fns[k] = v
+	}
+	blocks := make(map[string][]*stmt, len(s.blocks))
+	for k, v := range s.blocks {
+		blocks[k] = v
+	}
+	s.nextPID++
+	return &session{
+		login:   s.login,
+		env:     s.env,
+		fsys:    s.fsys,
+		fns:     fns,
+		blocks:  blocks,
+		term:    s.term,
+		termIn:  s.termIn,
+		user:    s.user,
+		cwd:     s.cwd,
+		vars:    vars,
+		binds:   slices.Clone(s.binds),
+		loaded:  slices.Clone(s.loaded),
+		pid:     s.nextPID,
+		nextPID: s.nextPID + 1,
+		depth:   s.depth + 1,
+		std:     s.std,
+	}
 }
 
 func wprint(w io.Writer, s string) {
@@ -122,9 +173,55 @@ func (e *Env) RunInteractive(
 	_ env.Fallback,
 ) int {
 	s := e.newSession(fsys, home)
-	reader := env.NewLineReader(rw)
+	s.term = &termState{
+		reader:  env.NewLineReader(rw),
+		rw:      rw,
+		onStart: onStart,
+		onCmd:   onCmd,
+	}
+	s.termIn = strings.NewReader("")
+	return exitCode(s.interactiveLoop(ctx))
+}
+
+func (s *session) interactiveLoop(ctx context.Context) string {
 	for !s.exited && ctx.Err() == nil {
-		wprint(rw, e.Prompt(fsys.User, s.cwd))
+		wprint(s.term.rw, s.env.Prompt(s.fsys.User, s.cwd))
+		text, err := readCommand(s.term.reader)
+		if strings.TrimSpace(text) == "" {
+			if err != nil {
+				s.eof = true
+				break
+			}
+			continue
+		}
+		if s.term.onStart != nil {
+			s.term.onStart(text)
+		}
+		var capBuf bytes.Buffer
+		mw := io.MultiWriter(s.term.rw, &capBuf)
+		flushed := false
+		s.flushCmd = func() {
+			if !flushed && s.term.onCmd != nil {
+				flushed = true
+				s.term.onCmd(text, capBuf.String(), 0)
+			}
+		}
+		status := s.runText(ctx, text, "stdin", stdio{in: s.termIn, out: mw, err: mw})
+		s.flushCmd = nil
+		if !flushed && s.term.onCmd != nil {
+			s.term.onCmd(text, capBuf.String(), exitCode(status))
+		}
+		if err != nil {
+			s.eof = true
+			break
+		}
+	}
+	return s.status
+}
+
+func (s *session) runStream(ctx context.Context, r io.Reader, sio stdio) string {
+	reader := env.NewLineReader(r)
+	for !s.exited && ctx.Err() == nil {
 		text, err := readCommand(reader)
 		if strings.TrimSpace(text) == "" {
 			if err != nil {
@@ -132,20 +229,12 @@ func (e *Env) RunInteractive(
 			}
 			continue
 		}
-		if onStart != nil {
-			onStart(text)
-		}
-		var capBuf bytes.Buffer
-		mw := io.MultiWriter(rw, &capBuf)
-		status := s.runText(ctx, text, "stdin", stdio{in: strings.NewReader(""), out: mw, err: mw})
-		if onCmd != nil {
-			onCmd(text, capBuf.String(), exitCode(status))
-		}
+		s.status = s.runText(ctx, text, "stdin", stdio{in: strings.NewReader(""), out: sio.out, err: sio.err})
 		if err != nil {
 			break
 		}
 	}
-	return exitCode(s.status)
+	return s.status
 }
 
 // readCommand reads a line, and the lines continuing it while its braces,
