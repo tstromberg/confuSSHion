@@ -1,6 +1,7 @@
 package multics
 
 import (
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"io/fs"
 	"path"
 	"strings"
@@ -37,10 +38,10 @@ func (t *tree) seg(p, owner, group string, mode fs.FileMode, when time.Time, bod
 // object adds an object segment (a compiled program or bound segment) with
 // a stable, realistic length and additional names for its entry points.
 func (t *tree) object(p string, lo, hi int64, names ...string) {
-	size := realisticSize(p, lo, hi) &^ 3
+	size := env.RealisticSize(p, lo, hi) &^ 3
 	t.nodes[p] = &vfs.Node{
 		Mode: 0o755, Owner: "Initializer", Group: "SysDaemon", MTime: t.when,
-		Source: paddedReader{size: size}, Size: size,
+		Source: &env.PaddedReader{Size: size}, Size: size,
 	}
 	t.names(p, "Initializer", "SysDaemon", names...)
 }
@@ -225,14 +226,14 @@ func (e *Env) systemControl(t *tree) {
 	} {
 		t.nodes[sc+"/"+s.name] = &vfs.Node{
 			Mode: s.mode, Owner: "Initializer", Group: "SysDaemon", MTime: when,
-			Source: paddedReader{size: s.size}, Size: s.size,
+			Source: &env.PaddedReader{Size: s.size}, Size: s.size,
 		}
 	}
 	t.dir(sc+"/pdt", "Initializer", "SysDaemon", 0o750)
 	for _, p := range []string{"SysAdmin", "SysDaemon", "CompSci", "Multics", "History", "Guest"} {
 		t.nodes[sc+"/pdt/"+p+".pdt"] = &vfs.Node{
 			Mode: 0o640, Owner: "Initializer", Group: "SysDaemon", MTime: when,
-			Source: paddedReader{size: 4096}, Size: 4096,
+			Source: &env.PaddedReader{Size: 4096}, Size: 4096,
 		}
 	}
 	t.dir(sc+"/as_logs", "Initializer", "SysDaemon", 0o750)

@@ -370,29 +370,7 @@ func cmdMount(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdUmount(_ context.Context, p *shell.Proc) int {
-	if p.Sh.FS.User != "root" {
-		p.Errorf("umount: must be superuser to unmount")
-		return 32
-	}
-	var target string
-	for _, a := range p.Args[1:] {
-		if !strings.HasPrefix(a, "-") {
-			target = a
-			break
-		}
-	}
-	if target == "" {
-		p.Errorf("umount: bad usage")
-		return 1
-	}
-	for _, m := range ubuntuMounts() {
-		if target == m.Mountpoint || target == m.Device {
-			p.Errorf("umount: %s: target is busy.", target)
-			return 32
-		}
-	}
-	p.Errorf("umount: %s: not mounted.", target)
-	return 32
+	return debianriscv.RunUmount(p, ubuntuMounts())
 }
 
 func cmdNvcc(_ context.Context, p *shell.Proc) int {

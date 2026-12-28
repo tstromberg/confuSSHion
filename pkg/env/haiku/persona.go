@@ -2,7 +2,7 @@ package haiku
 
 import (
 	"fmt"
-	"io"
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"io/fs"
 	"time"
 
@@ -160,7 +160,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 				Owner:  "user",
 				Group:  "root",
 				MTime:  now,
-				Source: &paddedReader{header: x86Stub, size: sz},
+				Source: &env.PaddedReader{Header: x86Stub, Size: sz},
 				Size:   sz,
 			}
 		}
@@ -184,7 +184,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 				Owner:  "user",
 				Group:  "root",
 				MTime:  now,
-				Source: &paddedReader{header: x86Stub, size: sz},
+				Source: &env.PaddedReader{Header: x86Stub, Size: sz},
 				Size:   sz,
 			}
 		}
@@ -229,30 +229,6 @@ func haikuToolSize(name string) int64 {
 		}
 		return 36864 + (h%32)*4096
 	}
-}
-
-type paddedReader struct {
-	header []byte
-	size   int64
-}
-
-func (r *paddedReader) ReadAt(p []byte, off int64) (int, error) {
-	if off >= r.size {
-		return 0, io.EOF
-	}
-	n := int(min(int64(len(p)), r.size-off))
-	for i := range n {
-		pos := off + int64(i)
-		if pos < int64(len(r.header)) {
-			p[i] = r.header[pos]
-		} else {
-			p[i] = 0
-		}
-	}
-	if off+int64(n) >= r.size {
-		return n, io.EOF
-	}
-	return n, nil
 }
 
 func ensureDir(nodes map[string]*vfs.Node, dir string, mode fs.FileMode, mtime time.Time) {

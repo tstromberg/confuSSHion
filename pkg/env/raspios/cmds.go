@@ -3,7 +3,6 @@ package raspios
 import (
 	"context"
 	"maps"
-	"slices"
 	"strings"
 	"time"
 
@@ -103,7 +102,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Uname(h), "/usr/bin/uname", "/bin/uname")
 	reg(unixcmd.Arch(h), "/usr/bin/arch", "/bin/arch")
 	reg(unixcmd.Hostname(h), "/usr/bin/hostname", "/bin/hostname")
-	reg(cmdHostid, "/usr/bin/hostid", "/bin/hostid")
+	reg(unixcmd.Hostid("a8c02a01"), "/usr/bin/hostid", "/bin/hostid")
 	reg(unixcmd.Nproc(h, cpuCores), "/usr/bin/nproc", "/bin/nproc")
 	reg(unixcmd.Lscpu(lscpuLines), "/usr/bin/lscpu", "/bin/lscpu")
 	reg(unixcmd.Lspci(pciDevices), "/usr/bin/lspci", "/bin/lspci")
@@ -118,7 +117,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/usr/bin/killall", "/bin/killall", "/usr/bin/pidof", "/bin/pidof", "/usr/sbin/pidof", "/sbin/pidof")
 	reg(unixcmd.W(h), "/usr/bin/w", "/bin/w")
 	reg(unixcmd.Who(h), "/usr/bin/who", "/bin/who")
-	reg(e.cmdLast, "/usr/bin/last", "/bin/last")
+	reg(unixcmd.SimpleLast(h, "pi", "pi", 5*time.Hour, 19*time.Minute), "/usr/bin/last", "/bin/last")
 	reg(solaris11.CmdLastlog, "/usr/bin/lastlog", "/bin/lastlog")
 	reg(e.cmdID, "/usr/bin/id", "/bin/id")
 
@@ -131,6 +130,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdSwapon, "/usr/sbin/swapon", "/sbin/swapon", "/usr/bin/swapon")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
+	reg(cmdUmount, "/usr/bin/umount", "/bin/umount")
 	reg(debianriscv.CmdLsmod, "/usr/sbin/lsmod", "/sbin/lsmod", "/usr/bin/lsmod", "/bin/lsmod")
 	reg(debianriscv.CmdModprobe, "/usr/sbin/modprobe", "/sbin/modprobe", "/usr/bin/modprobe")
 	reg(debianriscv.CmdSysctl, "/usr/sbin/sysctl", "/sbin/sysctl", "/usr/bin/sysctl")
@@ -145,9 +145,19 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdIwconfig, "/usr/sbin/iwconfig", "/sbin/iwconfig", "/usr/sbin/iw", "/sbin/iw")
 
 	// APT / Debian / containers / DB / Python.
-	reg(cmdApt, "/usr/bin/apt", "/bin/apt", "/usr/bin/apt-get", "/bin/apt-get")
-	reg(cmdAptCache, "/usr/bin/apt-cache", "/bin/apt-cache")
-	reg(cmdDpkg, "/usr/bin/dpkg", "/bin/dpkg")
+	aptCmd, aptCacheCmd, dpkgCmd := unixcmd.AptDpkg(unixcmd.AptConfig{
+		Arch: "arm64", Suite: "stable", DefaultPkg: "raspi-config",
+		RepoURL: "http://archive.raspberrypi.com/debian trixie/main arm64 Packages",
+		UpdateLines: []string{
+			"Hit:1 http://deb.debian.org/debian trixie InRelease",
+			"Hit:2 http://deb.debian.org/debian-security trixie-security InRelease",
+			"Hit:3 http://archive.raspberrypi.com/debian trixie InRelease",
+		},
+		Packages: raspiosPackages,
+	})
+	reg(aptCmd, "/usr/bin/apt", "/bin/apt", "/usr/bin/apt-get", "/bin/apt-get")
+	reg(aptCacheCmd, "/usr/bin/apt-cache", "/bin/apt-cache")
+	reg(dpkgCmd, "/usr/bin/dpkg", "/bin/dpkg")
 	reg(e.docker.Command(), "/usr/bin/docker", "/bin/docker")
 	reg(e.pg.PsqlCommand(e.Config.Hostname, e.Config.Hostname+"."+e.Config.Domain, e.Config.IPv4),
 		"/usr/bin/psql", "/bin/psql", "/usr/share/postgresql-common/pg_wrapper", e.pg.Bin+"/psql")
@@ -155,18 +165,22 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.NewPython3Cmd("3.13.5"), "/usr/bin/python3", "/usr/bin/python3.13", "/bin/python3")
 
 	// Networking & firewall.
-	listeners := []solaris11.PortListener{
+	listeners := append([]solaris11.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 712},
-	}
-	listeners = append(listeners, e.webListeners()...)
+	}, solaris11.WebPortListeners(e.webDaemons())...)
 	reg(solaris11.NewLsofCommand(listeners), "/usr/bin/lsof", "/usr/sbin/lsof", "/bin/lsof")
 	reg(solaris11.NewFuserCommand(listeners), "/usr/bin/fuser", "/usr/sbin/fuser", "/bin/fuser")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
 	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"),
 		"/usr/bin/traceroute", "/usr/sbin/traceroute", "/bin/traceroute", "/usr/bin/traceroute6")
+	_, _, ssCmd, netstatCmd := unixcmd.LinuxNet(unixcmd.LinuxNetConfig{
+		Iface: "eth0", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: defaultNetmask, Gateway: e.Config.Gateway,
+		Host: h, SSHDPID: 712, SessionComm: "sshd-session", Daemons: e.webDaemons,
+		SplitStack: func(d *webapp.Daemon) bool { return d.Comm == "postgres" || d.Comm == "redis-server" },
+	})
 	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")
-	reg(e.cmdSS, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")
-	reg(e.cmdNetstat, "/usr/bin/netstat", "/bin/netstat")
+	reg(ssCmd, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")
+	reg(netstatCmd, "/usr/bin/netstat", "/bin/netstat")
 	reg(e.cmdIfconfig, "/usr/sbin/ifconfig", "/sbin/ifconfig", "/usr/bin/ifconfig")
 	reg(debianriscv.CmdIptables,
 		"/usr/sbin/iptables", "/sbin/iptables", "/usr/bin/iptables",
@@ -188,7 +202,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		Vendor:       "Raspberry Pi Foundation",
 		Model:        hwModel,
 	}), "/usr/bin/hostnamectl", "/bin/hostnamectl")
-	reg(cmdTimedatectl, "/usr/bin/timedatectl", "/bin/timedatectl")
+	reg(debianriscv.NewTimedatectlCmd(time.UTC), "/usr/bin/timedatectl", "/bin/timedatectl")
 	reg(debianriscv.CmdLoginctl, "/usr/bin/loginctl", "/bin/loginctl")
 	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/sbin/sshd", "/usr/bin/sshd")
 	reg(solaris11.CmdCronStub, "/usr/sbin/cron", "/sbin/cron")
@@ -208,7 +222,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/sbin/groupadd", "/usr/sbin/groupdel", "/sbin/groupdel")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd", "/bin/gpasswd")
 	reg(unixcmd.Su(unixcmd.SuUtilLinux), "/usr/bin/su", "/bin/su")
-	reg(cmdSudo, "/usr/bin/sudo", "/bin/sudo")
+	reg(solaris11.NewSudoCommand("sudo"), "/usr/bin/sudo", "/bin/sudo")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""),
 		"/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff",
 		"/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
@@ -290,11 +304,6 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 		})
 	}
 	return append(procs, unixcmd.SessionProcs(p, 712, "sshd-session", 9840, 4820, 7210, 3180)...)
-}
-
-func cmdHostid(_ context.Context, p *shell.Proc) int {
-	p.Printf("a8c02a01\n")
-	return 0
 }
 
 func cmdVcgencmd(_ context.Context, p *shell.Proc) int {
@@ -478,26 +487,11 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {
-	p.Printf("/dev/mmcblk0p2 on / type ext4 (rw,noatime)\n")
-	p.Printf("/dev/mmcblk0p1 on /boot/firmware type vfat (rw,relatime)\n")
-	p.Printf("proc on /proc type proc (rw,nosuid,nodev,noexec,relatime)\n")
-	p.Printf("sysfs on /sys type sysfs (rw,nosuid,nodev,noexec,relatime)\n")
-	return 0
+	return debianriscv.RunMount(p, raspiosMounts())
 }
 
-func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
-	user := p.Sh.FS.User
-	if user == "" {
-		user = "pi"
-	}
-	now := time.Now().UTC()
-	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "192.168.1.2")
-	p.Printf("%-8s pts/0        %-16s %s   still logged in\n", user, e.host().From(p), p.Sh.Login.In(now.Location()).Format("Mon Jan _2 15:04"))
-	p.Printf("pi       pts/1        %-16s %s - %s  (00:19)\n",
-		jumpIP, now.Add(-5*time.Hour).Format("Mon Jan _2 15:04"), now.Add(-5*time.Hour+19*time.Minute).Format("15:04"))
-	p.Printf("reboot   system boot  %-16s %s   still running\n\nwtmp begins %s\n",
-		kernelRelease, e.BootTime.Format("Mon Jan _2 15:04"), e.BootTime.Format("Mon Jan _2 15:04:05 2006"))
-	return 0
+func cmdUmount(_ context.Context, p *shell.Proc) int {
+	return debianriscv.RunUmount(p, raspiosMounts())
 }
 
 func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
@@ -507,61 +501,18 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 	})
 }
 
-func cmdApt(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) >= 2 && p.Args[1] == "update" {
-		p.Printf("Hit:1 http://deb.debian.org/debian trixie InRelease\n" +
-			"Hit:2 http://deb.debian.org/debian-security trixie-security InRelease\n" +
-			"Hit:3 http://archive.raspberrypi.com/debian trixie InRelease\n" +
-			"All packages are up to date.\n")
-		return 0
-	}
-	if len(p.Args) >= 2 && p.Args[1] == "list" {
-		p.Printf("apache2/stable,now 2.4.65-2+deb13u1 arm64 [installed]\n" +
-			"docker-ce/trixie,now 5:28.5.1-1~debian.13~trixie arm64 [installed]\n" +
-			"gpiod/stable,now 2.2.1-2+deb13u1 arm64 [installed]\n" +
-			"i2c-tools/stable,now 4.4-2 arm64 [installed]\n" +
-			"openssh-server/stable-security,now 1:10.0p1-7+deb13u4 arm64 [installed]\n" +
-			"postgresql-17/stable,now 17.7-0+deb13u1 arm64 [installed]\n" +
-			"raspi-config/stable,now 20261026+2 all [installed]\n" +
-			"raspi-firmware/stable,now 1:1.20261202-1 all [installed]\n" +
-			"raspi-utils/stable,now 20261202-1 arm64 [installed]\n" +
-			"rpi-eeprom/stable,now 28.41-1 all [installed]\n")
-		return 0
-	}
-	p.Printf("Summary:\n  Upgrading: 0, Installing: 0, Removing: 0, Not Upgrading: 0\n")
-	return 0
-}
-
-func cmdAptCache(_ context.Context, p *shell.Proc) int {
-	pkg := "raspi-config"
-	if len(p.Args) >= 3 && p.Args[1] == "policy" {
-		pkg = p.Args[2]
-	}
-	p.Printf("%s:\n  Installed: 20261026+2\n  Candidate: 20261026+2\n  Version table:\n"+
-		" *** 20261026+2 500\n        500 http://archive.raspberrypi.com/debian trixie/main arm64 Packages\n"+
-		"        100 /var/lib/dpkg/status\n", pkg)
-	return 0
-}
-
-func cmdDpkg(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "--print-architecture") {
-		p.Printf("arm64\n")
-		return 0
-	}
-	p.Printf("Desired=Unknown/Install/Remove/Purge/Hold\n| Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend\n" +
-		"+++-==========================-=============================-============-===========================================\n" +
-		"ii  apache2                    2.4.65-2+deb13u1              arm64        Apache HTTP Server\n" +
-		"ii  docker-ce                  5:28.5.1-1~debian.13~trixie   arm64        Docker: the open-source application container engine\n" +
-		"ii  gpiod                      2.2.1-2+deb13u1               arm64        Tools for interacting with Linux GPIO character device\n" +
-		"ii  i2c-tools                  4.4-2                         arm64        heterogeneous set of I2C tools for Linux\n" +
-		"ii  openssh-server             1:10.0p1-7+deb13u4            arm64        secure shell (SSH) server, for secure access\n" +
-		"ii  postgresql-17              17.7-0+deb13u1                arm64        The World's Most Advanced Open Source Relational Database\n" +
-		"ii  python3                    3.13.5-1                      arm64        interactive high-level object-oriented language\n" +
-		"ii  raspi-config               20261026+2                    all          Raspberry Pi configuration tool\n" +
-		"ii  raspi-firmware             1:1.20261202-1                all          Raspberry Pi family GPU firmware and bootloaders\n" +
-		"ii  raspi-utils                20261202-1                    arm64        Raspberry Pi hardware utilities (vcgencmd, pinctrl)\n" +
-		"ii  rpi-eeprom                 28.41-1                       all          Raspberry Pi 4/5 boot EEPROM updater\n")
-	return 0
+var raspiosPackages = []unixcmd.DebPkg{
+	{Name: "apache2", Version: "2.4.65-2+deb13u1", Arch: "arm64", Desc: "Apache HTTP Server"},
+	{Name: "docker-ce", Version: "5:28.5.1-1~debian.13~trixie", Arch: "arm64", Desc: "Docker: the open-source application container engine"},
+	{Name: "gpiod", Version: "2.2.1-2+deb13u1", Arch: "arm64", Desc: "Tools for interacting with Linux GPIO character device"},
+	{Name: "i2c-tools", Version: "4.4-2", Arch: "arm64", Desc: "heterogeneous set of I2C tools for Linux"},
+	{Name: "openssh-server", Version: "1:10.0p1-7+deb13u4", Arch: "arm64", Desc: "secure shell (SSH) server, for secure access"},
+	{Name: "postgresql-17", Version: "17.7-0+deb13u1", Arch: "arm64", Desc: "The World's Most Advanced Open Source Relational Database"},
+	{Name: "python3", Version: "3.13.5-1", Arch: "arm64", Desc: "interactive high-level object-oriented language"},
+	{Name: "raspi-config", Version: "20261026+2", Arch: "all", Desc: "Raspberry Pi configuration tool"},
+	{Name: "raspi-firmware", Version: "1:1.20261202-1", Arch: "all", Desc: "Raspberry Pi family GPU firmware and bootloaders"},
+	{Name: "raspi-utils", Version: "20261202-1", Arch: "arm64", Desc: "Raspberry Pi hardware utilities (vcgencmd, pinctrl)"},
+	{Name: "rpi-eeprom", Version: "28.41-1", Arch: "all", Desc: "Raspberry Pi 4/5 boot EEPROM updater"},
 }
 
 func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
@@ -580,40 +531,6 @@ func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
-	p.Printf("Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n")
-	p.Printf("tcp   LISTEN 0      128    0.0.0.0:22         0.0.0.0:*         users:((\"sshd\",pid=712,fd=3))\n")
-	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
-	for i := range ls {
-		l := &ls[i]
-		addr, _, _ := listenAddr(&l.Daemon, l.Port)
-		peer := "0.0.0.0:*"
-		if strings.HasPrefix(addr, "*") {
-			peer = "*:*"
-		}
-		p.Printf("tcp   LISTEN 0      511    %-18s %-17s users:((\"%s\",pid=%d,fd=%d))\n",
-			addr, peer, l.Daemon.Comm, l.Daemon.PID, 20+i)
-	}
-	return 0
-}
-
-func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
-	p.Printf("Active Internet connections (servers and established)\n")
-	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
-	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      712/sshd\n")
-	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
-	for i := range ls {
-		l := &ls[i]
-		_, addr, proto := listenAddr(&l.Daemon, l.Port)
-		foreign := "0.0.0.0:*"
-		if proto == "tcp6" {
-			foreign = ":::*"
-		}
-		p.Printf("%s       0      0 %-23s %-23s LISTEN      %d/%s\n", proto, addr, foreign, l.Daemon.PID, l.Daemon.Comm)
-	}
-	return 0
-}
-
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 	p.Printf("eth0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n"+
 		"        inet %s  netmask %s  broadcast 192.168.1.255\n        ether %s  txqueuelen 1000  (Ethernet)\n\n",
@@ -623,19 +540,6 @@ func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdTimedatectl(_ context.Context, p *shell.Proc) int {
-	utc := time.Now().UTC()
-	p.Printf("               Local time: %s\n", utc.Format("Mon 2006-01-02 15:04:05 UTC"))
-	p.Printf("           Universal time: %s\n", utc.Format("Mon 2006-01-02 15:04:05 UTC"))
-	p.Printf("                 RTC time: %s\n", utc.Format("Mon 2006-01-02 15:04:05"))
-	p.Printf("                Time zone: Etc/UTC (UTC, +0000)\n")
-	p.Printf("System clock synchronized: yes\n")
-	p.Printf("              NTP service: active\n")
-	return 0
-}
-
 func (e *Env) cmdSystemctl(ctx context.Context, proc *shell.Proc) int {
 	return debianriscv.RunSystemctl(ctx, proc, e.Config.Hostname, e.Units)
 }
-
-func cmdSudo(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }

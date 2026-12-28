@@ -1644,7 +1644,7 @@ func (s *dclSession) cmdDirectory(verbQual string, args []string, stdout, stderr
 			owner = "SYSTEM"
 		}
 		if full {
-			fid := 100 + realisticSize(fullPath, 0, 8900)
+			fid := 100 + env.RealisticSize(fullPath)%8900
 			wprintf(stdout, "%-28s  File ID:  (%d,1,0)\r\n"+
 				"Size:           %d/%d         Owner:    [%s]\r\n"+
 				"Created:    %s\r\n"+

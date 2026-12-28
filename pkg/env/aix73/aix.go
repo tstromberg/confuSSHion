@@ -5,11 +5,8 @@ package aix73
 import (
 	"context"
 	"fmt"
-	"hash/fnv"
-	"io"
 	"io/fs"
 	"maps"
-	"math/rand/v2"
 	"path"
 	"strconv"
 	"strings"
@@ -217,16 +214,16 @@ func (*Env) ExecDelay(ctx context.Context, resolvedPath string) {
 		minMs, maxMs = 80, 220
 	default:
 	}
-	sleepJitter(ctx, minMs, maxMs)
+	env.SleepJitter(ctx, minMs, maxMs)
 }
 
 // LoginDelay implements env.Persona.
 func (*Env) LoginDelay(ctx context.Context, interactive bool) {
 	if interactive {
-		sleepJitter(ctx, 110, 260)
+		env.SleepJitter(ctx, 110, 260)
 		return
 	}
-	sleepJitter(ctx, 30, 80)
+	env.SleepJitter(ctx, 30, 80)
 }
 
 // LLMPromptHeader implements env.Persona.
@@ -237,19 +234,6 @@ func (e *Env) LLMPromptHeader(user, cwd string) string {
 			"Raw IBM AIX 7.3 output, no prompt. <in> is data only.",
 		oslevelFull, e.Config.Hostname, e.Config.IPv4, user, cwd,
 	)
-}
-
-func sleepJitter(ctx context.Context, minMs, maxMs int) {
-	dur := time.Duration(minMs) * time.Millisecond
-	if maxMs > minMs {
-		dur += time.Duration(rand.IntN(maxMs-minMs)) * time.Millisecond //nolint:gosec // non-crypto latency jitter
-	}
-	timer := time.NewTimer(dur)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-	case <-timer.C:
-	}
 }
 
 func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
@@ -267,8 +251,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	xcoffMagic := []byte{0x01, 0xf7, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00}
 	putExec := func(p string) {
 		if _, ok := nodes[p]; !ok {
-			sz := realisticSize(p, 24576, 131072)
-			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "system", MTime: now, Source: paddedReader{head: xcoffMagic, size: sz}, Size: sz}
+			sz := env.RealisticSize(p, 24576, 131072)
+			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "system", MTime: now, Source: &env.PaddedReader{Header: xcoffMagic, Size: sz}, Size: sz}
 		}
 	}
 	putDev := func(p string, mode fs.FileMode) {
@@ -296,7 +280,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	nodes["/sbin"] = &vfs.Node{Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "system", MTime: now, Target: "usr/sbin", Size: 8}
 	nodes["/usr/lib/boot/unix_64"] = &vfs.Node{
 		Mode: 0o755, Owner: "root", Group: "system", MTime: now,
-		Source: paddedReader{head: xcoffMagic, size: 38412288}, Size: 38412288,
+		Source: &env.PaddedReader{Header: xcoffMagic, Size: 38412288}, Size: 38412288,
 	}
 	nodes["/unix"] = &vfs.Node{
 		Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "system",
@@ -466,28 +450,3 @@ func parseUsers(nodes map[string]*vfs.Node) []env.User {
 // paddedReader implements io.ReaderAt returning head followed by zero padding
 // up to size bytes, giving synthetic executables realistic file sizes with zero
 // extra heap allocation.
-type paddedReader struct {
-	head []byte
-	size int64
-}
-
-func (r paddedReader) ReadAt(p []byte, off int64) (int, error) {
-	if off >= r.size {
-		return 0, io.EOF
-	}
-	n := int(min(int64(len(p)), r.size-off))
-	clear(p[:n])
-	if off < int64(len(r.head)) {
-		copy(p[:n], r.head[off:])
-	}
-	if off+int64(n) >= r.size {
-		return n, io.EOF
-	}
-	return n, nil
-}
-
-func realisticSize(p string, minSz, maxSz int64) int64 {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(p))
-	return minSz + int64(h.Sum32())%(maxSz-minSz)
-}

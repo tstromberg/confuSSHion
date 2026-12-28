@@ -764,6 +764,13 @@ func isSignalFlag(s string) bool {
 
 const doasUsage = "usage: doas [-Lns] [-C config] [-u user] command [args]"
 
+// NewSudoCommand returns a shell.Command that invokes RunSudo with progName.
+func NewSudoCommand(progName string) shell.Command {
+	return func(ctx context.Context, p *shell.Proc) int {
+		return RunSudo(ctx, p, progName)
+	}
+}
+
 // RunSudo implements sudo/doas/pfexec command dispatch for root sessions and
 // realistic auth denial for non-root sessions, preserving argument quoting.
 func RunSudo(ctx context.Context, p *shell.Proc, progName string) int {

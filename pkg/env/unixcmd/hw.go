@@ -97,8 +97,8 @@ func pciIDMatch(devID, filter string) bool {
 
 // DMI is the SMBIOS system information dmidecode(8) reports.
 type DMI struct {
-	Version          string   // dmidecode's own version, "3.7"
-	SMBIOSVersion    string   // e.g. "3.7.0"; omitted if empty
+	Version          string // dmidecode's own version, "3.7"
+	SMBIOSVersion    string // e.g. "3.7.0"; omitted if empty
 	Manufacturer     string
 	Product          string
 	Extra            []string // further "Key: value" System Information lines

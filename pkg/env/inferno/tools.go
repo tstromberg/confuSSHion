@@ -2,6 +2,7 @@ package inferno
 
 import (
 	"context"
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"io/fs"
 	"path"
 	"slices"
@@ -180,7 +181,7 @@ func cmdPing(ctx context.Context, s *session, args []string, sio stdio) string {
 	s.env.notifyOutbound(args[0], args[1:])
 	dest := args[len(args)-1]
 	wprintf(sio.out, "sending 32 64 byte messages 1000 ms apart\n")
-	sleepJitter(ctx, 1200, 1800)
+	env.SleepJitter(ctx, 1200, 1800)
 	wprintf(sio.err, "ping: no replies from %s\n", dest)
 	return "lost"
 }

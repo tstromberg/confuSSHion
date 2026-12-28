@@ -2,13 +2,11 @@ package almalinux
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
@@ -329,42 +327,6 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 		[]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()})
 	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })
 	return ds
-}
-
-func (e *Env) webListeners() []solaris11.PortListener {
-	var out []solaris11.PortListener
-	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), nil))
-	for i := range ls {
-		l := &ls[i]
-		out = append(out, solaris11.PortListener{
-			Command: l.Daemon.Comm, User: l.Daemon.User, Proto: "TCP",
-			Addr: "*:" + strconv.Itoa(l.Port), Port: l.Port, PID: l.Daemon.PID,
-		})
-	}
-	return out
-}
-
-func listenAddr(d *webapp.Daemon, port int) (ss, netstat, proto string) {
-	if (d.Comm == "java" && (port == metabase.HTTPPort || port == metabase.HTTPSPort)) ||
-		d.Comm == "postmaster" {
-		return "0.0.0.0:" + strconv.Itoa(port), "0.0.0.0:" + strconv.Itoa(port), "tcp "
-	}
-	return "*:" + strconv.Itoa(port), ":::" + strconv.Itoa(port), "tcp6"
-}
-
-func backlog(d *webapp.Daemon, port int) int {
-	switch {
-	case d.Comm == "java" && (port == kestra.Port || port == kestra.ManagementPort):
-		return 4096
-	case d.Comm == "java":
-		return 50
-	case d.Comm == "dockerd":
-		return 4096
-	case d.Comm == "postmaster":
-		return 244
-	default:
-		return 511
-	}
 }
 
 // GeoServer returns the GeoServer instance using this persona's JVM.

@@ -1,6 +1,7 @@
 package os400
 
 import (
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"io/fs"
 	"strings"
 	"time"
@@ -74,7 +75,7 @@ func (e *Env) seedIFS(nodes map[string]*vfs.Node) {
 
 	for _, name := range paseBin {
 		p := "/QOpenSys/usr/bin/" + name
-		tr.synthetic(p, "qsys", 0o555, xcoff64, realisticSize(p, 18_432, 212_992))
+		tr.synthetic(p, "qsys", 0o555, xcoff64, env.RealisticSize(p, 18_432, 212_992))
 	}
 	tr.synthetic("/QOpenSys/usr/sbin/sshd", "qsys", 0o555, xcoff64, 1_204_224)
 	tr.synthetic("/QOpenSys/usr/lib/libc.a", "qsys", 0o555, []byte("<bigaf>\n"), 7_852_340)
@@ -84,7 +85,7 @@ func (e *Env) seedIFS(nodes map[string]*vfs.Node) {
 	tr.mtime = rpms
 	for _, name := range rpmBin {
 		p := "/QOpenSys/pkgs/bin/" + name
-		tr.synthetic(p, "qsys", 0o755, xcoff64, realisticSize(p, 98_304, 2_621_440))
+		tr.synthetic(p, "qsys", 0o755, xcoff64, env.RealisticSize(p, 98_304, 2_621_440))
 	}
 	tr.file("/QOpenSys/etc/yum/repos.d/ibmi-base.repo", "qsys", "0", 0o644, rpms,
 		"[ibmi-base]\nname=IBM i base repository\n"+

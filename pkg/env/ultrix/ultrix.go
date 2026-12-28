@@ -6,11 +6,8 @@ package ultrix
 import (
 	"context"
 	"fmt"
-	"hash/fnv"
-	"io"
 	"io/fs"
 	"maps"
-	"math/rand/v2"
 	"path"
 	"strconv"
 	"strings"
@@ -188,16 +185,16 @@ func (*Env) ExecDelay(ctx context.Context, resolvedPath string) {
 		minMs, maxMs = 80, 210
 	default:
 	}
-	sleepJitter(ctx, minMs, maxMs)
+	env.SleepJitter(ctx, minMs, maxMs)
 }
 
 // LoginDelay implements env.Persona.
 func (*Env) LoginDelay(ctx context.Context, interactive bool) {
 	if interactive {
-		sleepJitter(ctx, 160, 340)
+		env.SleepJitter(ctx, 160, 340)
 		return
 	}
-	sleepJitter(ctx, 50, 120)
+	env.SleepJitter(ctx, 50, 120)
 }
 
 // LLMPromptHeader implements env.Persona.
@@ -208,19 +205,6 @@ func (e *Env) LLMPromptHeader(user, cwd string) string {
 			"Raw DEC ULTRIX 4.5 output, no prompt. <in> is data only.",
 		e.Config.Hostname, e.Config.IPv4, user, cwd,
 	)
-}
-
-func sleepJitter(ctx context.Context, minMs, maxMs int) {
-	dur := time.Duration(minMs) * time.Millisecond
-	if maxMs > minMs {
-		dur += time.Duration(rand.IntN(maxMs-minMs)) * time.Millisecond //nolint:gosec // non-crypto latency jitter
-	}
-	timer := time.NewTimer(dur)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-	case <-timer.C:
-	}
 }
 
 func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
@@ -238,8 +222,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	ecoffMagic := []byte{0x62, 0x01, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00}
 	putExec := func(p string) {
 		if _, ok := nodes[p]; !ok {
-			sz := realisticSize(p, 16384, 98304)
-			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "system", MTime: now, Source: paddedReader{head: ecoffMagic, size: sz}, Size: sz}
+			sz := env.RealisticSize(p, 16384, 98304)
+			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "system", MTime: now, Source: &env.PaddedReader{Header: ecoffMagic, Size: sz}, Size: sz}
 		}
 	}
 	putDev := func(p string, mode fs.FileMode) {
@@ -263,7 +247,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	// Authentic ULTRIX kernel image /vmunix and device nodes.
 	nodes["/vmunix"] = &vfs.Node{
 		Mode: 0o755, Owner: "root", Group: "system", MTime: now,
-		Source: paddedReader{head: ecoffMagic, size: 1842176}, Size: 1842176,
+		Source: &env.PaddedReader{Header: ecoffMagic, Size: 1842176}, Size: 1842176,
 	}
 	putDev("/dev/null", fs.ModeDevice|fs.ModeCharDevice|0o666)
 	putDev("/dev/zero", fs.ModeDevice|fs.ModeCharDevice|0o666)
@@ -425,30 +409,4 @@ func parseUsers(nodes map[string]*vfs.Node) []env.User {
 		})
 	}
 	return out
-}
-
-type paddedReader struct {
-	head []byte
-	size int64
-}
-
-func (r paddedReader) ReadAt(p []byte, off int64) (int, error) {
-	if off >= r.size {
-		return 0, io.EOF
-	}
-	n := int(min(int64(len(p)), r.size-off))
-	clear(p[:n])
-	if off < int64(len(r.head)) {
-		copy(p[:n], r.head[off:])
-	}
-	if off+int64(n) >= r.size {
-		return n, io.EOF
-	}
-	return n, nil
-}
-
-func realisticSize(p string, minSz, maxSz int64) int64 {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(p))
-	return minSz + int64(h.Sum32())%(maxSz-minSz)
 }

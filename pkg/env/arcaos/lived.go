@@ -3,6 +3,7 @@ package arcaos
 import (
 	"encoding/base64"
 	"fmt"
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"hash/fnv"
 	"io/fs"
 	"math/rand/v2"
@@ -212,10 +213,10 @@ func (s *story) hostLink() {
 		}
 		p := "/PROGRAMS/HOSTLINK/ARCHIVE/HL" + month.Format("0601") + ".ZIP"
 		s.dir(path.Dir(p))
-		sz := realisticSize(p, 180_000, 420_000)
+		sz := env.RealisticSize(p, 180_000, 420_000)
 		s.nodes[p] = &vfs.Node{
 			Mode: 0o644, Owner: "posadmin", Group: "users", MTime: at,
-			Source: paddedReader{head: []byte("PK\x03\x04\x14\x00\x00\x00\x08\x00"), size: sz}, Size: sz,
+			Source: &env.PaddedReader{Header: []byte("PK\x03\x04\x14\x00\x00\x00\x08\x00"), Size: sz}, Size: sz,
 		}
 	}
 }

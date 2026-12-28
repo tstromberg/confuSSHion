@@ -285,3 +285,88 @@ func TestNetBSDResolvesNumericTarballOwners(t *testing.T) {
 		t.Errorf("ls -lh /bin/ls still shows numeric UID/GID: %q", outBuf.String())
 	}
 }
+
+func TestNetBSDVaxConsistencyAudit(t *testing.T) {
+	e, err := New(nil, Config{IPv4: "10.99.4.90", Gateway: "10.99.4.1"})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "wheel"}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/root", e.InitialEnv("root"))
+	sh.Cmds = e.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+	sh.Unknown = func(_ context.Context, p *shell.Proc) int {
+		t.Errorf("unexpected LLM fallback for %q", p.Path)
+		return 127
+	}
+	runCmd := func(s *shell.Shell, ob, eb *bytes.Buffer, cmd string) (int, string, string) {
+		ob.Reset()
+		eb.Reset()
+		c := s.RunCommand(t.Context(), cmd)
+		return c, ob.String(), eb.String()
+	}
+
+	// Custom subnet propagates to ifconfig broadcast, route, and netstat -in (no stale 10.10.4).
+	for _, tc := range []struct{ cmd, want string }{
+		{"ifconfig le0", "broadcast 10.99.4.255"},
+		{"netstat -rn", "10.99.4/24"},
+		{"netstat -in", "10.99.4/24"},
+		{"last", "10.99.4.2"},
+		{"perl -v", "5.40.0"},
+		{"pkg_info apache", "apache-2.4.62"},
+	} {
+		code, stdout, stderr := runCmd(sh, &outBuf, &errBuf, tc.cmd)
+		if code != 0 || stderr != "" || !strings.Contains(stdout, tc.want) {
+			t.Errorf("%q => code=%d stdout=%q stderr=%q want=%q", tc.cmd, code, stdout, stderr, tc.want)
+		}
+		if strings.Contains(stdout, "10.10.4") {
+			t.Errorf("%q leaked default subnet 10.10.4:\n%s", tc.cmd, stdout)
+		}
+	}
+
+	// Referenced system binaries exist in VFS.
+	for _, bin := range []string{
+		"/sbin/nologin", "/sbin/init", "/usr/bin/last", "/usr/sbin/syslogd", "/usr/sbin/cron",
+		"/usr/libexec/sftp-server", "/usr/libexec/getty", "/usr/pkg/bin/perl",
+	} {
+		if _, statErr := fsys.Stat(bin); statErr != nil {
+			t.Errorf("missing %s: %v", bin, statErr)
+		}
+	}
+
+	// parseUsers resolves real primary group from /etc/group (e.g. www -> www, operator -> operator).
+	if u, ok := e.LookupPersonaUser("www"); !ok || u.Group != "www" {
+		t.Errorf("LookupPersonaUser(www) = %+v, %v; want group www", u, ok)
+	}
+	if u, ok := e.LookupPersonaUser("operator"); !ok || u.Group != "operator" {
+		t.Errorf("LookupPersonaUser(operator) = %+v, %v; want group operator", u, ok)
+	}
+
+	// pkg_info missing package returns exit 1.
+	if code, _, stderr := runCmd(sh, &outBuf, &errBuf, "pkg_info nosuchpkg"); code != 1 || !strings.Contains(stderr, "can't find package") {
+		t.Errorf("pkg_info nosuchpkg => code=%d stderr=%q", code, stderr)
+	}
+
+	// Non-root privilege checks for sysctl -w, npfctl, and pkgin.
+	nrFS := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "ops", Group: "users"}
+	var nrOut, nrErr bytes.Buffer
+	nrSh := shell.New(nrFS, 1201, "/home/ops", e.InitialEnv("ops"))
+	nrSh.Cmds = e.Commands()
+	nrSh.Stdout = &nrOut
+	nrSh.Stderr = &nrErr
+
+	if code, _, stderr := runCmd(nrSh, &nrOut, &nrErr, "sysctl -w kern.hostname=evil"); code != 1 || !strings.Contains(stderr, "Operation not permitted") {
+		t.Errorf("non-root sysctl -w => code=%d stderr=%q", code, stderr)
+	}
+	if code, _, stderr := runCmd(nrSh, &nrOut, &nrErr, "npfctl show"); code != 1 || !strings.Contains(stderr, "Permission denied") {
+		t.Errorf("non-root npfctl show => code=%d stderr=%q", code, stderr)
+	}
+	if code, _, stderr := runCmd(nrSh, &nrOut, &nrErr, "pkgin install vim"); code != 1 || !strings.Contains(stderr, "enough rights") {
+		t.Errorf("non-root pkgin install => code=%d stderr=%q", code, stderr)
+	}
+	if code, stdout, _ := runCmd(nrSh, &nrOut, &nrErr, "pkgin list"); code != 0 || !strings.Contains(stdout, "apache-2.4.62") {
+		t.Errorf("non-root pkgin list => code=%d stdout=%q", code, stdout)
+	}
+}

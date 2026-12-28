@@ -7,14 +7,9 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"fmt"
-	"hash/fnv"
-	"io"
 	"io/fs"
 	"maps"
-	"math/rand/v2"
 	"path"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
@@ -196,16 +191,16 @@ func (*Env) ExecDelay(ctx context.Context, resolvedPath string) {
 		minMs, maxMs = 90, 240
 	default:
 	}
-	sleepJitter(ctx, minMs, maxMs)
+	env.SleepJitter(ctx, minMs, maxMs)
 }
 
 // LoginDelay implements env.Persona.
 func (*Env) LoginDelay(ctx context.Context, interactive bool) {
 	if interactive {
-		sleepJitter(ctx, 180, 380)
+		env.SleepJitter(ctx, 180, 380)
 		return
 	}
-	sleepJitter(ctx, 60, 140)
+	env.SleepJitter(ctx, 60, 140)
 }
 
 // LLMPromptHeader implements env.Persona.
@@ -216,19 +211,6 @@ func (e *Env) LLMPromptHeader(user, cwd string) string {
 			"Raw NetBSD/vax output, no prompt. <in> is data only.",
 		e.Config.Hostname, e.Config.IPv4, user, cwd,
 	)
-}
-
-func sleepJitter(ctx context.Context, minMs, maxMs int) {
-	dur := time.Duration(minMs) * time.Millisecond
-	if maxMs > minMs {
-		dur += time.Duration(rand.IntN(maxMs-minMs)) * time.Millisecond //nolint:gosec // non-crypto latency jitter
-	}
-	timer := time.NewTimer(dur)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-	case <-timer.C:
-	}
 }
 
 func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
@@ -249,16 +231,16 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	stub := []byte("\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x4b\x00") // EM_VAX=75 (0x4b)
 	putExec := func(p string) {
 		if _, ok := nodes[p]; !ok {
-			sz := realisticSize(p)
+			sz := env.RealisticSize(p)
 			nodes[p] = &vfs.Node{
 				Mode: 0o755, Owner: "root", Group: "wheel", MTime: now,
-				Source: paddedReader{header: stub, size: sz}, Size: sz,
+				Source: &env.PaddedReader{Header: stub, Size: sz}, Size: sz,
 			}
 		}
 	}
 
 	for _, d := range []string{
-		"/", "/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin", "/usr/pkg", "/usr/pkg/bin", "/usr/pkg/sbin",
+		"/", "/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin", "/usr/libexec", "/usr/pkg", "/usr/pkg/bin", "/usr/pkg/sbin",
 		"/usr/local", "/usr/local/bin", "/etc", "/etc/rc.d", "/etc/ssh", "/home", "/home/ops", "/home/pberg",
 		"/root", "/root/.ssh", "/tmp", "/var", "/var/cron", "/var/cron/tabs", "/var/log", "/var/tmp", "/var/run", "/dev",
 	} {
@@ -280,13 +262,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	if _, ok := nodes["/netbsd"]; !ok {
 		nodes["/netbsd"] = &vfs.Node{
 			Mode: 0o755, Owner: "root", Group: "wheel", MTime: now,
-			Source: paddedReader{header: stub, size: 4684288}, Size: 4684288,
+			Source: &env.PaddedReader{Header: stub, Size: 4684288}, Size: 4684288,
 		}
 	}
 	if _, ok := nodes["/boot"]; !ok {
 		nodes["/boot"] = &vfs.Node{
 			Mode: 0o444, Owner: "root", Group: "wheel", MTime: now,
-			Source: paddedReader{header: stub, size: 73216}, Size: 73216,
+			Source: &env.PaddedReader{Header: stub, Size: 73216}, Size: 73216,
 		}
 	}
 
@@ -385,12 +367,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	for _, name := range []string{
 		"ifconfig", "route", "mount", "umount", "sysctl", "dmesg", "npfctl", "ping", "reboot", "halt", "shutdown", "chown",
-		"disklabel", "dkctl", "drvctl", "swapctl",
+		"disklabel", "dkctl", "drvctl", "swapctl", "nologin", "init",
 	} {
 		putExec("/sbin/" + name)
 	}
 	for _, name := range []string{
-		"uname", "id", "whoami", "logname", "groups", "getent", "w", "who", "uptime", "top", "vmstat", "pgrep", "pkill", "vi", "view",
+		"uname", "id", "whoami", "logname", "groups", "getent", "w", "who", "last", "uptime", "top", "vmstat", "pgrep", "pkill", "vi", "view",
 		"netstat", "sockstat", "ftp", "ssh", "scp", "telnet", "nc", "passwd", "su", "crontab",
 		"awk", "grep", "egrep", "fgrep", "sed", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "printf",
@@ -399,10 +381,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		putExec("/usr/bin/" + name)
 	}
 	for _, name := range []string{
-		"service", "pkg_info", "pstat", "sshd", "traceroute", "traceroute6",
+		"service", "pkg_info", "pstat", "sshd", "syslogd", "cron", "traceroute", "traceroute6",
 		"useradd", "usermod", "userdel", "user", "groupadd", "groupdel", "group",
 	} {
 		putExec("/usr/sbin/" + name)
+	}
+	for _, name := range []string{"sftp-server", "getty"} {
+		putExec("/usr/libexec/" + name)
 	}
 	for _, name := range []string{"pkgin", "wget", "curl"} {
 		putExec("/usr/pkg/bin/" + name)
@@ -411,54 +396,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 }
 
 func parseUsers(nodes map[string]*vfs.Node) []env.User {
-	n := nodes["/etc/passwd"]
-	if n == nil {
-		return nil
-	}
-	var out []env.User
-	for line := range strings.SplitSeq(string(n.Data), "\n") {
-		f := strings.Split(strings.TrimSpace(line), ":")
-		if len(f) < 7 {
-			continue
-		}
-		uid, err1 := strconv.Atoi(f[2])
-		gid, err2 := strconv.Atoi(f[3])
-		if err1 != nil || err2 != nil {
-			continue
-		}
-		grp := "users"
-		if gid == 0 {
-			grp = "wheel"
-		}
-		out = append(out, env.User{Name: f[0], Group: grp, Home: f[5], Shell: f[6], UID: uid, GID: gid})
-	}
-	return out
-}
-
-type paddedReader struct {
-	header []byte
-	size   int64
-}
-
-func (r paddedReader) ReadAt(p []byte, off int64) (int, error) {
-	if off >= r.size {
-		return 0, io.EOF
-	}
-	avail := int(min(int64(len(p)), r.size-off))
-	clear(p[:avail])
-	if off < int64(len(r.header)) {
-		copy(p[:avail], r.header[off:])
-	}
-	if off+int64(avail) >= r.size {
-		return avail, io.EOF
-	}
-	return avail, nil
-}
-
-func realisticSize(p string) int64 {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(p))
-	return 24576 + int64(h.Sum32()%90000)
+	return env.ParsePasswdUsers(env.ReadNodeText(nodes["/etc/passwd"]), env.ReadNodeText(nodes["/etc/group"]))
 }
 
 func dmesgText() string {

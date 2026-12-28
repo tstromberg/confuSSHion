@@ -9,10 +9,8 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
-	"io"
 	"io/fs"
 	"maps"
-	"math/rand/v2"
 	"path"
 	"strings"
 	"time"
@@ -249,17 +247,17 @@ func (*Env) ExecDelay(ctx context.Context, resolvedPath string) {
 		minMs, maxMs = 120, 400
 	default:
 	}
-	sleepJitter(ctx, minMs, maxMs)
+	env.SleepJitter(ctx, minMs, maxMs)
 }
 
 // LoginDelay implements env.Persona. Signing on starts a QP0ZSPWP job for
 // the session.
 func (*Env) LoginDelay(ctx context.Context, interactive bool) {
 	if interactive {
-		sleepJitter(ctx, 260, 640)
+		env.SleepJitter(ctx, 260, 640)
 		return
 	}
-	sleepJitter(ctx, 140, 320)
+	env.SleepJitter(ctx, 140, 320)
 }
 
 // LLMPromptHeader implements env.Persona.
@@ -274,44 +272,12 @@ func (e *Env) LLMPromptHeader(user, cwd string) string {
 	)
 }
 
-func sleepJitter(ctx context.Context, minMs, maxMs int) {
-	dur := time.Duration(minMs) * time.Millisecond
-	if maxMs > minMs {
-		dur += time.Duration(rand.IntN(maxMs-minMs)) * time.Millisecond //nolint:gosec // non-crypto latency jitter
-	}
-	timer := time.NewTimer(dur)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-	case <-timer.C:
-	}
-}
-
 // PostgreSQL implements pgsql.Host.
 func (e *Env) PostgreSQL() *pgsql.Instance { return e.pg }
 
 // paddedReader implements io.ReaderAt returning head followed by zero padding
 // up to size bytes, giving synthetic programs realistic sizes without
 // holding their bytes.
-type paddedReader struct {
-	head []byte
-	size int64
-}
-
-func (r paddedReader) ReadAt(p []byte, off int64) (int, error) {
-	if off >= r.size {
-		return 0, io.EOF
-	}
-	n := int(min(int64(len(p)), r.size-off))
-	clear(p[:n])
-	if off < int64(len(r.head)) {
-		copy(p[:n], r.head[off:])
-	}
-	if off+int64(n) >= r.size {
-		return n, io.EOF
-	}
-	return n, nil
-}
 
 func fnvHash(s string) uint32 {
 	h := fnv.New32a()
@@ -320,9 +286,6 @@ func fnvHash(s string) uint32 {
 }
 
 // realisticSize returns a stable size between minSz and maxSz for p.
-func realisticSize(p string, minSz, maxSz int64) int64 {
-	return minSz + int64(fnvHash(p))%(maxSz-minSz)
-}
 
 // tree adds nodes to the base map with consistent ownership and times.
 type tree struct {
@@ -363,6 +326,6 @@ func (t tree) file(p, owner, group string, mode fs.FileMode, mtime time.Time, bo
 func (t tree) synthetic(p, owner string, mode fs.FileMode, header []byte, size int64) {
 	t.dirs(path.Dir(p))
 	t.nodes[p] = &vfs.Node{
-		Mode: mode, Owner: owner, Group: "0", MTime: t.mtime, Source: paddedReader{head: header, size: size}, Size: size,
+		Mode: mode, Owner: owner, Group: "0", MTime: t.mtime, Source: &env.PaddedReader{Header: header, Size: size}, Size: size,
 	}
 }

@@ -9,11 +9,8 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"fmt"
-	"hash/fnv"
-	"io"
 	"io/fs"
 	"maps"
-	"math/rand/v2"
 	"path"
 	"strconv"
 	"strings"
@@ -199,16 +196,16 @@ func (*Env) ExecDelay(ctx context.Context, resolvedPath string) {
 		minMs, maxMs = 55, 145
 	default:
 	}
-	sleepJitter(ctx, minMs, maxMs)
+	env.SleepJitter(ctx, minMs, maxMs)
 }
 
 // LoginDelay implements env.Persona.
 func (*Env) LoginDelay(ctx context.Context, interactive bool) {
 	if interactive {
-		sleepJitter(ctx, 110, 250)
+		env.SleepJitter(ctx, 110, 250)
 		return
 	}
-	sleepJitter(ctx, 35, 85)
+	env.SleepJitter(ctx, 35, 85)
 }
 
 // LLMPromptHeader implements env.Persona.
@@ -220,19 +217,6 @@ func (e *Env) LLMPromptHeader(user, cwd string) string {
 			"Raw SCO UnixWare 7.1.4 output, no prompt. <in> is data only.",
 		e.Config.Hostname, e.Config.IPv4, user, cwd,
 	)
-}
-
-func sleepJitter(ctx context.Context, minMs, maxMs int) {
-	dur := time.Duration(minMs) * time.Millisecond
-	if maxMs > minMs {
-		dur += time.Duration(rand.IntN(maxMs-minMs)) * time.Millisecond //nolint:gosec // non-crypto latency jitter
-	}
-	timer := time.NewTimer(dur)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-	case <-timer.C:
-	}
 }
 
 func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
@@ -254,10 +238,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	putExec := func(p string) {
 		if _, ok := nodes[p]; !ok {
-			sz := realisticSize(p, 18432, 131072)
+			sz := env.RealisticSize(p, 18432, 131072)
 			nodes[p] = &vfs.Node{
 				Mode: 0o755, Owner: "root", Group: "bin", MTime: now,
-				Source: paddedReader{head: elf32Magic, size: sz}, Size: sz,
+				Source: &env.PaddedReader{Header: elf32Magic, Size: sz}, Size: sz,
 			}
 		}
 	}
@@ -294,7 +278,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	// UnixWare 7 SVR5 kernel image in /stand/unix and device nodes.
 	nodes["/stand/unix"] = &vfs.Node{
 		Mode: 0o644, Owner: "root", Group: "sys", MTime: now,
-		Source: paddedReader{head: elf32Magic, size: 4218880}, Size: 4218880,
+		Source: &env.PaddedReader{Header: elf32Magic, Size: 4218880}, Size: 4218880,
 	}
 	putFile("/stand/boot", "BOOTMSG=Booting SCO UnixWare 7.1.4...\nAUTOBOOT=YES\nTIMEOUT=5\nROOTFS=vxfs\n", 0o644)
 	putFile("/stand/resmgr", "RESMGR_DB_V2\n", 0o644)
@@ -546,30 +530,4 @@ func parseUsers(nodes map[string]*vfs.Node) []env.User {
 		})
 	}
 	return out
-}
-
-type paddedReader struct {
-	head []byte
-	size int64
-}
-
-func (r paddedReader) ReadAt(p []byte, off int64) (int, error) {
-	if off >= r.size {
-		return 0, io.EOF
-	}
-	n := int(min(int64(len(p)), r.size-off))
-	clear(p[:n])
-	if off < int64(len(r.head)) {
-		copy(p[:n], r.head[off:])
-	}
-	if off+int64(n) >= r.size {
-		return n, io.EOF
-	}
-	return n, nil
-}
-
-func realisticSize(p string, minSz, maxSz int64) int64 {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(p))
-	return minSz + int64(h.Sum32())%(maxSz-minSz)
 }

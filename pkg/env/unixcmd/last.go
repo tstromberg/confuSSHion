@@ -146,3 +146,28 @@ func Lastlog(h *Host, prior func(now time.Time) []env.LoginRecord) shell.Command
 		return 0
 	}
 }
+
+// SimpleLast returns a compact util-linux last(1) command that lists the
+// current session, one prior administrative login, and the boot record in
+// h's time zone.
+func SimpleLast(h *Host, defaultUser, priorUser string, priorAgo, priorDur time.Duration) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		user := p.Sh.FS.User
+		if user == "" {
+			user = defaultUser
+		}
+		if user == "" {
+			user = "root"
+		}
+		zone := h.zone()
+		now := time.Now().In(zone)
+		priorStart := now.Add(-priorAgo)
+		priorEnd := priorStart.Add(priorDur)
+		p.Printf("%-8s pts/0        %-16s %s   still logged in\n", user, h.From(p), p.Sh.Login.In(zone).Format("Mon Jan _2 15:04"))
+		p.Printf("%-8s pts/1        %-16s %s - %s  %s\n",
+			priorUser, h.JumpIP, priorStart.Format("Mon Jan _2 15:04"), priorEnd.Format("15:04"), lastDuration(priorDur))
+		p.Printf("reboot   system boot  %-16s %s   still running\n\nwtmp begins %s\n",
+			h.Kernel.Release, h.Boot.In(zone).Format("Mon Jan _2 15:04"), h.Boot.In(zone).Format("Mon Jan _2 15:04:05 2006"))
+		return 0
+	}
+}

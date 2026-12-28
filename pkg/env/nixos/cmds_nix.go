@@ -145,18 +145,9 @@ func cmdNixosHelp(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdZpool(_ context.Context, p *shell.Proc) int {
-	sub := "status"
-	if len(p.Args) > 1 {
-		sub = p.Args[1]
-	}
-	switch sub {
-	case "status":
-		if slices.Contains(p.Args[2:], "-x") {
-			p.Printf("all pools are healthy\n")
-			return 0
-		}
-		p.Printf(`  pool: scratch
+var cmdZpool, cmdZfs = unixcmd.ZFS(unixcmd.ZFSConfig{
+	Version: "zfs-2.4.4-1\nzfs-kmod-2.4.4-1\n",
+	Status: `  pool: scratch
  state: ONLINE
   scan: scrub repaired 0B in 00:00:00 with 0 errors on Tue Dec  1 02:10:04 2026
 config:
@@ -186,40 +177,24 @@ config:
 	  nvme-INTEL_SSDPED1D280GA_PHMB747200PK280CGN-part2  ONLINE       0     0     0
 
 errors: No known data errors
-`)
-	case "list":
-		p.Printf("NAME      SIZE  ALLOC   FREE  CKPOINT  EXPANDSZ   FRAG    CAP  DEDUP    HEALTH  ALTROOT\n")
-		p.Printf("scratch  3.25T  31.4M  3.25T        -         -     0%%     0%%  1.00x    ONLINE  -\n")
-		p.Printf("tank     14.0T  8.46T  5.50T        -         -    76%%    60%%  1.00x    ONLINE  -\n")
-	case "iostat":
-		p.Printf("              capacity     operations     bandwidth\n")
-		p.Printf("pool        alloc   free   read  write   read  write\n")
-		p.Printf("----------  -----  -----  -----  -----  -----  -----\n")
-		p.Printf("scratch     31.4M  3.25T      0      0    412  2.84K\n")
-		p.Printf("tank        8.46T  5.50T  1.42K  2.81K  48.2M  34.6M\n")
-		p.Printf("----------  -----  -----  -----  -----  -----  -----\n")
-	case "--version", "version":
-		p.Printf("zfs-2.4.4-1\nzfs-kmod-2.4.4-1\n")
-	default:
-		if p.Sh.FS.User != "root" {
-			p.Errorf("cannot %s: permission denied", sub)
-			return 1
-		}
-	}
-	return 0
-}
-
-func cmdZfs(_ context.Context, p *shell.Proc) int {
-	sub := "list"
-	if len(p.Args) > 1 {
-		sub = p.Args[1]
-	}
-	switch sub {
-	case "--version", "version":
-		p.Printf("zfs-2.4.4-1\nzfs-kmod-2.4.4-1\n")
-	case "list":
-		if slices.Contains(p.Args[2:], "snapshot") || slices.Contains(p.Args[2:], "all") {
-			p.Printf(`NAME                                    USED  AVAIL  REFER  MOUNTPOINT
+`,
+	PoolList: "NAME      SIZE  ALLOC   FREE  CKPOINT  EXPANDSZ   FRAG    CAP  DEDUP    HEALTH  ALTROOT\n" +
+		"scratch  3.25T  31.4M  3.25T        -         -     0%     0%  1.00x    ONLINE  -\n" +
+		"tank     14.0T  8.46T  5.50T        -         -    76%    60%  1.00x    ONLINE  -\n",
+	IOStat: "              capacity     operations     bandwidth\n" +
+		"pool        alloc   free   read  write   read  write\n" +
+		"----------  -----  -----  -----  -----  -----  -----\n" +
+		"scratch     31.4M  3.25T      0      0    412  2.84K\n" +
+		"tank        8.46T  5.50T  1.42K  2.81K  48.2M  34.6M\n" +
+		"----------  -----  -----  -----  -----  -----  -----\n",
+	DatasetList: `NAME             USED  AVAIL  REFER  MOUNTPOINT
+scratch         31.4M  3.15T  8.86M  /scratch
+scratch/pgtemp   160K  3.15T   160K  /scratch/pgtemp
+tank            8.46T  5.38T    96K  none
+tank/pgdata     8.45T  5.38T  7.52T  /var/lib/postgresql/18
+tank/pgwal      3.02G  5.38T  1.56G  /var/lib/postgresql/wal
+`,
+	SnapshotList: `NAME                                    USED  AVAIL  REFER  MOUNTPOINT
 tank@pre-backfill                         0B      -    96K  -
 tank@zrepl_20261207_150904_000            0B      -    96K  -
 tank@zrepl_20261207_152409_000            0B      -    96K  -
@@ -229,18 +204,8 @@ tank/pgdata@zrepl_20261207_152409_000  2.43G      -  7.52T  -
 tank/pgwal@pre-backfill                 221M      -   221M  -
 tank/pgwal@zrepl_20261207_150904_000    392K      -  1.62G  -
 tank/pgwal@zrepl_20261207_152409_000    228K      -  2.06G  -
-`)
-			return 0
-		}
-		p.Printf(`NAME             USED  AVAIL  REFER  MOUNTPOINT
-scratch         31.4M  3.15T  8.86M  /scratch
-scratch/pgtemp   160K  3.15T   160K  /scratch/pgtemp
-tank            8.46T  5.38T    96K  none
-tank/pgdata     8.45T  5.38T  7.52T  /var/lib/postgresql/18
-tank/pgwal      3.02G  5.38T  1.56G  /var/lib/postgresql/wal
-`)
-	case "get":
-		p.Printf(`NAME            PROPERTY      VALUE       SOURCE
+`,
+	GetOutput: `NAME            PROPERTY      VALUE       SOURCE
 tank/pgdata     compression   lz4         local
 tank/pgdata     recordsize    8K          local
 tank/pgdata     atime         off         local
@@ -252,15 +217,8 @@ tank/pgwal      atime         off         local
 tank/pgwal      logbias       latency     local
 scratch/pgtemp  compression   lz4         local
 scratch/pgtemp  sync          disabled    local
-`)
-	default:
-		if p.Sh.FS.User != "root" {
-			p.Errorf("cannot %s: permission denied", sub)
-			return 1
-		}
-	}
-	return 0
-}
+`,
+})
 
 func cmdZrepl(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) > 1 && p.Args[1] == "version" {

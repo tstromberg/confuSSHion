@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"maps"
-	"math/rand/v2"
 	"path"
 	"strconv"
 	"strings"
@@ -293,16 +292,16 @@ func (*Env) ExecDelay(ctx context.Context, resolvedPath string) {
 		minMs, maxMs = 120, 420
 	default:
 	}
-	sleepJitter(ctx, minMs, maxMs)
+	env.SleepJitter(ctx, minMs, maxMs)
 }
 
 // LoginDelay implements env.Persona.
 func (*Env) LoginDelay(ctx context.Context, interactive bool) {
 	if interactive {
-		sleepJitter(ctx, 300, 700)
+		env.SleepJitter(ctx, 300, 700)
 		return
 	}
-	sleepJitter(ctx, 80, 200)
+	env.SleepJitter(ctx, 80, 200)
 }
 
 // LLMPromptHeader implements env.Persona.
@@ -320,19 +319,6 @@ func (e *Env) LLMPromptHeader(user, cwd string) string {
 func (e *Env) jumpIP() string { return env.SubnetJumpIP(e.Config.IPv4, "10.62.8.2") }
 
 func (e *Env) fqdn() string { return e.Config.Hostname + "." + e.Config.Domain }
-
-func sleepJitter(ctx context.Context, minMs, maxMs int) {
-	dur := time.Duration(minMs) * time.Millisecond
-	if maxMs > minMs {
-		dur += time.Duration(rand.IntN(maxMs-minMs)) * time.Millisecond //nolint:gosec // non-crypto latency jitter
-	}
-	timer := time.NewTimer(dur)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-	case <-timer.C:
-	}
-}
 
 // account is one user database record.
 type account struct {

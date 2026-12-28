@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/tstromberg/confuSSHion/pkg/env"
 )
 
 // module runs a Dis module with its argv and returns its exit status.
@@ -958,7 +960,7 @@ func cmdMount(ctx context.Context, s *session, args []string, sio stdio) string 
 	}
 	dest := strings.Join(parts, "!")
 	s.env.notifyOutbound("mount", args[1:])
-	sleepJitter(ctx, 400, 900)
+	env.SleepJitter(ctx, 400, 900)
 	wprintf(sio.err, "mount: can't dial %s: Connection refused\n", dest)
 	return "dial failed"
 }
@@ -1085,7 +1087,7 @@ func cmdDial(ctx context.Context, s *session, args []string, sio stdio) string {
 	if svc == "" {
 		svc = "styx"
 	}
-	sleepJitter(ctx, 400, 900)
+	env.SleepJitter(ctx, 400, 900)
 	wprintf(sio.err, "%s: can't dial net!%s!%s: Connection refused\n", args[0], host, svc)
 	return "dial failed"
 }
@@ -1152,7 +1154,7 @@ func cmdSleep(ctx context.Context, _ *session, args []string, sio stdio) string 
 		wprint(sio.err, "usage: sleep time\n")
 		return "usage"
 	}
-	sleepJitter(ctx, min(n, 3)*1000, min(n, 3)*1000+1)
+	env.SleepJitter(ctx, min(n, 3)*1000, min(n, 3)*1000+1)
 	return ""
 }
 

@@ -560,18 +560,9 @@ func cmdSwapon(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdZpool(_ context.Context, p *shell.Proc) int {
-	sub := "status"
-	if len(p.Args) > 1 {
-		sub = p.Args[1]
-	}
-	switch sub {
-	case "status":
-		if slices.Contains(p.Args[1:], "-x") {
-			p.Printf("all pools are healthy\n")
-			return 0
-		}
-		p.Printf(`  pool: backup
+var cmdZpool, cmdZfs = unixcmd.ZFS(unixcmd.ZFSConfig{
+	Version: "zfs-2.4.4-1\nzfs-kmod-2.4.4-1\n",
+	Status: `  pool: backup
  state: ONLINE
 config:
 
@@ -580,31 +571,10 @@ config:
 	  ata-ST28000NM001C-4CA103_K1S0V7SA  ONLINE       0     0     0
 
 errors: No known data errors
-`)
-	case "list":
-		p.Printf("NAME     SIZE  ALLOC   FREE  CKPOINT  EXPANDSZ   FRAG    CAP  DEDUP    HEALTH  ALTROOT\n")
-		p.Printf("backup  25.5T  11.3T  14.2T        -         -    40%%    44%%  1.00x    ONLINE  -\n")
-	case "--version", "version":
-		p.Printf("zfs-2.4.4-1\nzfs-kmod-2.4.4-1\n")
-	default:
-		if p.Sh.FS.User != "root" {
-			p.Errorf("cannot %s: permission denied", sub)
-			return 1
-		}
-	}
-	return 0
-}
-
-func cmdZfs(_ context.Context, p *shell.Proc) int {
-	sub := "list"
-	if len(p.Args) > 1 {
-		sub = p.Args[1]
-	}
-	switch sub {
-	case "--version", "version":
-		p.Printf("zfs-2.4.4-1\nzfs-kmod-2.4.4-1\n")
-	case "list":
-		p.Printf(`NAME                                    USED  AVAIL  REFER  MOUNTPOINT
+`,
+	PoolList: "NAME     SIZE  ALLOC   FREE  CKPOINT  EXPANDSZ   FRAG    CAP  DEDUP    HEALTH  ALTROOT\n" +
+		"backup  25.5T  11.3T  14.2T        -         -    40%    44%  1.00x    ONLINE  -\n",
+	DatasetList: `NAME                                    USED  AVAIL  REFER  MOUNTPOINT
 backup                                 11.3T  14.0T    96K  none
 backup/bilbo                            581G  14.0T    96K  none
 backup/bilbo/zroot                      581G  14.0T    96K  none
@@ -617,15 +587,8 @@ backup/nazgul                          6.64G  14.0T    96K  none
 backup/rsync                           1.05T  14.0T   104K  /backup/rsync
 backup/rsync/galadriel                 1.03T  14.0T   584G  /backup/rsync/galadriel
 backup/rsync/sauron                    19.0G  14.0T  1.94G  /backup/rsync/sauron
-`)
-	default:
-		if p.Sh.FS.User != "root" {
-			p.Errorf("cannot %s: permission denied", sub)
-			return 1
-		}
-	}
-	return 0
-}
+`,
+})
 
 func cmdLsusb(_ context.Context, p *shell.Proc) int {
 	p.Printf(`Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub

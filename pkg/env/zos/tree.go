@@ -2,8 +2,7 @@ package zos
 
 import (
 	"fmt"
-	"hash/fnv"
-	"io"
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"io/fs"
 	"strings"
 	"time"
@@ -48,10 +47,10 @@ func (t *tree) exec(p string, minSz, maxSz int64) {
 	if _, ok := t.nodes[p]; ok {
 		return
 	}
-	sz := realisticSize(p, minSz, maxSz)
+	sz := env.RealisticSize(p, minSz, maxSz)
 	t.nodes[p] = &vfs.Node{
 		Mode: 0o755, Owner: "OMVSKERN", Group: "SYS1", MTime: t.mtime,
-		Source: paddedReader{head: programHeader, size: sz}, Size: sz,
+		Source: &env.PaddedReader{Header: programHeader, Size: sz}, Size: sz,
 	}
 }
 
@@ -342,35 +341,11 @@ components:
 
 // realisticSize returns a size between minSz and maxSz that depends only
 // on p, so a binary is the same size on every visit.
-func realisticSize(p string, minSz, maxSz int64) int64 {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(p))
-	return minSz + int64(h.Sum32())%(maxSz-minSz)
-}
 
 // paddedReader reads as head followed by zeros, so synthetic binaries cost
 // no memory.
-type paddedReader struct {
-	head []byte
-	size int64
-}
-
-func (r paddedReader) ReadAt(p []byte, off int64) (int, error) {
-	if off >= r.size {
-		return 0, io.EOF
-	}
-	n := int(min(int64(len(p)), r.size-off))
-	clear(p[:n])
-	if off < int64(len(r.head)) {
-		copy(p[:n], r.head[off:])
-	}
-	if off+int64(n) >= r.size {
-		return n, io.EOF
-	}
-	return n, nil
-}
 
 // newSynthetic returns a file that reads as header followed by zeros.
 func newSynthetic(owner, group string, mtime time.Time, header []byte, size int64) *vfs.Node {
-	return &vfs.Node{Mode: 0o644, Owner: owner, Group: group, MTime: mtime, Source: paddedReader{head: header, size: size}, Size: size}
+	return &vfs.Node{Mode: 0o644, Owner: owner, Group: group, MTime: mtime, Source: &env.PaddedReader{Header: header, Size: size}, Size: size}
 }

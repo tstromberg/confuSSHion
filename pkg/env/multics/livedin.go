@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
@@ -37,7 +38,7 @@ func (h *home) object(name string, ago time.Duration, size int64) {
 	p := h.dir + "/" + encodeName(name)
 	h.t.nodes[p] = &vfs.Node{
 		Mode: 0o755, Owner: h.person, Group: h.proj, MTime: h.now.Add(-ago),
-		Source: paddedReader{size: size}, Size: size, Origin: "pl1",
+		Source: &env.PaddedReader{Size: size}, Size: size, Origin: "pl1",
 	}
 }
 

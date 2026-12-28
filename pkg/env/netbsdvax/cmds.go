@@ -55,6 +55,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Uptime(h), "/usr/bin/uptime")
 	reg(unixcmd.BSDW(h, "pts", 16, "0"), "/usr/bin/w")
 	reg(unixcmd.Who(h), "/usr/bin/who")
+	reg(e.cmdLast, "/usr/bin/last")
 	reg(e.cmdID, "/usr/bin/id")
 	reg(unixcmd.BSDPS(h, 64<<10, psTTY, e.procList), "/bin/ps")
 	reg(e.cmdTop, "/usr/bin/top")
@@ -96,6 +97,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/pkg/bin/wget", "/usr/bin/ftp")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/pkg/bin/curl")
 	reg(e.mt.HttpdCommand(), e.mt.Httpd)
+	reg(debianriscv.NewPerlCmd("5.40.0"), "/usr/pkg/bin/perl")
 	reg(unixcmd.Outbound(e.OnOutbound), "/usr/bin/ssh", "/usr/bin/scp", "/usr/bin/telnet", "/usr/bin/nc")
 	return cmds
 }
@@ -265,6 +267,10 @@ func (e *Env) cmdSysctl(_ context.Context, p *shell.Proc) int {
 			continue
 		}
 		if k, v, isWrite := strings.Cut(arg, "="); isWrite {
+			if p.Sh.FS.User != "root" {
+				p.Errorf("sysctl: %s: Operation not permitted", k)
+				return 1
+			}
 			oldVal, ok := getVal(k)
 			if !ok {
 				p.Errorf("sysctl: second level name %s is invalid", k)
@@ -422,6 +428,25 @@ func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) s
 	return sb.String()
 }
 
+func (e *Env) subnet24() (prefix, broadcast string) {
+	return env.SubnetPrefix(e.Config.IPv4, "10.10.4") + "/24", env.SubnetBroadcast(e.Config.IPv4, "10.10.4")
+}
+
+func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
+	user := p.Sh.FS.User
+	if user == "" {
+		user = "root"
+	}
+	now := time.Now().UTC()
+	jumpIP := e.host().From(p)
+	p.Printf("%-8s pts/0    %-16s %s   still logged in\n", user, jumpIP, p.Sh.Login.UTC().Format("Mon Jan _2 15:04"))
+	p.Printf("ops      pts/0    %-16s %s - %s  (00:22)\n",
+		jumpIP, now.Add(-6*time.Hour).Format("Mon Jan _2 15:04"), now.Add(-5*time.Hour-38*time.Minute).Format("15:04"))
+	p.Printf("reboot   ~                         %s\n\nwtmp begins %s\n",
+		e.BootTime.UTC().Format("Mon Jan _2 15:04"), e.BootTime.UTC().Format("Mon Jan _2 15:04:05 2006"))
+	return 0
+}
+
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 	if slices.Contains(p.Args[1:], "-l") {
 		p.Printf("le0 lo0\n")
@@ -434,10 +459,11 @@ func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 			break
 		}
 	}
+	_, bcast := e.subnet24()
 	printLe0 := func() {
 		p.Printf("le0: flags=0x8863<UP,BROADCAST,NOTRAILERS,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"+
-			"\taddress: %s\n\tinet %s/24 broadcast 10.10.4.255 flags 0\n",
-			defaultMAC, e.Config.IPv4)
+			"\taddress: %s\n\tinet %s/24 broadcast %s flags 0\n",
+			defaultMAC, e.Config.IPv4, bcast)
 	}
 	printLo0 := func() {
 		p.Printf("lo0: flags=0x8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 33624\n\tinet 127.0.0.1/8 flags 0\n")
@@ -458,9 +484,10 @@ func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
+	net24, _ := e.subnet24()
 	p.Printf("Routing tables\n\nInternet:\nDestination        Gateway            Flags    Refs      Use    Mtu Interface\n")
 	p.Printf("default            %-18s UG          -        -      -  le0\n", e.Config.Gateway)
-	p.Printf("10.10.4/24         link#1             UC          -        -      -  le0\n")
+	p.Printf("%-18s link#1             UC          -        -      -  le0\n", net24)
 	p.Printf("127/8              127.0.0.1          UGRS        -        -  33624  lo0\n")
 	p.Printf("127.0.0.1          lo0                UHl         -        -  33624  lo0\n")
 	return 0
@@ -482,14 +509,15 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 		return e.cmdRoute(context.Background(), p) //nolint:contextcheck // pure print helper
 	}
 	if ifaceFlag {
+		net24, _ := e.subnet24()
 		p.Printf("Name  Mtu   Network       Address               Ipkts Ierrs    Opkts Oerrs Colls\n")
 		p.Printf("le0   1500  <Link>        %s      18421     0    14209     0     0\n", defaultMAC)
-		p.Printf("le0   1500  10.10.4/24    %-21s 18421     0    14209     0     0\n", e.Config.IPv4)
+		p.Printf("le0   1500  %-13s %-21s 18421     0    14209     0     0\n", net24, e.Config.IPv4)
 		p.Printf("lo0   33624 <Link>                                412     0      412     0     0\n")
 		p.Printf("lo0   33624 127/8         127.0.0.1               412     0      412     0     0\n")
 		return 0
 	}
-	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.10.4.2")
+	jumpIP := e.host().From(p)
 	p.Printf("Active Internet connections (including servers)\n")
 	p.Printf("Proto Recv-Q Send-Q  Local Address          Foreign Address        State\n")
 	p.Printf("tcp        0      0  *.22                   *.*                    LISTEN\n")
@@ -503,6 +531,10 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdNpfctl(_ context.Context, p *shell.Proc) int {
+	if p.Sh.FS.User != "root" {
+		p.Errorf("npfctl: cannot open '/dev/npf': Permission denied")
+		return 1
+	}
 	if len(p.Args) >= 2 && p.Args[1] == "show" {
 		if data, err := p.Sh.FS.ReadFile("/etc/npf.conf"); err == nil {
 			p.Printf("# filtering:\tactive\n%s", string(data))
@@ -513,15 +545,74 @@ func cmdNpfctl(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+var netbsdPkgs = []struct {
+	name, desc string
+}{
+	{"pkgin-23.8.1", "Apt / yum like tool for managing pkgsrc binary packages"},
+	{"curl-8.10.1", "Client that groks URLs"},
+	{"apache-2.4.62", "Apache HTTP (Web) server, version 2.4"},
+	{"perl-5.40.0", "Practical Extraction and Report Language"},
+}
+
 func cmdPkgInfo(_ context.Context, p *shell.Proc) int {
-	p.Printf("pkgin-23.8.1        Apt / yum like tool for managing pkgsrc binary packages\n")
-	p.Printf("curl-8.10.1         Client that groks URLs\n")
-	p.Printf("apache-2.4.62       Apache HTTP (Web) server, version 2.4\n")
-	p.Printf("perl-5.40.0         Practical Extraction and Report Language\n")
+	if slices.Contains(p.Args[1:], "-V") {
+		p.Printf("20240307\n")
+		return 0
+	}
+	var targets []string
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			targets = append(targets, a)
+		}
+	}
+	if len(targets) > 0 {
+		code := 0
+		for _, t := range targets {
+			found := false
+			for _, pkg := range netbsdPkgs {
+				if pkg.name == t || strings.HasPrefix(pkg.name, t+"-") {
+					p.Printf("%-20s%s\n", pkg.name, pkg.desc)
+					found = true
+					break
+				}
+			}
+			if !found {
+				p.Errorf("pkg_info: can't find package '%s'", t)
+				code = 1
+			}
+		}
+		return code
+	}
+	for _, pkg := range netbsdPkgs {
+		p.Printf("%-20s%s\n", pkg.name, pkg.desc)
+	}
 	return 0
 }
 
 func cmdPkgin(_ context.Context, p *shell.Proc) int {
+	if slices.Contains(p.Args[1:], "-v") {
+		p.Printf("pkgin 23.8.1 (using SQLite 3.45.2)\n")
+		return 0
+	}
+	sub := ""
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			sub = a
+			break
+		}
+	}
+	switch sub {
+	case "list", "ls":
+		for _, pkg := range netbsdPkgs {
+			p.Printf("%-20s%s\n", pkg.name, pkg.desc)
+		}
+		return 0
+	case "in", "install", "rm", "remove", "up", "update", "ug", "upgrade", "fug", "full-upgrade", "ar", "autoremove":
+		if p.Sh.FS.User != "root" {
+			p.Errorf("You don't have enough rights for this operation.")
+			return 1
+		}
+	}
 	p.Printf("nothing to do.\n")
 	return 0
 }
@@ -558,7 +649,7 @@ func (e *Env) cmdSockstat(_ context.Context, p *shell.Proc) int {
 		p.Printf("%-8s %-10s %-5d %2d %-6s %-21s %s\n", user, cmd, pid, fd, "tcp", local, foreign)
 	}
 	if !listenOnly {
-		row("root", "sshd", 4120, 4, e.Config.IPv4+".22", env.SubnetJumpIP(e.Config.IPv4, "10.10.4.2")+".51204")
+		row("root", "sshd", 4120, 4, e.Config.IPv4+".22", e.host().From(p)+".51204")
 	}
 	ls := webapp.Listeners(e.webDaemons())
 	for i := range ls {

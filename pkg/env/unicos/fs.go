@@ -2,7 +2,7 @@ package unicos
 
 import (
 	"fmt"
-	"hash/fnv"
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"io/fs"
 	"strings"
 	"time"
@@ -69,7 +69,7 @@ func (e *Env) seedSystem(nodes map[string]*vfs.Node) {
 			mode = fs.ModeSetuid | 0o755
 		default:
 		}
-		size := realisticSize(p, 40960, 491520)
+		size := env.RealisticSize(p, 40960, 491520)
 		owner, group := "bin", "bin"
 		if strings.HasPrefix(p, "/usr/local/") || strings.HasPrefix(p, "/opt/") {
 			owner, group = "root", "sys"
@@ -218,11 +218,6 @@ func (e *Env) seedEtc(f *webapp.Files) {
 }
 
 // realisticSize returns a size for program p, stable across restarts.
-func realisticSize(p string, minSz, maxSz int64) int64 {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(p))
-	return (minSz + int64(h.Sum32())%(maxSz-minSz)) &^ 7
-}
 
 const inetdConf = `#
 # Internet server configuration database

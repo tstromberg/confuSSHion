@@ -4,9 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
@@ -58,7 +55,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Uname(h), "/usr/bin/uname", "/bin/uname")
 	reg(unixcmd.Arch(h), "/usr/bin/arch", "/bin/arch")
 	reg(unixcmd.Hostname(h), "/usr/bin/hostname", "/bin/hostname")
-	reg(cmdHostid, "/usr/bin/hostid", "/bin/hostid")
+	reg(unixcmd.Hostid("0c0a1430"), "/usr/bin/hostid", "/bin/hostid")
 	reg(unixcmd.Nproc(h, cpuCores), "/usr/bin/nproc", "/bin/nproc")
 	reg(unixcmd.Lscpu(lscpuLines), "/usr/bin/lscpu", "/bin/lscpu")
 	reg(cmdLsblk, "/usr/bin/lsblk", "/bin/lsblk")
@@ -68,9 +65,13 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdBlkid, "/usr/bin/blkid", "/usr/sbin/blkid", "/sbin/blkid")
 	reg(cmdFindmnt, "/usr/bin/findmnt", "/bin/findmnt")
 	reg(cmdSwapon, "/usr/bin/swapon", "/usr/sbin/swapon", "/sbin/swapon")
-	reg(cmdPvs, "/usr/bin/pvs", "/usr/sbin/pvs", "/sbin/pvs")
-	reg(cmdVgs, "/usr/bin/vgs", "/usr/sbin/vgs", "/sbin/vgs")
-	reg(cmdLvs, "/usr/bin/lvs", "/usr/sbin/lvs", "/sbin/lvs")
+	pvs, vgs, lvs := unixcmd.LVM(unixcmd.LVMConfig{
+		PV: "/dev/nvme0n1p3", VG: "openeuler", Size: "<464.17g", Free: "<8.17g",
+		LVs: []unixcmd.LVMVolume{{Name: "root", Size: "440.00g"}, {Name: "swap", Size: "16.00g"}},
+	})
+	reg(pvs, "/usr/bin/pvs", "/usr/sbin/pvs", "/sbin/pvs")
+	reg(vgs, "/usr/bin/vgs", "/usr/sbin/vgs", "/sbin/vgs")
+	reg(lvs, "/usr/bin/lvs", "/usr/sbin/lvs", "/sbin/lvs")
 	reg(debianriscv.CmdLsmod, "/usr/bin/lsmod", "/bin/lsmod", "/usr/sbin/lsmod", "/sbin/lsmod")
 	reg(debianriscv.CmdModprobe, "/usr/bin/modprobe", "/usr/sbin/modprobe", "/sbin/modprobe")
 	reg(unixcmd.Dmidecode(unixcmd.DMI{Version: "3.5", Manufacturer: "Loongson Technology LLC", Product: "LS3C5000-7A2000-2W-V1.0"}),
@@ -87,19 +88,21 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/usr/bin/killall", "/bin/killall", "/usr/bin/pidof", "/bin/pidof", "/usr/sbin/pidof", "/sbin/pidof")
 	reg(unixcmd.W(h), "/usr/bin/w", "/bin/w")
 	reg(unixcmd.Who(h), "/usr/bin/who", "/bin/who")
-	reg(e.cmdLast, "/usr/bin/last", "/bin/last")
+	reg(unixcmd.SimpleLast(h, "root", "ops", 4*time.Hour, 22*time.Minute), "/usr/bin/last", "/bin/last")
 	reg(solaris11.CmdLastlog, "/usr/bin/lastlog", "/bin/lastlog")
 	reg(unixcmd.ID(e.LookupPersonaUser, unixcmd.SELinuxContext), "/usr/bin/id", "/bin/id")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
+	reg(cmdUmount, "/usr/bin/umount", "/bin/umount")
 
 	// openEuler / RPM / container / DB ecosystem tools.
 	reg(cmdDnf, "/usr/bin/dnf", "/bin/dnf", "/usr/bin/dnf4", "/usr/bin/dnf-3", "/usr/bin/yum", "/bin/yum")
-	reg(cmdRpm, "/usr/bin/rpm", "/bin/rpm")
-	reg(cmdGetenforce, "/usr/bin/getenforce", "/usr/sbin/getenforce", "/sbin/getenforce")
-	reg(cmdSetenforce, "/usr/bin/setenforce", "/usr/sbin/setenforce", "/sbin/setenforce")
-	reg(cmdSestatus, "/usr/bin/sestatus", "/usr/sbin/sestatus", "/sbin/sestatus")
-	reg(cmdFirewallCmd, "/usr/bin/firewall-cmd", "/bin/firewall-cmd")
+	reg(unixcmd.RPM("4.18.2", openEulerRPMs), "/usr/bin/rpm", "/bin/rpm")
+	getenf, setenf, sestat := unixcmd.SELinux("enforcing")
+	reg(getenf, "/usr/bin/getenforce", "/usr/sbin/getenforce", "/sbin/getenforce")
+	reg(setenf, "/usr/bin/setenforce", "/usr/sbin/setenforce", "/sbin/setenforce")
+	reg(sestat, "/usr/bin/sestatus", "/usr/sbin/sestatus", "/sbin/sestatus")
+	reg(unixcmd.Firewalld("public (active)", "enp3s0", "dhcpv6-client ssh"), "/usr/bin/firewall-cmd", "/bin/firewall-cmd")
 	reg(e.docker.Command(), "/usr/bin/docker", "/bin/docker")
 	reg(cmdIsula, "/usr/bin/isula", "/bin/isula")
 	reg(cmdPodman, "/usr/bin/podman", "/bin/podman")
@@ -108,19 +111,22 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.NewPython3Cmd("3.11.6"), "/usr/bin/python3", "/usr/bin/python3.11", "/bin/python3")
 
 	// Networking & firewall.
-	listeners := []solaris11.PortListener{
+	listeners := append([]solaris11.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 918},
-	}
-	listeners = append(listeners, e.webListeners()...)
+	}, solaris11.WebPortListeners(e.webDaemons())...)
 	reg(solaris11.NewLsofCommand(listeners), "/usr/bin/lsof", "/usr/sbin/lsof", "/bin/lsof")
 	reg(solaris11.NewFuserCommand(listeners), "/usr/bin/fuser", "/usr/sbin/fuser", "/bin/fuser")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
 	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"),
 		"/usr/bin/traceroute", "/bin/traceroute", "/usr/bin/traceroute6", "/bin/traceroute6")
-	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")
-	reg(e.cmdSS, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")
-	reg(e.cmdNetstat, "/usr/bin/netstat", "/bin/netstat")
-	reg(e.cmdIfconfig, "/usr/bin/ifconfig", "/usr/sbin/ifconfig", "/sbin/ifconfig")
+	ipCmd, ifconfigCmd, ssCmd, netstatCmd := unixcmd.LinuxNet(unixcmd.LinuxNetConfig{
+		Iface: "enp3s0", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: defaultNetmask, Gateway: e.Config.Gateway,
+		RouteMetric: 100, Host: h, SSHDPID: 918, Daemons: e.webDaemons,
+	})
+	reg(ipCmd, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")
+	reg(ssCmd, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")
+	reg(netstatCmd, "/usr/bin/netstat", "/bin/netstat")
+	reg(ifconfigCmd, "/usr/bin/ifconfig", "/usr/sbin/ifconfig", "/sbin/ifconfig")
 	reg(debianriscv.CmdIptables,
 		"/usr/bin/iptables", "/usr/sbin/iptables", "/sbin/iptables",
 		"/usr/bin/ip6tables", "/usr/sbin/ip6tables", "/sbin/ip6tables",
@@ -145,7 +151,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		Vendor:       "Loongson Technology LLC",
 		Model:        "LS3C5000-7A2000-2W-V1.0",
 	}), "/usr/bin/hostnamectl", "/bin/hostnamectl")
-	reg(cmdTimedatectl, "/usr/bin/timedatectl", "/bin/timedatectl")
+	reg(debianriscv.NewTimedatectlCmd(cstZone), "/usr/bin/timedatectl", "/bin/timedatectl")
 	reg(debianriscv.CmdLoginctl, "/usr/bin/loginctl", "/bin/loginctl")
 	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/sbin/sshd", "/usr/bin/sshd")
 	reg(solaris11.CmdCronStub, "/usr/sbin/crond", "/sbin/crond", "/usr/bin/crond", "/usr/sbin/cron", "/sbin/cron")
@@ -169,7 +175,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/usr/bin/groupdel", "/usr/sbin/groupdel", "/sbin/groupdel")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd", "/bin/gpasswd")
 	reg(unixcmd.Su(unixcmd.SuUtilLinux), "/usr/bin/su", "/bin/su")
-	reg(cmdSudo, "/usr/bin/sudo", "/bin/sudo")
+	reg(solaris11.NewSudoCommand("sudo"), "/usr/bin/sudo", "/bin/sudo")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/usr/bin/shutdown", "/usr/bin/reboot", "/usr/bin/halt", "/usr/bin/poweroff",
 		"/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff",
 		"/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
@@ -188,8 +194,6 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Outbound(e.OnOutbound), "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
 	return cmds
 }
-
-func cmdHostid(_ context.Context, p *shell.Proc) int { p.Printf("0c0a1430\n"); return 0 }
 
 // lscpuLines is lscpu's output on this machine.
 var lscpuLines = []string{
@@ -387,43 +391,6 @@ func cmdSwapon(_ context.Context, p *shell.Proc) int {
 	return debianriscv.RunSwapon(p)
 }
 
-func checkLVMRoot(p *shell.Proc) bool {
-	if p.Sh.FS.User != "root" {
-		p.Errorf("  WARNING: Running as a non-root user. Functionality may be unavailable.\n" +
-			"  /run/lock/lvm/P_global:aux: open failed: Permission denied")
-		return false
-	}
-	return true
-}
-
-func cmdPvs(_ context.Context, p *shell.Proc) int {
-	if !checkLVMRoot(p) {
-		return 5
-	}
-	p.Printf("  PV             VG        Fmt  Attr PSize    PFree\n")
-	p.Printf("  /dev/nvme0n1p3 openeuler lvm2 a--  <464.17g <8.17g\n")
-	return 0
-}
-
-func cmdVgs(_ context.Context, p *shell.Proc) int {
-	if !checkLVMRoot(p) {
-		return 5
-	}
-	p.Printf("  VG        #PV #LV #SN Attr   VSize    VFree\n")
-	p.Printf("  openeuler   1   2   0 wz--n- <464.17g <8.17g\n")
-	return 0
-}
-
-func cmdLvs(_ context.Context, p *shell.Proc) int {
-	if !checkLVMRoot(p) {
-		return 5
-	}
-	p.Printf("  LV   VG        Attr       LSize   Pool Origin Data%%  Meta%%  Move Log Cpy%%Sync Convert\n")
-	p.Printf("  root openeuler -wi-ao---- 440.00g\n")
-	p.Printf("  swap openeuler -wi-ao----  16.00g\n")
-	return 0
-}
-
 func cmdLsusb(_ context.Context, p *shell.Proc) int {
 	return debianriscv.RunLsusb(p, []string{
 		"Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub",
@@ -496,21 +463,6 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	return rows
 }
 
-func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
-	user := p.Sh.FS.User
-	if user == "" {
-		user = "root"
-	}
-	now := time.Now().In(cstZone)
-	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.48.12.2")
-	p.Printf("%-8s pts/0        %-16s %s   still logged in\n", user, e.host().From(p), p.Sh.Login.In(now.Location()).Format("Mon Jan _2 15:04"))
-	p.Printf("ops      pts/1        %-16s %s - %s  (00:22)\n",
-		jumpIP, now.Add(-4*time.Hour).Format("Mon Jan _2 15:04"), now.Add(-3*time.Hour-38*time.Minute).Format("15:04"))
-	p.Printf("reboot   system boot  %-16s %s   still running\n\nwtmp begins %s\n",
-		kernelRelease, e.BootTime.In(cstZone).Format("Mon Jan _2 15:04"), e.BootTime.In(cstZone).Format("Mon Jan _2 15:04:05 2006"))
-	return 0
-}
-
 func cmdDf(_ context.Context, p *shell.Proc) int {
 	return debianriscv.RunDf(p, openEulerMounts())
 }
@@ -519,45 +471,25 @@ func cmdMount(_ context.Context, p *shell.Proc) int {
 	return debianriscv.RunMount(p, openEulerMounts())
 }
 
+func cmdUmount(_ context.Context, p *shell.Proc) int {
+	return debianriscv.RunUmount(p, openEulerMounts())
+}
+
+var openEulerRPMs = []string{
+	"openEuler-release-24.03LTS-56.oe2403.loongarch64",
+	"kernel-6.6.0-28.0.0.34.oe2403.loongarch64",
+	"openssh-server-9.3p2-3.oe2403.loongarch64",
+	"docker-engine-24.0.9-2.oe2403.loongarch64",
+	"postgresql-server-15.8-1.oe2403.loongarch64",
+	"atune-1.0.0-12.oe2403.loongarch64",
+	"bisheng-jdk-17.0.11-1.oe2403.loongarch64",
+	"iSulad-2.1.5-4.oe2403.loongarch64",
+	"firewalld-1.2.5-3.oe2403.noarch",
+	"dnf-4.16.2-3.oe2403.noarch",
+}
+
 func cmdDnf(_ context.Context, p *shell.Proc) int {
 	p.Printf("Last metadata expiration check: 1:14:22 ago.\nDependencies resolved.\nNothing to do.\nComplete!\n")
-	return 0
-}
-
-func cmdRpm(_ context.Context, p *shell.Proc) int {
-	p.Printf("openEuler-release-24.03LTS-56.oe2403.loongarch64\n" +
-		"kernel-6.6.0-28.0.0.34.oe2403.loongarch64\n" +
-		"openssh-server-9.3p2-3.oe2403.loongarch64\n" +
-		"docker-engine-24.0.9-2.oe2403.loongarch64\n" +
-		"postgresql-server-15.8-1.oe2403.loongarch64\n" +
-		"atune-1.0.0-12.oe2403.loongarch64\n" +
-		"bisheng-jdk-17.0.11-1.oe2403.loongarch64\n" +
-		"iSulad-2.1.5-4.oe2403.loongarch64\n" +
-		"firewalld-1.2.5-3.oe2403.noarch\n" +
-		"dnf-4.16.2-3.oe2403.noarch\n")
-	return 0
-}
-
-func cmdGetenforce(_ context.Context, p *shell.Proc) int { p.Printf("Enforcing\n"); return 0 }
-func cmdSetenforce(_ context.Context, _ *shell.Proc) int { return 0 }
-func cmdSestatus(_ context.Context, p *shell.Proc) int {
-	p.Printf("SELinux status:                 enabled\nSELinuxfs mount:                /sys/fs/selinux\n" +
-		"Current mode:                   enforcing\nMode from config file:          enforcing\n" +
-		"Loaded policy name:             targeted\n")
-	return 0
-}
-
-func cmdFirewallCmd(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "--state") {
-		p.Printf("running\n")
-		return 0
-	}
-	if slices.Contains(p.Args[1:], "--reload") {
-		p.Printf("success\n")
-		return 0
-	}
-	p.Printf("public (active)\n  target: default\n  interfaces: enp3s0\n" +
-		"  services: dhcpv6-client ssh\n  ports: \n")
 	return 0
 }
 
@@ -594,92 +526,9 @@ func cmdAtuneAdm(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdTimedatectl(_ context.Context, p *shell.Proc) int {
-	utc := time.Now().UTC()
-	cst := utc.In(cstZone)
-	p.Printf("               Local time: %s\n", cst.Format("Mon 2006-01-02 15:04:05 CST"))
-	p.Printf("           Universal time: %s\n", utc.Format("Mon 2006-01-02 15:04:05 UTC"))
-	p.Printf("                 RTC time: %s\n", utc.Format("Mon 2006-01-02 15:04:05"))
-	p.Printf("                Time zone: Asia/Shanghai (CST, +0800)\n")
-	p.Printf("System clock synchronized: yes\n")
-	p.Printf("              NTP service: active\n")
-	p.Printf("          RTC in local TZ: no\n")
-	return 0
-}
-
-func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) >= 2 && strings.HasPrefix(p.Args[1], "r") {
-		p.Printf("default via %s dev enp3s0 proto static metric 100\n", e.Config.Gateway)
-		return 0
-	}
-	p.Printf("1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN\n    inet 127.0.0.1/8 scope host lo\n")
-	p.Printf("2: enp3s0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP\n"+
-		"    link/ether %s brd ff:ff:ff:ff:ff:ff\n    inet %s/24 scope global enp3s0\n",
-		defaultMAC, e.Config.IPv4)
-	return 0
-}
-
-func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
-	p.Printf("Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n")
-	p.Printf("tcp   LISTEN 0      128    0.0.0.0:22         0.0.0.0:*         users:((\"sshd\",pid=918,fd=3))\n")
-	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
-	for i := range ls {
-		l := &ls[i]
-		addr, _, _ := listenAddr(&l.Daemon, l.Port)
-		peer := "0.0.0.0:*"
-		if strings.HasPrefix(addr, "*") {
-			peer = "*:*"
-		}
-		p.Printf("tcp   LISTEN 0      %-6d %-18s %-17s users:((\"%s\",pid=%d,fd=%d))\n",
-			backlog(&l.Daemon, l.Port), addr, peer, l.Daemon.Comm, l.Daemon.PID, 20+i)
-		if l.Daemon.Comm == "postmaster" { // PostgreSQL binds an IPv6-only socket beside its IPv4 one
-			p.Printf("tcp   LISTEN 0      %-6d %-18s %-17s users:((\"%s\",pid=%d,fd=%d))\n",
-				backlog(&l.Daemon, l.Port), "[::]:"+strconv.Itoa(l.Port), "[::]:*", l.Daemon.Comm, l.Daemon.PID, 20+i)
-		}
-	}
-	p.Printf("tcp   ESTAB  0      0      %s:22       %s:51420   users:((\"sshd\",pid=1440,fd=4))\n",
-		e.Config.IPv4, env.SubnetJumpIP(e.Config.IPv4, "10.48.12.2"))
-	return 0
-}
-
-func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
-	p.Printf("Active Internet connections (servers and established)\n")
-	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
-	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      918/sshd\n")
-	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
-	for i := range ls {
-		l := &ls[i]
-		_, addr, proto := listenAddr(&l.Daemon, l.Port)
-		foreign := "0.0.0.0:*"
-		if proto == "tcp6" {
-			foreign = ":::*"
-		}
-		prog := l.Daemon.Comm
-		if len(prog) > 18-len(strconv.Itoa(l.Daemon.PID)) {
-			prog = prog[:18-len(strconv.Itoa(l.Daemon.PID))]
-		}
-		p.Printf("%s       0      0 %-23s %-23s LISTEN      %d/%s\n", proto, addr, foreign, l.Daemon.PID, prog)
-		if l.Daemon.Comm == "postmaster" {
-			p.Printf("tcp6       0      0 %-23s %-23s LISTEN      %d/%s\n", ":::"+strconv.Itoa(l.Port), ":::*", l.Daemon.PID, prog)
-		}
-	}
-	p.Printf("tcp        0      0 %-23s %-23s ESTABLISHED 1440/sshd\n",
-		e.Config.IPv4+":22", env.SubnetJumpIP(e.Config.IPv4, "10.48.12.2")+":51420")
-	return 0
-}
-
-func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
-	p.Printf("enp3s0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n"+
-		"        inet %s  netmask %s\n        ether %s  (Ethernet)\n",
-		e.Config.IPv4, defaultNetmask, defaultMAC)
-	return 0
-}
-
 func (e *Env) cmdSystemctl(ctx context.Context, proc *shell.Proc) int {
 	return debianriscv.RunSystemctl(ctx, proc, e.Config.Hostname, e.Units)
 }
-
-func cmdSudo(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }
 
 var pciDevices = []unixcmd.PCIDevice{
 	{Slot: "00:00.0", Class: "Host bridge", ClassID: "0600", Desc: "Loongson Technology LLC 7A2000 Host Bridge", ID: "0014:7a00"},

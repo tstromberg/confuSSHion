@@ -6,7 +6,6 @@ import (
 	"maps"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -57,7 +56,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Uname(h), "/usr/bin/uname", "/bin/uname")
 	reg(unixcmd.Arch(h), "/usr/bin/arch", "/bin/arch")
 	reg(unixcmd.Hostname(h), "/usr/bin/hostname", "/bin/hostname")
-	reg(cmdHostid, "/usr/bin/hostid", "/bin/hostid")
+	reg(unixcmd.Hostid("160a143e"), "/usr/bin/hostid", "/bin/hostid")
 	reg(unixcmd.Nproc(h, cpuCores), "/usr/bin/nproc", "/bin/nproc")
 	reg(unixcmd.Lscpu(lscpuLines), "/usr/bin/lscpu", "/bin/lscpu")
 	reg(cmdLsblk, "/usr/bin/lsblk", "/bin/lsblk")
@@ -67,9 +66,13 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdBlkid, "/usr/bin/blkid", "/usr/sbin/blkid", "/sbin/blkid")
 	reg(cmdFindmnt, "/usr/bin/findmnt", "/bin/findmnt")
 	reg(cmdSwapon, "/usr/bin/swapon", "/usr/sbin/swapon", "/sbin/swapon")
-	reg(cmdPvs, "/usr/bin/pvs", "/usr/sbin/pvs", "/sbin/pvs")
-	reg(cmdVgs, "/usr/bin/vgs", "/usr/sbin/vgs", "/sbin/vgs")
-	reg(cmdLvs, "/usr/bin/lvs", "/usr/sbin/lvs", "/sbin/lvs")
+	pvs, vgs, lvs := unixcmd.LVM(unixcmd.LVMConfig{
+		PV: "/dev/nvme0n1p3", VG: "astra-vg", Size: "<464.26g", Free: "<8.26g",
+		LVs: []unixcmd.LVMVolume{{Name: "root", Size: "440.00g"}, {Name: "swap_1", Size: "16.00g"}},
+	})
+	reg(pvs, "/usr/bin/pvs", "/usr/sbin/pvs", "/sbin/pvs")
+	reg(vgs, "/usr/bin/vgs", "/usr/sbin/vgs", "/sbin/vgs")
+	reg(lvs, "/usr/bin/lvs", "/usr/sbin/lvs", "/sbin/lvs")
 	reg(debianriscv.CmdLsmod, "/usr/bin/lsmod", "/bin/lsmod", "/usr/sbin/lsmod", "/sbin/lsmod")
 	reg(debianriscv.CmdModprobe, "/usr/bin/modprobe", "/usr/sbin/modprobe", "/sbin/modprobe")
 	reg(unixcmd.Dmidecode(unixcmd.DMI{Version: "3.2", Manufacturer: "Aquarius", Product: "Aquarius Server T50 D112CF"}),
@@ -86,7 +89,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/usr/bin/killall", "/bin/killall", "/usr/bin/pidof", "/bin/pidof", "/usr/sbin/pidof", "/sbin/pidof")
 	reg(unixcmd.W(h), "/usr/bin/w", "/bin/w")
 	reg(unixcmd.Who(h), "/usr/bin/who", "/bin/who")
-	reg(e.cmdLast, "/usr/bin/last", "/bin/last")
+	reg(unixcmd.SimpleLast(h, "root", "asokolov", 4*time.Hour, 31*time.Minute), "/usr/bin/last", "/bin/last")
 	reg(solaris11.CmdLastlog, "/usr/bin/lastlog", "/bin/lastlog")
 	reg(unixcmd.ID(e.LookupPersonaUser, ""), "/usr/bin/id", "/bin/id")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
@@ -94,9 +97,19 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdUmount, "/usr/bin/umount", "/bin/umount")
 
 	// Astra Linux / PARSEC / CryptoPro / Debian / container / DB tools.
-	reg(cmdApt, "/usr/bin/apt", "/bin/apt", "/usr/bin/apt-get", "/bin/apt-get")
-	reg(cmdAptCache, "/usr/bin/apt-cache", "/bin/apt-cache")
-	reg(cmdDpkg, "/usr/bin/dpkg", "/bin/dpkg")
+	aptCmd, aptCacheCmd, dpkgCmd := unixcmd.AptDpkg(unixcmd.AptConfig{
+		Arch: "amd64", Suite: "1.7_x86-64", DefaultPkg: "astra-safepolicy",
+		RepoURL: "https://dl.astralinux.ru/astra/frozen/1.7_x86-64/1.7.5/repository-update 1.7_x86-64/main amd64 Packages",
+		UpdateLines: []string{
+			"Hit:1 https://dl.astralinux.ru/astra/frozen/1.7_x86-64/1.7.5/repository-main 1.7_x86-64 InRelease",
+			"Hit:2 https://dl.astralinux.ru/astra/frozen/1.7_x86-64/1.7.5/repository-update 1.7_x86-64 InRelease",
+			"Hit:3 https://dl.astralinux.ru/astra/frozen/1.7_x86-64/1.7.5/repository-base 1.7_x86-64 InRelease",
+		},
+		Packages: astraPackages,
+	})
+	reg(aptCmd, "/usr/bin/apt", "/bin/apt", "/usr/bin/apt-get", "/bin/apt-get")
+	reg(aptCacheCmd, "/usr/bin/apt-cache", "/bin/apt-cache")
+	reg(dpkgCmd, "/usr/bin/dpkg", "/bin/dpkg")
 	reg(cmdPdpID, "/usr/bin/pdp-id", "/bin/pdp-id")
 	reg(cmdPdpLs, "/usr/bin/pdp-ls", "/bin/pdp-ls")
 	reg(cmdAstraModeswitch, "/usr/sbin/astra-modeswitch", "/sbin/astra-modeswitch", "/usr/bin/astra-modeswitch")
@@ -113,19 +126,23 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.NewPerlCmd("5.28.1"), "/usr/bin/perl", "/bin/perl")
 
 	// Networking & firewall.
-	listeners := []solaris11.PortListener{
+	listeners := append([]solaris11.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 914},
-	}
-	listeners = append(listeners, e.webListeners()...)
+	}, solaris11.WebPortListeners(e.webDaemons())...)
 	reg(solaris11.NewLsofCommand(listeners), "/usr/bin/lsof", "/usr/sbin/lsof", "/bin/lsof")
 	reg(solaris11.NewFuserCommand(listeners), "/usr/bin/fuser", "/usr/sbin/fuser", "/bin/fuser")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
 	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"),
 		"/usr/bin/traceroute", "/usr/sbin/traceroute", "/bin/traceroute", "/usr/bin/traceroute6")
-	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")
-	reg(e.cmdSS, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")
-	reg(e.cmdNetstat, "/usr/bin/netstat", "/bin/netstat")
-	reg(e.cmdIfconfig, "/usr/bin/ifconfig", "/usr/sbin/ifconfig", "/sbin/ifconfig")
+	ipCmd, ifconfigCmd, ssCmd, netstatCmd := unixcmd.LinuxNet(unixcmd.LinuxNetConfig{
+		Iface: "ens192", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: defaultNetmask, Gateway: e.Config.Gateway,
+		Host: h, SSHDPID: 914, Daemons: e.webDaemons,
+		SplitStack: func(d *webapp.Daemon) bool { return d.Comm == "postgres" || d.Comm == "redis-server" },
+	})
+	reg(ipCmd, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")
+	reg(ssCmd, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")
+	reg(netstatCmd, "/usr/bin/netstat", "/bin/netstat")
+	reg(ifconfigCmd, "/usr/bin/ifconfig", "/usr/sbin/ifconfig", "/sbin/ifconfig")
 	reg(debianriscv.CmdIptables,
 		"/usr/bin/iptables", "/usr/sbin/iptables", "/sbin/iptables",
 		"/usr/bin/ip6tables", "/usr/sbin/ip6tables", "/sbin/ip6tables")
@@ -145,7 +162,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		Vendor:       "Aquarius",
 		Model:        "Aquarius Server T50 D112CF",
 	}), "/usr/bin/hostnamectl", "/bin/hostnamectl")
-	reg(cmdTimedatectl, "/usr/bin/timedatectl", "/bin/timedatectl")
+	reg(debianriscv.NewTimedatectlCmd(mskZone), "/usr/bin/timedatectl", "/bin/timedatectl")
 	reg(debianriscv.CmdLoginctl, "/usr/bin/loginctl", "/bin/loginctl")
 	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/sbin/sshd", "/usr/bin/sshd")
 	reg(solaris11.CmdCronStub, "/usr/sbin/cron", "/sbin/cron", "/usr/sbin/crond", "/sbin/crond")
@@ -167,7 +184,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/usr/bin/groupdel", "/usr/sbin/groupdel", "/sbin/groupdel")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd", "/bin/gpasswd")
 	reg(unixcmd.Su(unixcmd.SuUtilLinux), "/usr/bin/su", "/bin/su")
-	reg(cmdSudo, "/usr/bin/sudo", "/bin/sudo")
+	reg(solaris11.NewSudoCommand("sudo"), "/usr/bin/sudo", "/bin/sudo")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/usr/bin/shutdown", "/usr/bin/reboot", "/usr/bin/halt", "/usr/bin/poweroff",
 		"/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff",
 		"/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
@@ -186,8 +203,6 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Outbound(e.OnOutbound), "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
 	return cmds
 }
-
-func cmdHostid(_ context.Context, p *shell.Proc) int { p.Printf("160a143e\n"); return 0 }
 
 // lscpuLines is lscpu's output on this machine.
 var lscpuLines = []string{
@@ -299,76 +314,7 @@ func cmdFindmnt(_ context.Context, p *shell.Proc) int {
 func cmdSwapon(_ context.Context, p *shell.Proc) int { return debianriscv.RunSwapon(p) }
 func cmdDf(_ context.Context, p *shell.Proc) int     { return debianriscv.RunDf(p, astraMounts()) }
 func cmdMount(_ context.Context, p *shell.Proc) int  { return debianriscv.RunMount(p, astraMounts()) }
-func cmdUmount(_ context.Context, p *shell.Proc) int {
-	var targets []string
-	for _, a := range p.Args[1:] {
-		if !strings.HasPrefix(a, "-") {
-			targets = append(targets, a)
-		}
-	}
-	if len(targets) == 0 {
-		p.Errorf("umount: bad usage\nTry 'umount --help' for more information.")
-		return 1
-	}
-	if p.Sh.FS.User != "root" {
-		p.Errorf("umount: %s: must be superuser to unmount.", targets[0])
-		return 32
-	}
-	mounts := astraMounts()
-	for _, t := range targets {
-		abs := p.Abs(t)
-		mounted := false
-		for _, m := range mounts {
-			if m.Mountpoint == abs || m.Device == t {
-				mounted = true
-				break
-			}
-		}
-		if mounted {
-			p.Errorf("umount: %s: target is busy.", t)
-		} else {
-			p.Errorf("umount: %s: not mounted.", t)
-		}
-	}
-	return 32
-}
-
-func checkLVMRoot(p *shell.Proc) bool {
-	if p.Sh.FS.User != "root" {
-		p.Errorf("  WARNING: Running as a non-root user. Functionality may be unavailable.\n" +
-			"  /run/lock/lvm/P_global:aux: open failed: Permission denied")
-		return false
-	}
-	return true
-}
-
-func cmdPvs(_ context.Context, p *shell.Proc) int {
-	if !checkLVMRoot(p) {
-		return 5
-	}
-	p.Printf("  PV             VG       Fmt  Attr PSize    PFree\n")
-	p.Printf("  /dev/nvme0n1p3 astra-vg lvm2 a--  <464.26g <8.26g\n")
-	return 0
-}
-
-func cmdVgs(_ context.Context, p *shell.Proc) int {
-	if !checkLVMRoot(p) {
-		return 5
-	}
-	p.Printf("  VG       #PV #LV #SN Attr   VSize    VFree\n")
-	p.Printf("  astra-vg   1   2   0 wz--n- <464.26g <8.26g\n")
-	return 0
-}
-
-func cmdLvs(_ context.Context, p *shell.Proc) int {
-	if !checkLVMRoot(p) {
-		return 5
-	}
-	p.Printf("  LV     VG       Attr       LSize   Pool Origin Data%%  Meta%%  Move Log Cpy%%Sync Convert\n")
-	p.Printf("  root   astra-vg -wi-ao---- 440.00g\n")
-	p.Printf("  swap_1 astra-vg -wi-ao----  16.00g\n")
-	return 0
-}
+func cmdUmount(_ context.Context, p *shell.Proc) int { return debianriscv.RunUmount(p, astraMounts()) }
 
 func cmdLsusb(_ context.Context, p *shell.Proc) int {
 	return debianriscv.RunLsusb(p, []string{
@@ -481,146 +427,22 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	return rows
 }
 
-func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
-	user := p.Sh.FS.User
-	if user == "" {
-		user = "root"
-	}
-	now := time.Now().In(mskZone)
-	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.62.22.2")
-	p.Printf("%-8s pts/0        %-16s %s   still logged in\n", user, e.host().From(p), p.Sh.Login.In(now.Location()).Format("Mon Jan _2 15:04"))
-	p.Printf("asokolov pts/1        %-16s %s - %s  (00:31)\n",
-		jumpIP, now.Add(-4*time.Hour).Format("Mon Jan _2 15:04"), now.Add(-3*time.Hour-29*time.Minute).Format("15:04"))
-	p.Printf("reboot   system boot  %-16s %s   still running\n\nwtmp begins %s\n",
-		kernelRelease, e.BootTime.In(mskZone).Format("Mon Jan _2 15:04"), e.BootTime.In(mskZone).Format("Mon Jan _2 15:04:05 2006"))
-	return 0
-}
-
-type astraPkg struct {
-	name, version, arch, desc string
-	local                     bool
-}
-
-var astraPackages = []astraPkg{
-	{"aldpro-client", "2.2.0-astra1", "amd64", "ALD Pro directory domain client", false},
-	{"apache2", "2.4.59-1+astra1", "amd64", "Apache HTTP Server", false},
-	{"astra-digsig-control", "1.7.5+se16", "amd64", "GOST digital signature enforcement control", false},
-	{"astra-safepolicy", "1.7.5+se16", "amd64", "Astra Linux Special Edition security policies", false},
-	{"chrony", "3.4-4+deb10u2+astra1", "amd64", "Versatile implementation of the Network Time Protocol", false},
-	{"cprocsp-base", "5.0.12900-7", "amd64", "CryptoPro CSP 5.0 R2 base package", true},
-	{"cprocsp-rdr-rutoken", "5.0.12900-7", "amd64", "CryptoPro CSP Aktiv Rutoken ECP reader module", true},
-	{"docker.io", "24.0.9-1+astra1", "amd64", "Linux container runtime", false},
-	{"libccid", "1.4.30-1", "amd64", "PC/SC driver for USB CCID smart card readers", false},
-	{"openssh-server", "1:8.4p1-5+astra2", "amd64", "secure shell (SSH) server", false},
-	{"parsec-tools", "1.6.4-astra1", "amd64", "PARSEC mandatory access control utilities", false},
-	{"pcscd", "1.8.24-1", "amd64", "Middleware to access a smart card using PC/SC", false},
-	{"postgresql-15", "15.7-0+astra1", "amd64", "The World's Most Advanced Open Source Relational Database", false},
-	{"redis-server", "5:5.0.3-4+deb10u3+astra1", "amd64", "Persistent key-value database with network interface", false},
-	{"ufw", "0.36-1+astra1", "all", "program for managing a Netfilter firewall", false},
-}
-
-func lookupAstraPkg(name string) (astraPkg, bool) {
-	for _, pkg := range astraPackages {
-		if pkg.name == name {
-			return pkg, true
-		}
-	}
-	return astraPkg{}, false
-}
-
-func cmdApt(_ context.Context, p *shell.Proc) int {
-	sub := ""
-	for _, a := range p.Args[1:] {
-		if !strings.HasPrefix(a, "-") {
-			sub = a
-			break
-		}
-	}
-	if sub == "list" {
-		p.Printf("Listing... Done\n")
-		for _, pkg := range astraPackages {
-			if pkg.local {
-				p.Printf("%s/now %s %s [installed,local]\n", pkg.name, pkg.version, pkg.arch)
-			} else {
-				p.Printf("%s/1.7_x86-64,now %s %s [installed]\n", pkg.name, pkg.version, pkg.arch)
-			}
-		}
-		return 0
-	}
-	if sub == "show" {
-		if len(p.Args) < 3 {
-			p.Errorf("E: No packages found")
-			return 100
-		}
-		if pkg, ok := lookupAstraPkg(p.Args[2]); ok {
-			p.Printf("Package: %s\nVersion: %s\nArchitecture: %s\nStatus: install ok installed\nDescription: %s\n",
-				pkg.name, pkg.version, pkg.arch, pkg.desc)
-			return 0
-		}
-		p.Errorf("N: Unable to locate package %s", p.Args[2])
-		return 100
-	}
-	if p.Sh.FS.User != "root" {
-		p.Errorf("E: Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)\nE: Unable to lock directory /var/lib/apt/lists/")
-		return 100
-	}
-	if sub == "update" {
-		p.Printf("Hit:1 https://dl.astralinux.ru/astra/frozen/1.7_x86-64/1.7.5/repository-main 1.7_x86-64 InRelease\n" +
-			"Hit:2 https://dl.astralinux.ru/astra/frozen/1.7_x86-64/1.7.5/repository-update 1.7_x86-64 InRelease\n" +
-			"Hit:3 https://dl.astralinux.ru/astra/frozen/1.7_x86-64/1.7.5/repository-base 1.7_x86-64 InRelease\n" +
-			"Reading package lists... Done\nBuilding dependency tree\nReading state information... Done\n" +
-			"All packages are up to date.\n")
-		return 0
-	}
-	p.Printf("Reading package lists... Done\nBuilding dependency tree\nReading state information... Done\n" +
-		"0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
-	return 0
-}
-
-func cmdAptCache(_ context.Context, p *shell.Proc) int {
-	name := "astra-safepolicy"
-	if len(p.Args) >= 3 && (p.Args[1] == "policy" || p.Args[1] == "show") {
-		name = p.Args[2]
-	}
-	pkg, ok := lookupAstraPkg(name)
-	if !ok {
-		if len(p.Args) >= 2 && p.Args[1] == "show" {
-			p.Errorf("N: Unable to locate package %s\nE: No packages found", name)
-			return 100
-		}
-		p.Printf("N: Unable to locate package %s\n", name)
-		return 0
-	}
-	if len(p.Args) >= 2 && p.Args[1] == "show" {
-		p.Printf("Package: %s\nVersion: %s\nArchitecture: %s\nDescription: %s\n", pkg.name, pkg.version, pkg.arch, pkg.desc)
-		return 0
-	}
-	p.Printf("%s:\n  Installed: %s\n  Candidate: %s\n  Version table:\n"+
-		" *** %s 500\n        500 https://dl.astralinux.ru/astra/frozen/1.7_x86-64/1.7.5/repository-update 1.7_x86-64/main amd64 Packages\n"+
-		"        100 /var/lib/dpkg/status\n", pkg.name, pkg.version, pkg.version, pkg.version)
-	return 0
-}
-
-func cmdDpkg(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "--print-architecture") {
-		p.Printf("amd64\n")
-		return 0
-	}
-	if len(p.Args) >= 3 && (p.Args[1] == "-s" || p.Args[1] == "--status") {
-		if pkg, ok := lookupAstraPkg(p.Args[2]); ok {
-			p.Printf("Package: %s\nStatus: install ok installed\nArchitecture: %s\nVersion: %s\nDescription: %s\n",
-				pkg.name, pkg.arch, pkg.version, pkg.desc)
-			return 0
-		}
-		p.Errorf("dpkg-query: package '%s' is not installed and no information is available", p.Args[2])
-		return 1
-	}
-	p.Printf("Desired=Unknown/Install/Remove/Purge/Hold\n| Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend\n" +
-		"+++-===========================-==========================-============-==============================================\n")
-	for _, pkg := range astraPackages {
-		p.Printf("ii  %-27s %-26s %-12s %s\n", pkg.name, pkg.version, pkg.arch, pkg.desc)
-	}
-	return 0
+var astraPackages = []unixcmd.DebPkg{
+	{Name: "aldpro-client", Version: "2.2.0-astra1", Arch: "amd64", Desc: "ALD Pro directory domain client"},
+	{Name: "apache2", Version: "2.4.59-1+astra1", Arch: "amd64", Desc: "Apache HTTP Server"},
+	{Name: "astra-digsig-control", Version: "1.7.5+se16", Arch: "amd64", Desc: "GOST digital signature enforcement control"},
+	{Name: "astra-safepolicy", Version: "1.7.5+se16", Arch: "amd64", Desc: "Astra Linux Special Edition security policies"},
+	{Name: "chrony", Version: "3.4-4+deb10u2+astra1", Arch: "amd64", Desc: "Versatile implementation of the Network Time Protocol"},
+	{Name: "cprocsp-base", Version: "5.0.12900-7", Arch: "amd64", Desc: "CryptoPro CSP 5.0 R2 base package", Local: true},
+	{Name: "cprocsp-rdr-rutoken", Version: "5.0.12900-7", Arch: "amd64", Desc: "CryptoPro CSP Aktiv Rutoken ECP reader module", Local: true},
+	{Name: "docker.io", Version: "24.0.9-1+astra1", Arch: "amd64", Desc: "Linux container runtime"},
+	{Name: "libccid", Version: "1.4.30-1", Arch: "amd64", Desc: "PC/SC driver for USB CCID smart card readers"},
+	{Name: "openssh-server", Version: "1:8.4p1-5+astra2", Arch: "amd64", Desc: "secure shell (SSH) server"},
+	{Name: "parsec-tools", Version: "1.6.4-astra1", Arch: "amd64", Desc: "PARSEC mandatory access control utilities"},
+	{Name: "pcscd", Version: "1.8.24-1", Arch: "amd64", Desc: "Middleware to access a smart card using PC/SC"},
+	{Name: "postgresql-15", Version: "15.7-0+astra1", Arch: "amd64", Desc: "The World's Most Advanced Open Source Relational Database"},
+	{Name: "redis-server", Version: "5:5.0.3-4+deb10u3+astra1", Arch: "amd64", Desc: "Persistent key-value database with network interface"},
+	{Name: "ufw", Version: "0.36-1+astra1", Arch: "all", Desc: "program for managing a Netfilter firewall"},
 }
 
 func cmdPdpID(_ context.Context, p *shell.Proc) int {
@@ -725,94 +547,9 @@ func cmdUfw(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdTimedatectl(_ context.Context, p *shell.Proc) int {
-	utc := time.Now().UTC()
-	msk := utc.In(mskZone)
-	p.Printf("               Local time: %s\n", msk.Format("Mon 2006-01-02 15:04:05 MSK"))
-	p.Printf("           Universal time: %s\n", utc.Format("Mon 2006-01-02 15:04:05 UTC"))
-	p.Printf("                 RTC time: %s\n", utc.Format("Mon 2006-01-02 15:04:05"))
-	p.Printf("                Time zone: Europe/Moscow (MSK, +0300)\n")
-	p.Printf("System clock synchronized: yes\n")
-	p.Printf("              NTP service: active\n")
-	p.Printf("          RTC in local TZ: no\n")
-	return 0
-}
-
-func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) >= 2 && strings.HasPrefix(p.Args[1], "r") {
-		p.Printf("default via %s dev ens192 proto static\n", e.Config.Gateway)
-		return 0
-	}
-	p.Printf("1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN\n    inet 127.0.0.1/8 scope host lo\n")
-	p.Printf("2: ens192: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP\n"+
-		"    link/ether %s brd ff:ff:ff:ff:ff:ff\n    inet %s/24 scope global ens192\n",
-		defaultMAC, e.Config.IPv4)
-	return 0
-}
-
-func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
-	p.Printf("Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n")
-	p.Printf("tcp   LISTEN 0      128    0.0.0.0:22         0.0.0.0:*         users:((\"sshd\",pid=914,fd=3))\n")
-	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
-	for i := range ls {
-		l := &ls[i]
-		addr, _, _ := listenAddr(&l.Daemon, l.Port)
-		peer := "0.0.0.0:*"
-		if strings.HasPrefix(addr, "*") {
-			peer = "*:*"
-		}
-		p.Printf("tcp   LISTEN 0      %-6d %-18s %-17s users:((\"%s\",pid=%d,fd=%d))\n",
-			backlog(&l.Daemon, l.Port), addr, peer, l.Daemon.Comm, l.Daemon.PID, 20+i)
-		if splitStack(&l.Daemon) {
-			p.Printf("tcp   LISTEN 0      %-6d %-18s %-17s users:((\"%s\",pid=%d,fd=%d))\n",
-				backlog(&l.Daemon, l.Port), "[::]:"+strconv.Itoa(l.Port), "[::]:*", l.Daemon.Comm, l.Daemon.PID, 20+i)
-		}
-	}
-	sessPID := max(p.Sh.PID-2, 1198)
-	p.Printf("tcp   ESTAB  0      0      %-18s %-17s users:((\"sshd\",pid=%d,fd=4))\n",
-		e.Config.IPv4+":22", e.host().From(p)+":51420", sessPID)
-	return 0
-}
-
-func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
-	p.Printf("Active Internet connections (servers and established)\n")
-	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
-	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      914/sshd\n")
-	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
-	for i := range ls {
-		l := &ls[i]
-		_, addr, proto := listenAddr(&l.Daemon, l.Port)
-		foreign := "0.0.0.0:*"
-		if proto == "tcp6" {
-			foreign = ":::*"
-		}
-		prog := l.Daemon.Comm
-		if len(prog) > 18-len(strconv.Itoa(l.Daemon.PID)) {
-			prog = prog[:18-len(strconv.Itoa(l.Daemon.PID))]
-		}
-		p.Printf("%s       0      0 %-23s %-23s LISTEN      %d/%s\n", proto, addr, foreign, l.Daemon.PID, prog)
-		if splitStack(&l.Daemon) {
-			p.Printf("tcp6       0      0 %-23s %-23s LISTEN      %d/%s\n", ":::"+strconv.Itoa(l.Port), ":::*", l.Daemon.PID, prog)
-		}
-	}
-	sessPID := max(p.Sh.PID-2, 1198)
-	p.Printf("tcp        0      0 %-23s %-23s ESTABLISHED %d/sshd\n",
-		e.Config.IPv4+":22", e.host().From(p)+":51420", sessPID)
-	return 0
-}
-
-func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
-	p.Printf("ens192: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n"+
-		"        inet %s  netmask %s\n        ether %s  (Ethernet)\n",
-		e.Config.IPv4, defaultNetmask, defaultMAC)
-	return 0
-}
-
 func (e *Env) cmdSystemctl(ctx context.Context, proc *shell.Proc) int {
 	return debianriscv.RunSystemctl(ctx, proc, e.Config.Hostname, e.Units)
 }
-
-func cmdSudo(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }
 
 var pciDevices = []unixcmd.PCIDevice{
 	{Slot: "00:00.0", Class: "Host bridge", ClassID: "0600", Desc: "Intel Corporation Ice Lake-SP Host Bridge", ID: "8086:09a2"},

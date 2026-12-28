@@ -36,11 +36,11 @@ type apacheXPApp struct {
 	Started      time.Time
 	ContentMTime time.Time
 	Hostname     string
-	IPv4     string
-	DocRoot  string
-	User     string
-	Group    string
-	PIDs     []int
+	IPv4         string
+	DocRoot      string
+	User         string
+	Group        string
+	PIDs         []int
 }
 
 func newApacheXP(started, contentMTime time.Time, hostname, ipv4 string) *apacheXPApp {
@@ -51,11 +51,11 @@ func newApacheXP(started, contentMTime time.Time, hostname, ipv4 string) *apache
 		Started:      started,
 		ContentMTime: contentMTime,
 		Hostname:     hostname,
-		IPv4:     ipv4,
-		DocRoot:  xpApacheDocRoot,
-		User:     systemUser.Name,
-		Group:    systemUser.Group,
-		PIDs:     []int{1624, 1656},
+		IPv4:         ipv4,
+		DocRoot:      xpApacheDocRoot,
+		User:         systemUser.Name,
+		Group:        systemUser.Group,
+		PIDs:         []int{1624, 1656},
 	}
 }
 

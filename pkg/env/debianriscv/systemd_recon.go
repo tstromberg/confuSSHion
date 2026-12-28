@@ -79,22 +79,34 @@ func NewHostnamectlCmd(id HostIdentity) shell.Command {
 	}
 }
 
-// CmdTimedatectl renders authentic systemd timedatectl(1) output.
-func CmdTimedatectl(_ context.Context, p *shell.Proc) int {
-	zone := env.LocalZone(p)
-	now := time.Now().In(zone)
-	name := zone.String()
-	if name == "UTC" {
-		name = "Etc/UTC"
+// CmdTimedatectl renders authentic systemd timedatectl(1) output using the
+// shell's local timezone.
+func CmdTimedatectl(ctx context.Context, p *shell.Proc) int {
+	return NewTimedatectlCmd(nil)(ctx, p)
+}
+
+// NewTimedatectlCmd returns a timedatectl(1) command pinned to zone (or the
+// shell's local timezone when zone is nil).
+func NewTimedatectlCmd(zone *time.Location) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		loc := zone
+		if loc == nil {
+			loc = env.LocalZone(p)
+		}
+		now := time.Now().In(loc)
+		name := loc.String()
+		if name == "UTC" {
+			name = "Etc/UTC"
+		}
+		p.Printf("               Local time: %s\n", now.Format("Mon 2006-01-02 15:04:05 MST"))
+		p.Printf("           Universal time: %s\n", now.UTC().Format("Mon 2006-01-02 15:04:05 UTC"))
+		p.Printf("                 RTC time: %s\n", now.UTC().Format("Mon 2006-01-02 15:04:05"))
+		p.Printf("                Time zone: %s (%s)\n", name, now.Format("MST, -0700"))
+		p.Printf("System clock synchronized: yes\n")
+		p.Printf("              NTP service: active\n")
+		p.Printf("          RTC in local TZ: no\n")
+		return 0
 	}
-	p.Printf("               Local time: %s\n", now.Format("Mon 2006-01-02 15:04:05 MST"))
-	p.Printf("           Universal time: %s\n", now.UTC().Format("Mon 2006-01-02 15:04:05 UTC"))
-	p.Printf("                 RTC time: %s\n", now.UTC().Format("Mon 2006-01-02 15:04:05"))
-	p.Printf("                Time zone: %s (%s)\n", name, now.Format("MST, -0700"))
-	p.Printf("System clock synchronized: yes\n")
-	p.Printf("              NTP service: active\n")
-	p.Printf("          RTC in local TZ: no\n")
-	return 0
 }
 
 // CmdLoginctl renders authentic systemd loginctl(1) output.

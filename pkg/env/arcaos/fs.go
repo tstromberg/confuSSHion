@@ -2,8 +2,7 @@ package arcaos
 
 import (
 	"fmt"
-	"hash/fnv"
-	"io"
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"io/fs"
 	"path"
 	"strings"
@@ -51,10 +50,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node, now time.Time) {
 	}
 	bin := func(p string, minSz, maxSz int64) {
 		dir(path.Dir(p))
-		sz := realisticSize(p, minSz, maxSz)
+		sz := env.RealisticSize(p, minSz, maxSz)
 		nodes[p] = &vfs.Node{
 			Mode: 0o755, Owner: "root", Group: "root", MTime: installedAt,
-			Source: paddedReader{head: lxHeader, size: sz}, Size: sz,
+			Source: &env.PaddedReader{Header: lxHeader, Size: sz}, Size: sz,
 		}
 	}
 
@@ -347,28 +346,3 @@ var lxHeader = []byte{
 
 // paddedReader is head followed by zeros up to size bytes, giving synthetic
 // executables realistic sizes without holding them in memory.
-type paddedReader struct {
-	head []byte
-	size int64
-}
-
-func (r paddedReader) ReadAt(p []byte, off int64) (int, error) {
-	if off >= r.size {
-		return 0, io.EOF
-	}
-	n := int(min(int64(len(p)), r.size-off))
-	clear(p[:n])
-	if off < int64(len(r.head)) {
-		copy(p[:n], r.head[off:])
-	}
-	if off+int64(n) >= r.size {
-		return n, io.EOF
-	}
-	return n, nil
-}
-
-func realisticSize(p string, minSz, maxSz int64) int64 {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(p))
-	return minSz + int64(h.Sum32())%(maxSz-minSz)
-}

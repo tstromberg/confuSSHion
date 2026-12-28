@@ -1,6 +1,7 @@
 package os400
 
 import (
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"io/fs"
 	"strings"
 	"time"
@@ -234,7 +235,7 @@ func (e *Env) seedLibraries(nodes map[string]*vfs.Node) {
 		if publicExclude[o.Name+"."+o.Type] {
 			mode = 0o600
 		}
-		t.nodes[p] = &vfs.Node{Mode: mode, Owner: owner, Group: "0", MTime: t.mtime, Source: paddedReader{size: o.Size}, Size: o.Size}
+		t.nodes[p] = &vfs.Node{Mode: mode, Owner: owner, Group: "0", MTime: t.mtime, Source: &env.PaddedReader{Size: o.Size}, Size: o.Size}
 	}
 	seedProfiles(t, now)
 

@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"math/rand/v2"
 	"path"
 	"strings"
 	"sync/atomic"
@@ -289,17 +288,17 @@ func (*Env) ExecDelay(ctx context.Context, resolvedPath string) {
 		minMs, maxMs = 60, 180
 	default:
 	}
-	sleepJitter(ctx, minMs, maxMs)
+	env.SleepJitter(ctx, minMs, maxMs)
 }
 
 // LoginDelay implements env.Persona: RACF verification and the OMVS
 // address space creation make z/OS logins slow.
 func (*Env) LoginDelay(ctx context.Context, interactive bool) {
 	if interactive {
-		sleepJitter(ctx, 400, 900)
+		env.SleepJitter(ctx, 400, 900)
 		return
 	}
-	sleepJitter(ctx, 200, 500)
+	env.SleepJitter(ctx, 200, 500)
 }
 
 // LLMPromptHeader implements env.Persona.
@@ -313,19 +312,6 @@ func (e *Env) LLMPromptHeader(user, cwd string) string {
 		e.Config.Hostname, unameRelease, unameVersion, machineType, sysplexName,
 		strings.ToLower(e.Config.Hostname), e.Config.IPv4, strings.ToUpper(user), cwd,
 	)
-}
-
-func sleepJitter(ctx context.Context, minMs, maxMs int) {
-	dur := time.Duration(minMs) * time.Millisecond
-	if maxMs > minMs {
-		dur += time.Duration(rand.IntN(maxMs-minMs)) * time.Millisecond //nolint:gosec // non-crypto latency jitter
-	}
-	timer := time.NewTimer(dur)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-	case <-timer.C:
-	}
 }
 
 // dynamicUID assigns an OMVS UID to a user the persona does not define, as

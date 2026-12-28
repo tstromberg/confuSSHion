@@ -23,6 +23,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 func cmdTee(_ context.Context, p *shell.Proc) int {
@@ -1681,6 +1682,21 @@ type PortListener struct {
 	Addr    string // e.g. "*:ssh" or "*:22"
 	Port    int
 	PID     int
+}
+
+// WebPortListeners converts active webapp daemons into PortListener entries
+// for lsof(8) and fuser(1).
+func WebPortListeners(daemons []webapp.Daemon) []PortListener {
+	ls := webapp.Listeners(webapp.SelectDaemons(daemons, nil))
+	out := make([]PortListener, 0, len(ls))
+	for i := range ls {
+		l := &ls[i]
+		out = append(out, PortListener{
+			Command: l.Daemon.Comm, User: l.Daemon.User, Proto: "TCP",
+			Addr: "*:" + strconv.Itoa(l.Port), Port: l.Port, PID: l.Daemon.PID,
+		})
+	}
+	return out
 }
 
 // NewLsofCommand returns a Linux/POSIX lsof(8) handler backed by the persona's

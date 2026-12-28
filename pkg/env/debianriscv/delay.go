@@ -4,10 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"os"
 	"path"
 	"strings"
-	"time"
 )
 
 // DisableDelays suppresses simulated execution and login latency when true
@@ -30,7 +30,7 @@ func execDelay(ctx context.Context, resolvedPath string) {
 	default:
 		minMs, maxMs = 15, 75
 	}
-	sleepJitter(ctx, minMs, maxMs)
+	env.SleepJitter(ctx, minMs, maxMs)
 }
 
 func loginDelay(ctx context.Context, interactive bool) {
@@ -38,26 +38,10 @@ func loginDelay(ctx context.Context, interactive bool) {
 		return
 	}
 	if interactive {
-		sleepJitter(ctx, 220, 680)
+		env.SleepJitter(ctx, 220, 680)
 		return
 	}
-	sleepJitter(ctx, 80, 240)
-}
-
-func sleepJitter(ctx context.Context, minMs, maxMs int) {
-	ms := minMs
-	if span := maxMs - minMs; span > 0 {
-		ms += randInt(span + 1)
-	}
-	if ms <= 0 {
-		return
-	}
-	t := time.NewTimer(time.Duration(ms) * time.Millisecond)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-	case <-t.C:
-	}
+	env.SleepJitter(ctx, 80, 240)
 }
 
 func randInt(n int) int {

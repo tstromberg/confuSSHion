@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -67,9 +66,13 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdFindmnt, "/usr/bin/findmnt", "/bin/findmnt")
 	reg(cmdSwapon, "/usr/bin/swapon", "/usr/sbin/swapon", "/sbin/swapon")
 	reg(cmdZramctl, "/usr/bin/zramctl", "/usr/sbin/zramctl", "/sbin/zramctl")
-	reg(cmdPvs, "/usr/bin/pvs", "/usr/sbin/pvs", "/sbin/pvs")
-	reg(cmdVgs, "/usr/bin/vgs", "/usr/sbin/vgs", "/sbin/vgs")
-	reg(cmdLvs, "/usr/bin/lvs", "/usr/sbin/lvs", "/sbin/lvs")
+	pvs, vgs, lvs := unixcmd.LVM(unixcmd.LVMConfig{
+		PV: "/dev/nvme0n1p3", VG: "fedora", Size: "<464.17g", Free: "<14.17g",
+		LVs: []unixcmd.LVMVolume{{Name: "root", Size: "450.00g"}},
+	})
+	reg(pvs, "/usr/bin/pvs", "/usr/sbin/pvs", "/sbin/pvs")
+	reg(vgs, "/usr/bin/vgs", "/usr/sbin/vgs", "/sbin/vgs")
+	reg(lvs, "/usr/bin/lvs", "/usr/sbin/lvs", "/sbin/lvs")
 	reg(debianriscv.CmdLsmod, "/usr/bin/lsmod", "/usr/sbin/lsmod", "/sbin/lsmod")
 	reg(debianriscv.CmdModprobe, "/usr/bin/modprobe", "/usr/sbin/modprobe", "/sbin/modprobe")
 	reg(unixcmd.Dmidecode(unixcmd.DMI{Version: "3.6", Manufacturer: "Dell Inc.", Product: "PowerEdge R6515"}),
@@ -86,7 +89,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/usr/sbin/pidof", "/sbin/pidof", "/bin/pidof")
 	reg(unixcmd.W(h), "/usr/bin/w")
 	reg(unixcmd.Who(h), "/usr/bin/who")
-	reg(e.cmdLast, "/usr/bin/last")
+	reg(unixcmd.SimpleLast(h, "root", "ops", 4*time.Hour, 25*time.Minute), "/usr/bin/last")
 	reg(solaris11.CmdLastlog, "/usr/bin/lastlog")
 	reg(unixcmd.ID(e.LookupPersonaUser, unixcmd.SELinuxContext), "/usr/bin/id")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
@@ -95,30 +98,39 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	// Fedora / RHEL ecosystem tools.
 	reg(cmdDnf, "/usr/bin/dnf", "/usr/bin/dnf5", "/usr/bin/yum")
-	reg(cmdRpm, "/usr/bin/rpm")
-	reg(cmdGetenforce, "/usr/bin/getenforce", "/usr/sbin/getenforce", "/sbin/getenforce")
-	reg(cmdSetenforce, "/usr/bin/setenforce", "/usr/sbin/setenforce", "/sbin/setenforce")
-	reg(cmdSestatus, "/usr/bin/sestatus", "/usr/sbin/sestatus", "/sbin/sestatus")
-	reg(cmdFirewallCmd, "/usr/bin/firewall-cmd")
+	reg(unixcmd.RPM("4.20.1", fedoraRPMs), "/usr/bin/rpm")
+	getenf, setenf, sestat := unixcmd.SELinux("enforcing")
+	reg(getenf, "/usr/bin/getenforce", "/usr/sbin/getenforce", "/sbin/getenforce")
+	reg(setenf, "/usr/bin/setenforce", "/usr/sbin/setenforce", "/sbin/setenforce")
+	reg(sestat, "/usr/bin/sestatus", "/usr/sbin/sestatus", "/sbin/sestatus")
+	reg(unixcmd.Firewalld("FedoraServer (default, active)", "eno1", "cockpit dhcpv6-client ssh"), "/usr/bin/firewall-cmd")
 	reg(cmdPodman, "/usr/bin/podman")
 	reg(e.docker.Command(), "/usr/bin/docker")
 	reg(debianriscv.NewPython3Cmd("3.13.3"), "/usr/bin/python3", "/bin/python3")
 	reg(debianriscv.NewPerlCmd("5.40.1"), e.mt.Perl)
 
 	// Networking & firewall.
-	fedoraListeners := []solaris11.PortListener{
+	fedoraListeners := append([]solaris11.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 912},
 		{Command: "systemd", User: "root", Proto: "TCP", Addr: "*:9090", Port: 9090, PID: 1},
-	}
-	fedoraListeners = append(fedoraListeners, e.webListeners()...)
+	}, solaris11.WebPortListeners(e.webDaemons())...)
 	reg(solaris11.NewLsofCommand(fedoraListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(solaris11.NewFuserCommand(fedoraListeners), "/usr/bin/fuser", "/usr/sbin/fuser")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
 	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"), "/usr/bin/traceroute", "/usr/bin/traceroute6")
-	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip")
-	reg(e.cmdSS, "/usr/bin/ss", "/usr/sbin/ss")
-	reg(e.cmdNetstat, "/usr/bin/netstat")
-	reg(e.cmdIfconfig, "/usr/bin/ifconfig", "/usr/sbin/ifconfig", "/sbin/ifconfig")
+	ipCmd, ifconfigCmd, ssCmd, netstatCmd := unixcmd.LinuxNet(unixcmd.LinuxNetConfig{
+		Iface: "eno1", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: defaultNetmask, Gateway: e.Config.Gateway,
+		RouteMetric: 100, Host: h, SSHDPID: 912, SessionComm: "sshd-session", SessionPort: 50120,
+		ExtraListeners: []unixcmd.ExtraListener{{Comm: "systemd", PID: 1, FD: 48, Port: 9090, Backlog: 4096, IPv6: true}},
+		Daemons:        e.webDaemons,
+		IPv4Only: func(d *webapp.Daemon, port int) bool {
+			return d.Comm == "dockerd" || d.Comm == "postmaster" || (d.Comm == "java" && (port == 80 || port == 443))
+		},
+	})
+	reg(ipCmd, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip")
+	reg(ssCmd, "/usr/bin/ss", "/usr/sbin/ss")
+	reg(netstatCmd, "/usr/bin/netstat")
+	reg(ifconfigCmd, "/usr/bin/ifconfig", "/usr/sbin/ifconfig", "/sbin/ifconfig")
 	reg(debianriscv.CmdIptables,
 		"/usr/bin/iptables", "/usr/sbin/iptables", "/sbin/iptables",
 		"/usr/bin/ip6tables", "/usr/sbin/ip6tables", "/sbin/ip6tables")
@@ -164,7 +176,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/usr/bin/groupdel", "/usr/sbin/groupdel", "/sbin/groupdel")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd")
 	reg(unixcmd.Su(unixcmd.SuUtilLinux), "/usr/bin/su")
-	reg(cmdSudo, "/usr/bin/sudo")
+	reg(solaris11.NewSudoCommand("sudo"), "/usr/bin/sudo")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/usr/bin/shutdown", "/usr/bin/reboot", "/usr/bin/halt", "/usr/bin/poweroff",
 		"/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff")
 
@@ -408,42 +420,6 @@ func cmdZramctl(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func checkLVMRoot(p *shell.Proc) bool {
-	if p.Sh.FS.User != "root" {
-		p.Errorf("  WARNING: Running as a non-root user. Functionality may be unavailable.\n" +
-			"  /run/lock/lvm/P_global:aux: open failed: Permission denied")
-		return false
-	}
-	return true
-}
-
-func cmdPvs(_ context.Context, p *shell.Proc) int {
-	if !checkLVMRoot(p) {
-		return 5
-	}
-	p.Printf("  PV             VG     Fmt  Attr PSize    PFree\n")
-	p.Printf("  /dev/nvme0n1p3 fedora lvm2 a--  <464.17g <14.17g\n")
-	return 0
-}
-
-func cmdVgs(_ context.Context, p *shell.Proc) int {
-	if !checkLVMRoot(p) {
-		return 5
-	}
-	p.Printf("  VG     #PV #LV #SN Attr   VSize    VFree\n")
-	p.Printf("  fedora   1   1   0 wz--n- <464.17g <14.17g\n")
-	return 0
-}
-
-func cmdLvs(_ context.Context, p *shell.Proc) int {
-	if !checkLVMRoot(p) {
-		return 5
-	}
-	p.Printf("  LV   VG     Attr       LSize   Pool Origin Data%%  Meta%%  Move Log Cpy%%Sync Convert\n")
-	p.Printf("  root fedora -wi-ao---- 450.00g\n")
-	return 0
-}
-
 func cmdLsusb(_ context.Context, p *shell.Proc) int {
 	return debianriscv.RunLsusb(p, []string{
 		"Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub",
@@ -507,21 +483,6 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	return rows
 }
 
-func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
-	user := p.Sh.FS.User
-	if user == "" {
-		user = "root"
-	}
-	now := time.Now().UTC()
-	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.42.8.2")
-	p.Printf("%-8s pts/0        %-16s %s   still logged in\n", user, e.host().From(p), p.Sh.Login.In(now.Location()).Format("Mon Jan _2 15:04"))
-	p.Printf("ops      pts/1        %-16s %s - %s  (00:25)\n",
-		jumpIP, now.Add(-4*time.Hour).Format("Mon Jan _2 15:04"), now.Add(-3*time.Hour-35*time.Minute).Format("15:04"))
-	p.Printf("reboot   system boot  %-16s %s   still running\n\nwtmp begins %s\n",
-		kernelRelease, e.BootTime.Format("Mon Jan _2 15:04"), e.BootTime.Format("Mon Jan _2 15:04:05 2006"))
-	return 0
-}
-
 func cmdDf(_ context.Context, p *shell.Proc) int {
 	return debianriscv.RunDf(p, fedoraMounts())
 }
@@ -531,37 +492,7 @@ func cmdMount(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdUmount(_ context.Context, p *shell.Proc) int {
-	var targets []string
-	for _, a := range p.Args[1:] {
-		if !strings.HasPrefix(a, "-") {
-			targets = append(targets, a)
-		}
-	}
-	if len(targets) == 0 {
-		p.Errorf("umount: bad usage\nTry 'umount --help' for more information.")
-		return 1
-	}
-	if p.Sh.FS.User != "root" {
-		p.Errorf("umount: %s: must be superuser to unmount.", targets[0])
-		return 32
-	}
-	mounts := fedoraMounts()
-	for _, t := range targets {
-		abs := p.Abs(t)
-		mounted := false
-		for _, m := range mounts {
-			if m.Mountpoint == abs || m.Device == t {
-				mounted = true
-				break
-			}
-		}
-		if mounted {
-			p.Errorf("umount: %s: target is busy.", t)
-		} else {
-			p.Errorf("umount: %s: not mounted.", t)
-		}
-	}
-	return 32
+	return debianriscv.RunUmount(p, fedoraMounts())
 }
 
 var fedoraRPMs = []string{
@@ -624,89 +555,6 @@ func cmdDnf(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdRpm(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "--version") {
-		p.Printf("RPM version 4.20.1\n")
-		return 0
-	}
-	queryAll := false
-	query := false
-	var targets []string
-	for _, a := range p.Args[1:] {
-		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") {
-			if strings.Contains(a, "q") {
-				query = true
-			}
-			if strings.Contains(a, "a") {
-				queryAll = true
-			}
-			continue
-		}
-		if !strings.HasPrefix(a, "-") {
-			targets = append(targets, a)
-		}
-	}
-	if query && !queryAll && len(targets) > 0 {
-		code := 0
-		for _, t := range targets {
-			found := false
-			for _, pkg := range fedoraRPMs {
-				if pkg == t || strings.HasPrefix(pkg, t+"-") {
-					p.Printf("%s\n", pkg)
-					found = true
-					break
-				}
-			}
-			if !found {
-				p.Printf("package %s is not installed\n", t)
-				code = 1
-			}
-		}
-		return code
-	}
-	for _, pkg := range fedoraRPMs {
-		p.Printf("%s\n", pkg)
-	}
-	return 0
-}
-
-func cmdGetenforce(_ context.Context, p *shell.Proc) int { p.Printf("Enforcing\n"); return 0 }
-func cmdSetenforce(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) < 2 {
-		p.Errorf("usage:  setenforce [ Enforcing | Permissive | 1 | 0 ]")
-		return 1
-	}
-	if p.Sh.FS.User != "root" {
-		p.Errorf("setenforce: setenforce() failed")
-		return 1
-	}
-	return 0
-}
-func cmdSestatus(_ context.Context, p *shell.Proc) int {
-	p.Printf("SELinux status:                 enabled\nSELinuxfs mount:                /sys/fs/selinux\n" +
-		"Current mode:                   enforcing\nMode from config file:          enforcing\n" +
-		"Loaded policy name:             targeted\n")
-	return 0
-}
-
-func cmdFirewallCmd(_ context.Context, p *shell.Proc) int {
-	if p.Sh.FS.User != "root" && !slices.Contains(p.Args[1:], "--version") {
-		p.Errorf("Authorization failed.\n    Make sure polkit agent is running or run the application as superuser.")
-		return 254
-	}
-	if slices.Contains(p.Args[1:], "--state") {
-		p.Printf("running\n")
-		return 0
-	}
-	if slices.Contains(p.Args[1:], "--reload") {
-		p.Printf("success\n")
-		return 0
-	}
-	p.Printf("FedoraServer (default, active)\n  target: default\n  interfaces: eno1\n" +
-		"  services: cockpit dhcpv6-client ssh\n  ports: \n")
-	return 0
-}
-
 func cmdPodman(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) >= 2 && p.Args[1] == "ps" {
 		p.Printf("CONTAINER ID  IMAGE                                    COMMAND     CREATED      STATUS          PORTS  NAMES\n")
@@ -717,80 +565,9 @@ func cmdPodman(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) >= 2 && strings.HasPrefix(p.Args[1], "r") {
-		p.Printf("default via %s dev eno1 proto static metric 100\n", e.Config.Gateway)
-		return 0
-	}
-	p.Printf("1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN\n    inet 127.0.0.1/8 scope host lo\n")
-	p.Printf("2: eno1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP\n"+
-		"    link/ether %s brd ff:ff:ff:ff:ff:ff\n    inet %s/24 scope global eno1\n",
-		defaultMAC, e.Config.IPv4)
-	return 0
-}
-
-func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
-	p.Printf("Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n")
-	p.Printf("tcp   LISTEN 0      128    0.0.0.0:22         0.0.0.0:*         users:((\"sshd\",pid=912,fd=3))\n")
-	p.Printf("tcp   LISTEN 0      4096   *:9090             *:*               users:((\"systemd\",pid=1,fd=48))\n")
-	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
-	for i := range ls {
-		l := &ls[i]
-		addr, _, _ := listenAddr(&l.Daemon, l.Port)
-		peer := "0.0.0.0:*"
-		if strings.HasPrefix(addr, "*") {
-			peer = "*:*"
-		}
-		p.Printf("tcp   LISTEN 0      %-6d %-18s %-17s users:((\"%s\",pid=%d,fd=%d))\n",
-			backlog(&l.Daemon, l.Port), addr, peer, l.Daemon.Comm, l.Daemon.PID, 20+i)
-	}
-	pgSS, _ := e.pgV6Socket()
-	p.Printf("%s", pgSS)
-	sessPID := max(p.Sh.PID-2, 1198)
-	p.Printf("tcp   ESTAB  0      0      %-18s %-17s users:((\"sshd-session\",pid=%d,fd=4))\n",
-		e.Config.IPv4+":22", e.host().From(p)+":50120", sessPID)
-	return 0
-}
-
-func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
-	p.Printf("Active Internet connections (servers and established)\n")
-	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
-	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      912/sshd\n")
-	p.Printf("tcp6       0      0 :::9090                 :::*                    LISTEN      1/systemd\n")
-	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
-	for i := range ls {
-		l := &ls[i]
-		_, addr, proto := listenAddr(&l.Daemon, l.Port)
-		foreign := "0.0.0.0:*"
-		if proto == "tcp6" {
-			foreign = ":::*"
-		}
-		prog := l.Daemon.Comm
-		if len(prog) > 18-len(strconv.Itoa(l.Daemon.PID)) {
-			prog = prog[:18-len(strconv.Itoa(l.Daemon.PID))]
-		}
-		p.Printf("%s       0      0 %-23s %-23s LISTEN      %d/%s\n", proto, addr, foreign, l.Daemon.PID, prog)
-	}
-	_, pgNetstat := e.pgV6Socket()
-	p.Printf("%s", pgNetstat)
-	sessPID := max(p.Sh.PID-2, 1198)
-	p.Printf("tcp        0      0 %-23s %-23s ESTABLISHED %d/sshd-session\n",
-		e.Config.IPv4+":22", e.host().From(p)+":50120", sessPID)
-	return 0
-}
-
-func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
-	p.Printf("eno1: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n"+
-		"        inet %s  netmask %s\n        ether %s  (Ethernet)\n",
-		e.Config.IPv4, defaultNetmask, defaultMAC)
-	return 0
-}
-
 func (e *Env) cmdSystemctl(ctx context.Context, proc *shell.Proc) int {
 	return debianriscv.RunSystemctl(ctx, proc, e.Config.Hostname, e.Units)
 }
-
-func cmdSudo(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }
 
 var pciDevices = []unixcmd.PCIDevice{
 	{

@@ -328,6 +328,40 @@ func RunMount(proc *shell.Proc, mounts []MountInfo) int {
 	return 0
 }
 
+// RunUmount implements Linux util-linux umount(8) privilege and mount checks.
+func RunUmount(proc *shell.Proc, mounts []MountInfo) int {
+	var targets []string
+	for _, a := range proc.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			targets = append(targets, a)
+		}
+	}
+	if len(targets) == 0 {
+		proc.Errorf("umount: bad usage\nTry 'umount --help' for more information.")
+		return 1
+	}
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("umount: %s: must be superuser to unmount.", targets[0])
+		return 32
+	}
+	for _, t := range targets {
+		abs := proc.Abs(t)
+		mounted := false
+		for i := range mounts {
+			if mounts[i].Mountpoint == abs || mounts[i].Device == t {
+				mounted = true
+				break
+			}
+		}
+		if mounted {
+			proc.Errorf("umount: %s: target is busy.", t)
+		} else {
+			proc.Errorf("umount: %s: not mounted.", t)
+		}
+	}
+	return 32
+}
+
 type lsblkOpts struct {
 	cols       []string
 	targets    []string

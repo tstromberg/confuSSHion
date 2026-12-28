@@ -3,6 +3,7 @@ package arcaos
 import (
 	"context"
 	"fmt"
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"io"
 	"path"
 	"slices"
@@ -732,7 +733,7 @@ func (s *session) cmdPing(ctx context.Context, args []string, stdin io.Reader, s
 	for i := range count {
 		wprintf(stdout, "64 bytes from %s: icmp_seq=%d. time=%d. ms\r\n", addr, i, i%2)
 		if i+1 < count {
-			sleepJitter(ctx, 900, 1000)
+			env.SleepJitter(ctx, 900, 1000)
 		}
 	}
 	wprintf(stdout, "\r\n----%s PING Statistics----\r\n%d packets transmitted, %d packets received, 0%% packet loss\r\n"+
@@ -799,7 +800,7 @@ func (s *session) cmdClient(ctx context.Context, tool string, args []string, std
 	if len(operands(args[1:])) == 0 {
 		return 0
 	}
-	sleepJitter(ctx, 1500, 3000)
+	env.SleepJitter(ctx, 1500, 3000)
 	wprintf(stderr, "%s: connect: Connection timed out\r\n", tool)
 	return 1
 }

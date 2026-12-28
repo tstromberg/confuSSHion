@@ -2,13 +2,11 @@ package raspios
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
@@ -242,8 +240,8 @@ func (e *Env) addDockerAndPostgres(nodes map[string]*vfs.Node, installed time.Ti
 			{
 				Created: installed.AddDate(0, 0, 4),
 				Started: e.BootTime.Add(30 * time.Second),
-				Name:    "mosquitto",                                                               //nolint:misspell // Eclipse Mosquitto MQTT broker
-				Image:   "eclipse-mosquitto:2.0",                                                   //nolint:misspell // Eclipse Mosquitto MQTT broker
+				Name:    "mosquitto",             //nolint:misspell // Eclipse Mosquitto MQTT broker
+				Image:   "eclipse-mosquitto:2.0", //nolint:misspell // Eclipse Mosquitto MQTT broker
 				User:    "1883",
 				Cmd:     []string{"/usr/sbin/mosquitto", "-c", "/mosquitto/config/mosquitto.conf"}, //nolint:misspell // Eclipse Mosquitto MQTT broker
 				IP:      "172.17.0.3",
@@ -343,25 +341,4 @@ func (e *Env) webDaemons() []webapp.Daemon {
 		[]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon(), e.geo.Daemon(), e.vite.Daemon()})
 	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })
 	return ds
-}
-
-func (e *Env) webListeners() []solaris11.PortListener {
-	var out []solaris11.PortListener
-	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), nil))
-	for i := range ls {
-		l := &ls[i]
-		out = append(out, solaris11.PortListener{
-			Command: l.Daemon.Comm, User: l.Daemon.User, Proto: "TCP",
-			Addr: "*:" + strconv.Itoa(l.Port), Port: l.Port, PID: l.Daemon.PID,
-		})
-	}
-	return out
-}
-
-func listenAddr(d *webapp.Daemon, port int) (ss, netstat, proto string) {
-	if (d.Comm == "java" && (port == metabase.HTTPPort || port == metabase.HTTPSPort)) ||
-		d.Comm == "postgres" || d.Comm == "redis-server" {
-		return "0.0.0.0:" + strconv.Itoa(port), "0.0.0.0:" + strconv.Itoa(port), "tcp "
-	}
-	return "*:" + strconv.Itoa(port), ":::" + strconv.Itoa(port), "tcp6"
 }

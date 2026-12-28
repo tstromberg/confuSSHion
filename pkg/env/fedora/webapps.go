@@ -2,13 +2,11 @@ package fedora
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
@@ -279,47 +277,6 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 	ds = append(ds, e.redis.Daemons()...)
 	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })
 	return ds
-}
-
-// webListeners returns the web applications' listening sockets as lsof and
-// fuser see them.
-func (e *Env) webListeners() []solaris11.PortListener {
-	var out []solaris11.PortListener
-	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), nil))
-	for i := range ls {
-		l := &ls[i]
-		out = append(out, solaris11.PortListener{
-			Command: l.Daemon.Comm, User: l.Daemon.User, Proto: "TCP",
-			Addr: "*:" + strconv.Itoa(l.Port), Port: l.Port, PID: l.Daemon.PID,
-		})
-	}
-	return out
-}
-
-// listenAddr returns how ss shows a daemon's listening address: Jetty,
-// dockerd, and PostgreSQL (which binds IPv6 separately) bind 0.0.0.0, the
-// others the IPv6 wildcard, which also takes IPv4.
-func listenAddr(d *webapp.Daemon, port int) (ss, netstat, proto string) {
-	if d.Comm == "dockerd" || d.Comm == "postmaster" || d.Comm == "java" && (port == metabase.HTTPPort || port == metabase.HTTPSPort) {
-		return "0.0.0.0:" + strconv.Itoa(port), "0.0.0.0:" + strconv.Itoa(port), "tcp "
-	}
-	return "*:" + strconv.Itoa(port), ":::" + strconv.Itoa(port), "tcp6"
-}
-
-// backlog returns the listen backlog a daemon asks for on port: the JDK's
-// default of 50 for Jetty, somaxconn for Netty and Go, and 511 for Apache and
-// Node.
-func backlog(d *webapp.Daemon, port int) int {
-	switch {
-	case d.Comm == "dockerd", d.Comm == "java" && (port == kestra.Port || port == kestra.ManagementPort):
-		return 4096
-	case d.Comm == "postmaster": // twice its backends
-		return 244
-	case d.Comm == "java":
-		return 50
-	default:
-		return 511
-	}
 }
 
 // GeoServer returns the GeoServer instance using this persona's JVM.

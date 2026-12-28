@@ -8,10 +8,7 @@ package multics
 import (
 	"context"
 	"fmt"
-	"hash/fnv"
-	"io"
 	"maps"
-	"math/rand/v2"
 	"strings"
 	"sync"
 	"time"
@@ -234,16 +231,16 @@ func (*Env) CheckELF(_ []byte, arg0 string) string {
 
 // ExecDelay implements env.Persona: DPS8M on a modern host is quick, but
 // first references to segments still take page faults.
-func (*Env) ExecDelay(ctx context.Context, _ string) { sleepJitter(ctx, 20, 70) }
+func (*Env) ExecDelay(ctx context.Context, _ string) { env.SleepJitter(ctx, 20, 70) }
 
 // LoginDelay implements env.Persona: process creation in the answering
 // service takes a noticeable moment.
 func (*Env) LoginDelay(ctx context.Context, interactive bool) {
 	if interactive {
-		sleepJitter(ctx, 400, 900)
+		env.SleepJitter(ctx, 400, 900)
 		return
 	}
-	sleepJitter(ctx, 150, 350)
+	env.SleepJitter(ctx, 150, 350)
 }
 
 // LLMPromptHeader implements env.Persona.
@@ -257,15 +254,6 @@ func (e *Env) LLMPromptHeader(user, cwd string) string {
 }
 
 // sleepJitter waits between minMs and maxMs milliseconds or until ctx ends.
-func sleepJitter(ctx context.Context, minMs, maxMs int) {
-	d := time.Duration(minMs+rand.IntN(maxMs-minMs+1)) * time.Millisecond //nolint:gosec // latency jitter
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-	case <-t.C:
-	}
-}
 
 // parseLogin extracts Person and Project from what a user typed at the
 // telnet login point, or from a plain SSH user name.
@@ -289,32 +277,8 @@ func parseLogin(raw string) (person, project string) {
 
 // paddedReader serves a file of size bytes that starts with head and is
 // zero filled after it, standing in for object segments.
-type paddedReader struct {
-	head []byte
-	size int64
-}
-
-func (r paddedReader) ReadAt(p []byte, off int64) (int, error) {
-	if off >= r.size {
-		return 0, io.EOF
-	}
-	n := int(min(int64(len(p)), r.size-off))
-	clear(p[:n])
-	if off < int64(len(r.head)) {
-		copy(p[:n], r.head[off:])
-	}
-	if off+int64(n) >= r.size {
-		return n, io.EOF
-	}
-	return n, nil
-}
 
 // realisticSize derives a stable size in [lo, hi) from a path.
-func realisticSize(p string, lo, hi int64) int64 {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(p))
-	return lo + int64(h.Sum32())%(hi-lo)
-}
 
 // lastShutdown is when the system was shut down before its last boot, for
 // the host's kernel update: whotab.lastsd.

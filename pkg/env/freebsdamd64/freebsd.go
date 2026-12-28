@@ -4,7 +4,6 @@ package freebsdamd64
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/binary"
 	"fmt"
 	"maps"
@@ -278,7 +277,7 @@ func (*Env) ExecDelay(ctx context.Context, resolvedPath string) {
 		minMs, maxMs = 100, 320
 	default:
 	}
-	sleepJitter(ctx, minMs, maxMs)
+	env.SleepJitter(ctx, minMs, maxMs)
 }
 
 // LoginDelay simulates OpenSSH login latency on FreeBSD.
@@ -287,10 +286,10 @@ func (*Env) LoginDelay(ctx context.Context, interactive bool) {
 		return
 	}
 	if interactive {
-		sleepJitter(ctx, 180, 520)
+		env.SleepJitter(ctx, 180, 520)
 		return
 	}
-	sleepJitter(ctx, 60, 180)
+	env.SleepJitter(ctx, 60, 180)
 }
 
 // LLMPromptHeader builds the system prompt for FreeBSD LLM fallback calls.
@@ -372,20 +371,4 @@ func normalizeConfig(cfg Config) Config {
 		cfg.BootTime = cfg.BootTime.UTC().Truncate(time.Second)
 	}
 	return cfg
-}
-
-func sleepJitter(ctx context.Context, minMs, maxMs int) {
-	ms := minMs
-	if span := maxMs - minMs; span > 0 {
-		var b [4]byte
-		if _, err := rand.Read(b[:]); err == nil {
-			ms += int(uint64(binary.LittleEndian.Uint32(b[:])) % uint64(span+1)) //nolint:gosec // small ms span
-		}
-	}
-	t := time.NewTimer(time.Duration(ms) * time.Millisecond)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-	case <-t.C:
-	}
 }

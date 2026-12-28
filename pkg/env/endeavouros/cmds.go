@@ -627,18 +627,9 @@ func cmdSwapon(_ context.Context, _ *shell.Proc) int {
 	return 0
 }
 
-func cmdZpool(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) < 2 {
-		p.Errorf("missing command\nusage: zpool command args ...")
-		return 2
-	}
-	switch p.Args[1] {
-	case "status":
-		if slices.Contains(p.Args[2:], "-x") {
-			p.Printf("all pools are healthy\n")
-			return 0
-		}
-		p.Printf(`  pool: evo
+var cmdZpool, cmdZfs = unixcmd.ZFS(unixcmd.ZFSConfig{
+	RequireSubcmd: true,
+	Status: `  pool: evo
  state: ONLINE
 config:
 
@@ -658,36 +649,17 @@ config:
 	  nvme-WD_BLACK_SN8100_HS_8000GB_25411S800107  ONLINE       0     0     0
 
 errors: No known data errors
-`)
-		return 0
-	case "list":
-		p.Printf("NAME   SIZE  ALLOC   FREE  CKPOINT  EXPANDSZ   FRAG    CAP  DEDUP    HEALTH  ALTROOT\n")
-		p.Printf("evo    928G   598G   330G        -         -    12%%    64%%  1.00x    ONLINE  -\n")
-		p.Printf("tank  7.27T  6.07T  1.20T        -         -    18%%    83%%  1.00x    ONLINE  -\n")
-		return 0
-	default:
-		p.Errorf("zpool: unrecognized command '%s'", p.Args[1])
-		return 2
-	}
-}
-
-func cmdZfs(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) < 2 {
-		p.Errorf("missing command\nusage: zfs command args ...")
-		return 2
-	}
-	if p.Args[1] == "list" {
-		p.Printf("NAME              USED  AVAIL  REFER  MOUNTPOINT\n")
-		p.Printf("evo               598G   301G   521G  /data\n")
-		p.Printf("evo/vllm         36.8G   301G  36.8G  /data/vllm\n")
-		p.Printf("tank             6.07T  1.07T    96K  /mnt/tank\n")
-		p.Printf("tank/pgdata      6.07T  1.07T  6.06T  /var/lib/postgres/data\n")
-		p.Printf("tank/pgdata/wal  4.43G  1.07T  4.43G  /var/lib/postgres/data/pg_wal\n")
-		return 0
-	}
-	p.Errorf("zfs: unrecognized command '%s'", p.Args[1])
-	return 2
-}
+`,
+	PoolList: "NAME   SIZE  ALLOC   FREE  CKPOINT  EXPANDSZ   FRAG    CAP  DEDUP    HEALTH  ALTROOT\n" +
+		"evo    928G   598G   330G        -         -    12%    64%  1.00x    ONLINE  -\n" +
+		"tank  7.27T  6.07T  1.20T        -         -    18%    83%  1.00x    ONLINE  -\n",
+	DatasetList: "NAME              USED  AVAIL  REFER  MOUNTPOINT\n" +
+		"evo               598G   301G   521G  /data\n" +
+		"evo/vllm         36.8G   301G  36.8G  /data/vllm\n" +
+		"tank             6.07T  1.07T    96K  /mnt/tank\n" +
+		"tank/pgdata      6.07T  1.07T  6.06T  /var/lib/postgres/data\n" +
+		"tank/pgdata/wal  4.43G  1.07T  4.43G  /var/lib/postgres/data/pg_wal\n",
+})
 
 func cmdSensors(_ context.Context, p *shell.Proc) int {
 	p.Printf(`eno1-pci-6400
@@ -865,7 +837,7 @@ func cmdPacman(ctx context.Context, p *shell.Proc) int {
 			p.Errorf("error: you cannot perform this operation unless you are root.")
 			return 1
 		}
-		sleepJitter(ctx, 120, 260)
+		env.SleepJitter(ctx, 120, 260)
 		p.Printf(":: Synchronizing package databases...\n endeavouros is up to date\n core is up to date\n extra is up to date\n multilib is up to date\n")
 		if strings.Contains(op, "u") {
 			p.Printf(":: Starting full system upgrade...\n there is nothing to do\n")
