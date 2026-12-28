@@ -56,7 +56,7 @@ func TestRedisSessionViewsDistinguishSilentOutcomes(t *testing.T) {
 		if strings.Count(body, request) != 1 || strings.Contains(body, "example.test") || strings.Contains(body, "[exit 1]") {
 			t.Errorf("%q rendered duplicate input or misleading output", ext)
 		}
-		if ext != ".cast" && !strings.Contains(body, "0 replies sent") {
+		if ext == ".txt" && !strings.Contains(body, "0 replies sent") {
 			t.Errorf("%q missing reply count", ext)
 		}
 	}

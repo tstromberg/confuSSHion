@@ -30,7 +30,7 @@
     </a>
     {{if or .ProgressScore .DroppedFiles}}
     <div class="card-foot muted">
-      {{- if .ProgressScore}}<span>progress ≥<a href="/s/{{.ProgressSessionID}}#progress">{{.ProgressScore}}/10</a></span>{{end}}
+      {{- if .ProgressScore}}<span>progress ≥<a href="/s/{{.ProgressSessionID}}">{{.ProgressScore}}/10</a></span>{{end}}
       {{- if .DroppedFiles}}<span class="card-files">{{range $i, $file := .DroppedFiles}}{{if $i}} · {{end}}<a href="/file/{{$file.SHA256}}">{{if $file.Path}}<code>{{cleanLine $file.Path}}</code>{{else}}{{shortHash $file.SHA256}}{{end}}</a>{{end}}</span>{{end}}
     </div>
     {{end}}

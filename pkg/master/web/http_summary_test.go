@@ -13,7 +13,7 @@ import (
 func TestHTTPConsole(t *testing.T) {
 	start := time.Date(2026, 12, 22, 18, 44, 14, 0, time.UTC)
 	long := "echo " + strings.Repeat("a", 400)
-	sess := &store.Session{AuthMethod: "https/nextjs-action", Env: "freebsd-arm64", Hostname: "example", User: "guest", Events: []ingest.Event{
+	sess := &store.Session{AuthMethod: "https/nextjs-action", Env: "irix", Hostname: "example", User: "guest", Events: []ingest.Event{
 		{TS: start, Kind: "http", Input: "POST /?hidden=true"},
 		{TS: start, Kind: "http-response", Output: "status=500 body_bytes=12 streamed=false\nContent-Type: text/plain\n\nbody=\"<b>error</b>\""},
 		{TS: start.Add(time.Second), Kind: "http", Output: "POST /app?hidden=true HTTP/1.1\n\nInert fixture: _prefix __proto__ constructor"},
@@ -47,11 +47,11 @@ func TestHTTPConsole(t *testing.T) {
 		strings.Count(body, `class="shell-record"`) != 6 || strings.Count(body, "506 bytes captured") != 6 {
 		t.Fatal("expected one collapsed group preserving all six script captures")
 	}
-	if strings.Count(body, `class="navigator"`) != 1 || strings.Count(body, `<button type="button" disabled`) != 2 {
+	if strings.Count(body, `class="navigator" data-browser="irix"`) != 1 || strings.Count(body, `<button type="button" disabled`) != 2 {
 		t.Fatal("expected one browser window with two inert command buttons")
 	}
 	const title = "ReactShell spl0it <bdi>- CVE-2025-55182</bdi>"
-	if !strings.Contains(body, title+" - Netscape Navigator 4.0") ||
+	if !strings.Contains(body, title+" · </span>Netscape Navigator 4.0") ||
 		!strings.Contains(body, "<h2>"+title+"</h2>") {
 		t.Error("expected the exploit name and CVE in both visible titles")
 	}

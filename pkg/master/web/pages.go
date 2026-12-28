@@ -8,6 +8,7 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -217,23 +218,6 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 	bp.OGURL = s.publicURL + "/s/" + url.PathEscape(sess.ID)
 
 	httpHeaders, sshReqs := splitSessionRequests(sess.SSHRequests)
-	isHTTP := sess.IsHTTP()
-	var shellCommands, shellFailures, serverErrors int
-	if isHTTP || sess.Redis != nil {
-		shellCommands, shellFailures, serverErrors = httpSessionEventCounts(sess.Events)
-	}
-	var fallbackErrors int
-	if isHTTP && sess.LLMCalls > 0 {
-		var countErr error
-		fallbackErrors, countErr = s.store.CountSessionLLMFallbackErrors(r.Context(), sess.ID)
-		if countErr != nil {
-			klog.Warningf("session %s fallback errors: %v", sess.ID, countErr)
-		}
-	}
-	assessment, progressErr := s.store.GetSessionProgress(r.Context(), sess.ID)
-	if progressErr != nil {
-		klog.Warningf("session %s progress: %v", sess.ID, progressErr)
-	}
 
 	var others []*store.Session
 	if sess.PersonalityHash != "" {
@@ -248,50 +232,35 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 	type sessionPage struct {
 		basePage
 
-		Session        *store.Session
-		HTTPHeaders    []httpHeaderView
-		SSHRequests    []ingest.SSHRequest
-		SSHTotal       int // SSHRequests before trimming to maxSessionRows
-		LoginTotal     int // Session.Logins before trimming to maxSessionRows
-		Others         []sessionCard
-		Transcript     []transcriptBlock
-		RejectedAuth   int
-		Progress       *progressView
-		IsHTTP         bool
-		ShellCommands  int
-		ShellFailures  int
-		ServerErrors   int
-		FallbackErrors int
-		ElapsedMS      int64
+		Session      *store.Session
+		HTTPHeaders  []httpHeaderView
+		SSHRequests  []ingest.SSHRequest
+		SSHTotal     int // SSHRequests before trimming to maxSessionRows
+		LoginTotal   int // Session.Logins before trimming to maxSessionRows
+		Others       []sessionCard
+		Transcript   []transcriptBlock
+		RejectedAuth int
 	}
-	progressEvents := makeProgressView(assessment, sess)
 	loginTotal, sshTotal := len(sess.Logins), len(sshReqs)
 	// Keep the entire web shell in one browser window, even when the only
 	// command falls in the middle of a long sequence of HTTP requests.
 	var transcript []transcriptBlock
-	if isHTTP && shellCommands > 0 {
+	if sess.IsHTTP() && slices.ContainsFunc(sess.Events, func(ev ingest.Event) bool { return ev.Kind == "cmd" }) {
 		transcript = transcriptBlocks(sess)
 	} else {
 		transcript = abridgedTranscript(sess)
 	}
 	sess.Logins = sess.Logins[:min(loginTotal, maxSessionRows)]
 	s.render(w, http.StatusOK, "session.html", sessionPage{
-		basePage:       bp,
-		Session:        sess,
-		Transcript:     transcript,
-		HTTPHeaders:    httpHeaders,
-		SSHRequests:    sshReqs[:min(sshTotal, maxSessionRows)],
-		SSHTotal:       sshTotal,
-		LoginTotal:     loginTotal,
-		Others:         s.cards(r.Context(), others),
-		RejectedAuth:   rejectedAuth,
-		Progress:       progressEvents,
-		IsHTTP:         isHTTP,
-		ShellCommands:  shellCommands,
-		ShellFailures:  shellFailures,
-		ServerErrors:   serverErrors,
-		FallbackErrors: fallbackErrors,
-		ElapsedMS:      sess.EndTime.Sub(sess.StartTime).Milliseconds(),
+		basePage:     bp,
+		Session:      sess,
+		Transcript:   transcript,
+		HTTPHeaders:  httpHeaders,
+		SSHRequests:  sshReqs[:min(sshTotal, maxSessionRows)],
+		SSHTotal:     sshTotal,
+		LoginTotal:   loginTotal,
+		Others:       s.cards(r.Context(), others),
+		RejectedAuth: rejectedAuth,
 	})
 }
 

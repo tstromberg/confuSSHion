@@ -1,70 +1,19 @@
 {{define "content"}}
 {{$s := .Session}}
-<section class="man">
-  <h2>NAME</h2>
-  <div>
-    <div class="title-row"><h1><a href="/bot/{{$s.PersonalityHash}}">{{if $s.SessionTitle}}{{$s.SessionTitle}}{{else}}{{$s.PersonalityName}}{{end}}</a></h1>{{if $s.IsHumanoid}}<a class="humanoid-badge" href="/humans" title="{{humanoidTip $s.HumanoidScore $s.HumanoidSignals}}">humanoid {{$s.HumanoidScore}}%</a>{{end}}{{age $s.StartTime}}{{if $s.IsNewSpecies}}<span class="tag">new species</span>{{end}}</div>
-    <p class="muted">
-      {{if $s.SessionTitle}}<a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityName}}</a> · {{end}}
-      <a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityCount}} sighting{{if ne $s.PersonalityCount 1}}s{{end}}</a>
-    </p>
-  </div>
-</section>
-
-{{with .Progress}}
-<section class="man" id="progress">
-  <h2>PROGRESS</h2>
-  <div>
-    <p><b>≥{{.Score}}/10</b></p>
-    <details class="fold"><summary>Scoring</summary><p class="muted">+1 each for the first two distinct commands, SSH key write, account lockout, root escalation, and file removal; +4 for enabling a service.</p></details>
-    {{if .Awards}}<ul class="notes">{{range .Awards}}<li>+{{.Points}} {{.Label}}{{range .Evidence}} · <a href="#progress-evidence-{{.}}">event {{.}}</a>{{end}}{{range .Samples}} · <a href="/file/{{.}}">file {{shortHash .}}</a>{{end}}</li>{{end}}</ul>{{end}}
-    {{if .Flags}}<p class="muted">Flags:</p><ul class="notes">{{range .Flags}}<li>{{.Label}}{{range .Evidence}} · <a href="#progress-evidence-{{.}}">event {{.}}</a>{{end}}</li>{{end}}</ul>{{end}}
-    {{if .Unknown}}<p class="muted">Unconfirmed: {{join .Unknown ", "}}.</p>{{end}}
-    {{if .Evidence}}<details class="fold" open><summary>Supporting events</summary><ul class="notes">{{range .Evidence}}<li id="progress-evidence-{{.Number}}">event {{.Number}}: <code>{{cleanLine .Input}}</code>{{if .Status}} <span class="muted">({{.Status}})</span>{{end}}</li>{{end}}</ul></details>{{end}}
-  </div>
-</section>
-{{end}}
-
-{{if $s.IsHumanoid}}
-<section class="man" id="humanoid">
-  <h2>HUMANOID</h2>
-  <div>
-    <p><b>{{$s.HumanoidScore}}%</b> likely human operator</p>
-    {{if $s.HumanoidSignals}}<p class="humanoid-signals">{{range $s.HumanoidSignals}}<span class="humanoid-chip">{{.}}</span>{{end}}</p>{{end}}
-    {{with $s.Keystrokes}}<p class="muted">{{.Keystrokes}} keystrokes ({{.SingleCharReads}}/{{.TotalReads}} single-char reads){{if gt .MedianIKIMS 0}} · median IKI {{.MedianIKIMS}}ms (CV {{.CVMilli}}‰){{end}}{{if gt .Backspaces 0}} · {{.Backspaces}} backspaces{{end}}{{if gt .EditResumes 0}} ({{.EditResumes}} mid-line fixes){{end}}{{if gt .ArrowKeys 0}} · {{.ArrowKeys}} arrows{{end}}{{if gt .TabKeys 0}} · {{.TabKeys}} tabs{{end}}{{if gt .MedianThinkMS 0}} · think {{.MedianThinkMS}}ms{{end}}</p>{{end}}
-  </div>
-</section>
-{{end}}
-
-{{if $s.PersonalityRoast}}
-<section class="man">
-  <h2>DESCRIPTION</h2>
-  <p class="prose">{{$s.PersonalityRoast}}</p>
-</section>
-{{end}}
-
-<section class="man">
-  <h2>{{if .IsHTTP}}REQUESTS{{else if $s.Redis}}CONNECTION{{else}}LOGIN{{end}}</h2>
-  <p class="facts">
-    {{$p := proto $s.AuthMethod}}
-    <span>{{if $s.Password}}<a href="/sessions?cred={{printf "%s:%s" $s.User $s.Password}}"><b>{{cleanLine $s.User}}:{{cleanLine $s.Password}}</b></a>{{else}}<a href="/sessions?user={{$s.User}}"><b>{{cleanLine $s.User}}</b></a>{{end}} over <a href="/sessions?proto={{$p}}">{{$p}}</a>{{if gt .RejectedAuth 0}} <span class="muted">after {{.RejectedAuth}} wrong guess{{if gt .RejectedAuth 1}}es{{end}}</span>{{end}}</span>
-    <span>from <a href="/ip/{{$s.RemoteIP}}">{{$s.RemoteIP}}</a>{{if and $s.ClientVersion (not $s.Redis)}} · <a href="/sessions?client={{$s.ClientVersion}}">{{cleanLine $s.ClientVersion}}</a>{{end}}</span>
-    <span>onto <a href="{{hostURL $s.Sensor $s.Hostname $s.Env}}">{{$s.Hostname}}</a> · {{$s.OS}}</span>
-    {{with $s.Redis}}
-    {{if $s.ClientVersion}}<span>server {{cleanLine $s.ClientVersion}}</span>{{end}}
-    <span>{{$s.LoginCount}} connection{{if ne $s.LoginCount 1}}s{{end}} · {{.Commands}} Redis command attempt{{if ne .Commands 1}}s{{end}} · {{.RepliesSent}} {{if eq .RepliesSent 1}}reply{{else}}replies{{end}} sent · <span class="{{if .ErrorReplies}}err{{end}}">{{.ErrorReplies}} error {{if eq .ErrorReplies 1}}reply{{else}}replies{{end}}</span> · {{durMS $s.DurationMS}} · {{localTime $s.StartTime "datetime-tz"}}</span>
-    {{if or .ConnectionEvents .DiscardedReplies .UnconfirmedReplies $.ShellCommands}}
-    <span>{{.ConnectionEvents}} connection or protocol event{{if ne .ConnectionEvents 1}}s{{end}}{{if .DiscardedReplies}} · {{.DiscardedReplies}} discarded before write{{end}}{{if .UnconfirmedReplies}} · {{.UnconfirmedReplies}} unconfirmed{{end}}{{if $.ShellCommands}} · {{$.ShellCommands}} shell command{{if ne $.ShellCommands 1}}s{{end}}{{end}}</span>
-    {{end}}
-    {{else}}{{if .IsHTTP}}
-    <span>{{$s.LoginCount}} request{{if ne $s.LoginCount 1}}s{{end}} · {{.ShellCommands}} shell cmd{{if ne .ShellCommands 1}}s{{end}}{{if .ShellFailures}} · <span class="err">{{.ShellFailures}} nonzero shell exit{{if ne .ShellFailures 1}}s{{end}}</span>{{end}}{{if .ServerErrors}} · <span class="err">{{.ServerErrors}} HTTP 5xx</span>{{end}}</span>
-    {{if .FallbackErrors}}<span class="err">{{.FallbackErrors}} model fallback failure{{if ne .FallbackErrors 1}}s{{end}}</span>{{end}}
-    <span>{{durMS $s.DurationMS}} active{{if gt .ElapsedMS $s.DurationMS}} · {{durMS .ElapsedMS}} elapsed{{end}} · {{localTime $s.StartTime "datetime-tz"}}</span>
-    {{else}}
-    <span>{{if gt $s.LoginCount 1}}{{$s.LoginCount}} logins · {{end}}{{$s.CommandCount}} cmd{{if ne $s.CommandCount 1}}s{{end}} · <span class="{{if gt $s.ErrorCount 0}}err{{end}}">{{$s.ErrorCount}} error{{if ne $s.ErrorCount 1}}s{{end}}</span> · {{durMS $s.DurationMS}} · {{localTime $s.StartTime "datetime-tz"}}</span>
-    {{end}}{{end}}
+<header class="session-head">
+  {{if $s.SessionTitle}}
+    <h1>{{$s.SessionTitle}}</h1>
+  {{else}}
+    <h1>{{if $s.PersonalityName}}<a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityName}}</a>{{else}}Session{{end}}</h1>
+  {{end}}
+  {{if or (and $s.SessionTitle $s.PersonalityName) $s.RemoteIP (and $s.ClientVersion (not $s.Redis))}}
+  <p class="session-source">
+    {{if and $s.SessionTitle $s.PersonalityName}}<a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityName}}</a>{{end}}
+    {{if $s.RemoteIP}}<a href="/ip/{{$s.RemoteIP}}">{{$s.RemoteIP}}</a>{{end}}
+    {{if and $s.ClientVersion (not $s.Redis)}}<a class="session-client" href="/sessions?client={{$s.ClientVersion}}">{{cleanTerm $s.ClientVersion}}</a>{{end}}
   </p>
-</section>
+  {{end}}
+</header>
 
 <div class="transcript">
   <p class="toolbar"><a href="/s/{{$s.ID}}.txt">raw .txt</a><a href="/s/{{$s.ID}}.cast">asciicast</a><a href="/s/{{$s.ID}}.json">json</a></p>
@@ -72,8 +21,8 @@
   {{$rows := .Transcript}}
   {{with $browser}}
   {{$rows = .Rows}}
-  <section class="navigator" aria-label="Recorded web shell in Netscape Navigator 4.0">
-    {{template "navigator" .}}
+  <section class="navigator" data-browser="{{.Skin}}" aria-label="Recorded web shell in {{.Browser}}">
+    {{template "browser-chrome" .}}
     <div class="nav-document">
       <header class="shell-head">
         <h2>{{template "shell-title" .}}</h2>
@@ -294,16 +243,22 @@
 
 {{define "unresolved-note"}}<p>{{if eq .UnresolvedCall "spawnSync"}}The JavaScript requested a new process through Node.js <code>spawnSync</code>. {{end}}The recorder could not extract a command from the JavaScript expression. No shell output was recorded.</p>{{end}}
 
-{{/* The Navigator frame is decorative. Captured addresses and commands are inert. */}}
+{{/* The browser chrome is decorative. Captured addresses and commands are inert. */}}
 {{define "shell-title"}}{{if eq .Name "React2Shell"}}ReactShell spl0it{{else if .Name}}{{.Name}}{{else}}NullShell v1.3b{{end}}{{if .CVE}} <bdi>- {{.CVE}}</bdi>{{end}}{{end}}
-{{define "navigator"}}
-  <div class="nav-chrome" aria-hidden="true">
-    <div class="nav-title"><b>N</b><span>{{template "shell-title" .}} - Netscape Navigator 4.0</span><i>_</i><i>□</i><i>×</i></div>
-    <div class="nav-menu"><u>F</u>ile   <u>E</u>dit   <u>V</u>iew   <u>G</u>o   <u>C</u>ommunicator   <u>H</u>elp</div>
-    <div class="nav-tools">
-      <span>Back</span><span>Forward</span><span>Reload</span><span>Home</span><span>Search</span><span>Print</span><span>Stop</span>
-      <b class="nav-logo">N</b>
+{{define "browser-chrome"}}
+  <div class="nav-chrome{{if .Tabs}} nav-tabbed{{end}}" aria-hidden="true">
+    <div class="nav-title">
+      <span class="nav-caption">{{if not .Tabs}}<span class="nav-page-title">{{template "shell-title" .}} · </span>{{end}}{{.Browser}}</span>
+      <span class="nav-controls"><i>−</i><i>□</i><i>×</i></span>
     </div>
-    <div class="nav-address"><span>Bookmarks</span>Location: <code>{{.Location}}</code></div>
+    {{if .Menu}}<div class="nav-menu">{{.Menu}}</div>{{end}}
+    {{if .Tabs}}<div class="nav-tabs"><span>{{template "shell-title" .}}</span></div>{{end}}
+    <div class="nav-actions">
+      <span><b>←</b><small>Back</small></span>
+      <span><b>→</b><small>Forward</small></span>
+      <span><b>↻</b><small>Reload</small></span>
+      <span><b>⌂</b><small>Home</small></span>
+    </div>
+    <div class="nav-address">{{if .Address}}<span>{{.Address}}</span>{{end}}<code>{{.Location}}</code></div>
   </div>
 {{end}}

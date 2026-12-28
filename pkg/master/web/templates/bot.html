@@ -5,7 +5,7 @@
   <div>
     <div class="title-row">
       <h1>{{$b.Name}}</h1>
-      {{if $b.ProgressScore}}<a class="bot-progress" href="/s/{{$b.ProgressSessionID}}#progress">progress ≥{{$b.ProgressScore}}/10</a>{{end}}
+      {{if $b.ProgressScore}}<a class="bot-progress" href="/s/{{$b.ProgressSessionID}}">progress ≥{{$b.ProgressScore}}/10</a>{{end}}
       {{age $b.LastSeen}}
     </div>
     {{if or $b.LatinName $b.Archetype}}<p class="muted bot-sub">{{if $b.LatinName}}<i>{{$b.LatinName}}</i>{{end}}{{if and $b.LatinName $b.Archetype}} · {{end}}{{if $b.Archetype}}{{$b.Archetype}}{{end}}</p>{{end}}

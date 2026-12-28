@@ -190,13 +190,11 @@ func TestHumanoidBadgeOnAttacksAndHumansTab(t *testing.T) {
 		t.Errorf("/humans pagination link missing sort/limit/offset")
 	}
 
-	// 5. Session detail page shows HUMANOID section and biometrics for human, not bot.
-	humanDetail := get("/s/" + fx.human1ID)
-	if !strings.Contains(humanDetail, "<h2>HUMANOID</h2>") || !strings.Contains(humanDetail, "47 keystrokes") {
-		t.Errorf("human session detail missing HUMANOID telemetry section")
-	}
-	botDetail := get("/s/" + fx.botID)
-	if strings.Contains(botDetail, "<h2>HUMANOID</h2>") {
-		t.Errorf("bot session detail should not show HUMANOID section")
+	// 5. Session detail pages lead with the recording.
+	for _, id := range []string{fx.human1ID, fx.botID} {
+		detail := get("/s/" + id)
+		if !strings.Contains(detail, `class="transcript"`) || strings.Contains(detail, "<h2>HUMANOID</h2>") {
+			t.Errorf("session %s should show its transcript without the humanoid summary", id)
+		}
 	}
 }

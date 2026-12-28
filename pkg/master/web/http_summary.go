@@ -58,6 +58,7 @@ type transcriptBlock struct {
 }
 
 type webShellView struct {
+	browserTheme
 	Location, Name, CVE string
 	Rows                []transcriptBlock
 }
@@ -105,7 +106,13 @@ func webShell(sess *store.Session, blocks []transcriptBlock) *webShellView {
 	if first == nil {
 		return nil
 	}
-	view := &webShellView{Name: first.Name, CVE: first.CVE, Location: "about:blank", Rows: shellRows(blocks)}
+	view := &webShellView{
+		browserTheme: webBrowserTheme(sess.Env, sess.OS),
+		Name:         first.Name,
+		CVE:          first.CVE,
+		Location:     "about:blank",
+		Rows:         shellRows(blocks),
+	}
 	host := sanitizePublicHost(sess.Hostname)
 	if host == "" {
 		return view

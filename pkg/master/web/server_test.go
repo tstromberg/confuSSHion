@@ -19,7 +19,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/master/store"
 )
 
-func TestSessionAndBotProgressEvidence(t *testing.T) {
+func TestBotProgressLinksToSessionTranscript(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, "")
 	if err != nil {
@@ -51,8 +51,8 @@ func TestSessionAndBotProgressEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, wants := range map[string][]string{
-		"/bots":    {"progress ≥", "/s/" + id + "#progress", "1/10"},
-		"/s/" + id: {"PROGRESS", "≥1/10", "Environment checks", "#progress-evidence-1", "systemd-detect-virt"},
+		"/bots":    {"progress ≥", `href="/s/` + id + `"`, "1/10"},
+		"/s/" + id: {"198.51.100.1", "systemd-detect-virt"},
 	} {
 		r := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(r, httptest.NewRequest(http.MethodGet, path, http.NoBody))
@@ -62,6 +62,11 @@ func TestSessionAndBotProgressEvidence(t *testing.T) {
 		for _, want := range wants {
 			if !strings.Contains(r.Body.String(), want) {
 				t.Errorf("GET %s missing %q", path, want)
+			}
+		}
+		for _, unwanted := range []string{`id="progress"`, "#progress-evidence-", "Supporting events", "Environment checks", "≥1/10"} {
+			if path != "/bots" && strings.Contains(r.Body.String(), unwanted) {
+				t.Errorf("GET %s unexpectedly displays progress details %q", path, unwanted)
 			}
 		}
 	}
@@ -673,14 +678,14 @@ func TestSupersessionWebRenderingAndLegacyRedirect(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	// Session detail HTML shows login count, reconnect marker, and merged logins table.
+	// Session detail HTML shows the reconnects and the merged logins table.
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/s/"+id1, http.NoBody))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /s/%s => %d", id1, rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"2 logins", `title="reconnect #2, `, "── reconnect #2 · ", "Merged SSH Logins (2)", "ss-1", "ss-2"} {
+	for _, want := range []string{`title="reconnect #2, `, "── reconnect #2 · ", "Merged SSH Logins (2)", "ss-1", "ss-2"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("session HTML missing %q", want)
 		}
@@ -801,7 +806,7 @@ func TestHTTPAuditLabelsBodyByteCounts(t *testing.T) {
 		!strings.Contains(rec.Body.String(), "response body ") {
 		t.Errorf("HTTP body labels missing in session page, status %d", rec.Code)
 	}
-	for _, want := range []string{"1 nonzero shell exit", "1 HTTP 5xx", "1 model fallback failure", "after 25s"} {
+	for _, want := range []string{"[exit 124]", "HTTP 500", "after 25s"} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("session page missing %q", want)
 		}
@@ -851,7 +856,6 @@ func TestHTTPReadSessionCountsRequestsSeparately(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ target, want string }{
-		{base, "2 requests · 0 shell cmds"},
 		{base + ".txt", "2 requests | 0 shell cmds"},
 		{base + "/card.svg", "2 request(s), 0 shell cmd(s)"},
 		{"/sessions", `<td class="num">2 requests</td>`},
@@ -939,7 +943,7 @@ func TestLocalTimeMarkup(t *testing.T) {
 		want []string
 	}{
 		{"/", []string{`datetime="2026-12-05T15:04:05Z"`, `data-fmt="ago"`}},
-		{"/s/" + id, []string{`data-fmt="datetime-tz"`, `title="15:04:06 UTC"`}},
+		{"/s/" + id, []string{`title="15:04:06 UTC"`}},
 		{"/sessions", []string{`<span class="tz-label">UTC</span>`, `data-fmt="datetime"`}},
 		{"/hosts", []string{`data-fmt="ago"`}},
 		{"/live", []string{`<span class="tz-label">UTC</span>`}},
@@ -971,7 +975,7 @@ func TestWebShellWindowSpansEntireSession(t *testing.T) {
 	const requests = maxTranscriptEvents/2 + 20
 	bundle := &ingest.SessionBundle{
 		Sensor: "test-web", SID: "full-browser", AuthMethod: "https/nextjs-action",
-		User: "guest", Hostname: "example", RemoteIP: "192.0.2.1",
+		Env: "haiku", OS: "Haiku R1/beta5", User: "guest", Hostname: "example", RemoteIP: "192.0.2.1",
 		StartTime: start, EndTime: start.Add(requests * time.Second),
 	}
 	for i := range requests {
@@ -993,7 +997,8 @@ func TestWebShellWindowSpansEntireSession(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/s/"+id, http.NoBody))
 	body := rec.Body.String()
-	if rec.Code != http.StatusOK || strings.Count(body, `class="navigator"`) != 1 || strings.Contains(body, "events omitted") {
+	const frame = `class="navigator" data-browser="haiku" aria-label="Recorded web shell in WebPositive"`
+	if rec.Code != http.StatusOK || strings.Count(body, frame) != 1 || strings.Contains(body, "events omitted") {
 		t.Fatalf("expected a single complete browser window, status %d", rec.Code)
 	}
 	_, content, _ := strings.Cut(body, `class="nav-document"`)
@@ -1067,7 +1072,8 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		"0 shell cmds",
+		`href="/ip/198.51.100.55"`,
+		"CustomProbe/9.1",
 		"<span class=\"http-method\">POST</span> <code>/</code>",
 		"HTTP 500",
 		"3 HTTP headers",
@@ -1081,7 +1087,7 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 			t.Errorf("GET /s/%s missing %q", id, want)
 		}
 	}
-	for _, unwanted := range []string{"No shell commands were recorded.", "No CVE attributed"} {
+	for _, unwanted := range []string{"No shell commands were recorded.", "No CVE attributed", "<h2>REQUESTS</h2>", "0 shell cmds"} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("GET /s/%s unexpectedly contained %q", id, unwanted)
 		}
