@@ -578,8 +578,15 @@ func renderBusyBoxTopFrame(cfg *Config, p *shell.Proc, st unixcmd.MonitorState) 
 	}
 	fmt.Fprintf(&sb, "Mem: %dK used, %dK free, %dK shrd, %dK buff, %dK cached\n",
 		usedK, m.FreeKB, m.SharedKB, m.BuffersKB, m.CachedKB)
+	_, _, busyFrac := p.Sh.FS.Workload().Snapshot()
 	cpuLine := cfg.TopCPUSummary
-	if cpuLine == "" {
+	if busyFrac > 0 {
+		busyPct := min(int(busyFrac*100+0.5), 99)
+		sysPct := min(max(busyPct/10, 1), 15)
+		usrPct := max(busyPct-sysPct, 0)
+		idlePct := max(100-usrPct-sysPct, 0)
+		cpuLine = fmt.Sprintf("CPU: %3d%% usr %3d%% sys   0%% nic %3d%% idle   0%% io   0%% irq   0%% sirq", usrPct, sysPct, idlePct)
+	} else if cpuLine == "" {
 		usr := 2 + st.Tick%2
 		sys := 1
 		idle := 100 - usr - sys
@@ -589,8 +596,14 @@ func renderBusyBoxTopFrame(cfg *Config, p *shell.Proc, st unixcmd.MonitorState) 
 	l := p.Sh.FS.Workload().AddLoad(env.LoadAverages(cfg.Load, cfg.BootTime, time.Now()))
 	load0 := max(l[0]+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
 	totalTasks := max(len(rows)+unixcmd.LiveProcCountDelta(st), 1)
-	fmt.Fprintf(&sb, "Load average: %.2f %.2f %.2f 1/%d %d\n",
-		load0, l[1], l[2], totalTasks, p.PID)
+	running := 1
+	for _, r := range rows {
+		if r.Stat == "R" && r.PID != p.PID {
+			running++
+		}
+	}
+	fmt.Fprintf(&sb, "Load average: %.2f %.2f %.2f %d/%d %d\n",
+		load0, l[1], l[2], running, totalTasks, p.PID)
 	if cfg.TopShowCPUColumn {
 		sb.WriteString("  PID  PPID USER     STAT   VSZ %VSZ CPU %CPU COMMAND\n")
 	} else {

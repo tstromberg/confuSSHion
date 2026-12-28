@@ -252,10 +252,14 @@ func wgetOne(ctx context.Context, proc *shell.Proc, cfg TransferConfig, opts wge
 	})
 	paceTransfer(ctx, len(resp.Body), time.Since(start))
 	if !opts.quiet {
+		addr := resp.Addr
+		if net.ParseIP(parsed.Hostname()) != nil {
+			addr = parsed.Hostname()
+		}
 		if cfg.BusyBoxWget {
-			proc.Errorf("Connecting to %s (%s:%s)", parsed.Host, resp.Addr, wgetPort(parsed))
+			proc.Errorf("Connecting to %s (%s:%s)", parsed.Host, addr, wgetPort(parsed))
 		} else {
-			proc.Errorf("Connecting to %s|%s|... connected.", parsed.Hostname(), resp.Addr)
+			proc.Errorf("Connecting to %s|%s|... connected.", parsed.Hostname(), addr)
 			proc.Errorf("HTTP request sent, awaiting response... %s", resp.Status)
 		}
 	}
@@ -355,10 +359,52 @@ type curlOpts struct {
 	isPost     bool
 }
 
+var curlValueLongFlags = map[string]bool{
+	"--cacert":          true,
+	"--capath":          true,
+	"--cert":            true,
+	"--config":          true,
+	"--connect-timeout": true,
+	"--continue-at":     true,
+	"--cookie":          true,
+	"--cookie-jar":      true,
+	"--dns-servers":     true,
+	"--dump-header":     true,
+	"--header":          true,
+	"--interface":       true,
+	"--key":             true,
+	"--limit-rate":      true,
+	"--max-filesize":    true,
+	"--max-redirs":      true,
+	"--max-time":        true,
+	"--output-dir":      true,
+	"--proxy":           true,
+	"--proxy-user":      true,
+	"--range":           true,
+	"--referer":         true,
+	"--resolve":         true,
+	"--retry":           true,
+	"--retry-delay":     true,
+	"--retry-max-time":  true,
+	"--speed-limit":     true,
+	"--speed-time":      true,
+	"--user":            true,
+	"--write-out":       true,
+}
+
 func parseCurlArgs(args []string, defaultUA string) curlOpts {
 	opts := curlOpts{userAgent: defaultUA}
+	endOpts := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		if endOpts {
+			opts.urls = append(opts.urls, arg)
+			continue
+		}
+		if arg == "--" {
+			endOpts = true
+			continue
+		}
 		switch {
 		case (arg == "-o" || arg == "--output") && i+1 < len(args):
 			i++
@@ -368,9 +414,16 @@ func parseCurlArgs(args []string, defaultUA string) curlOpts {
 		case (arg == "-A" || arg == "--user-agent") && i+1 < len(args):
 			i++
 			opts.userAgent = args[i]
+		case strings.HasPrefix(arg, "--user-agent="):
+			opts.userAgent = strings.TrimPrefix(arg, "--user-agent=")
 		case (arg == "-X" || arg == "--request") && i+1 < len(args):
 			i++
 			method := strings.ToUpper(args[i])
+			if method != "GET" && method != "HEAD" {
+				opts.isPost = true
+			}
+		case strings.HasPrefix(arg, "--request="):
+			method := strings.ToUpper(strings.TrimPrefix(arg, "--request="))
 			if method != "GET" && method != "HEAD" {
 				opts.isPost = true
 			}
@@ -379,9 +432,10 @@ func parseCurlArgs(args []string, defaultUA string) curlOpts {
 			i++
 			opts.isPost = true
 		case strings.HasPrefix(arg, "--data=") || strings.HasPrefix(arg, "--data-raw=") ||
-			strings.HasPrefix(arg, "--data-binary=") || strings.HasPrefix(arg, "-d"):
+			strings.HasPrefix(arg, "--data-binary=") || strings.HasPrefix(arg, "--data-urlencode=") ||
+			strings.HasPrefix(arg, "--form=") || strings.HasPrefix(arg, "--upload-file="):
 			opts.isPost = true
-		case (arg == "-H" || arg == "-m" || arg == "--header" || arg == "--max-time" || arg == "--connect-timeout") && i+1 < len(args):
+		case curlValueLongFlags[arg] && i+1 < len(args):
 			i++
 		case len(arg) > 1 && arg[0] == '-' && !strings.HasPrefix(arg, "--"):
 			if consumeNext := parseCurlShortFlags(arg[1:], args, i, &opts); consumeNext {
@@ -427,6 +481,36 @@ func parseCurlShortFlags(flags string, args []string, idx int, opts *curlOpts) b
 				return true
 			}
 			return false
+		case 'A':
+			if j+1 < len(flags) {
+				opts.userAgent = flags[j+1:]
+				return false
+			}
+			if idx+1 < len(args) {
+				opts.userAgent = args[idx+1]
+				return true
+			}
+			return false
+		case 'X':
+			val := ""
+			consume := false
+			if j+1 < len(flags) {
+				val = flags[j+1:]
+			} else if idx+1 < len(args) {
+				val = args[idx+1]
+				consume = true
+			}
+			method := strings.ToUpper(val)
+			if method != "" && method != "GET" && method != "HEAD" {
+				opts.isPost = true
+			}
+			return consume
+		case 'd', 'F', 'T':
+			opts.isPost = true
+			return j+1 >= len(flags) && idx+1 < len(args)
+		case 'H', 'm', 'C', 'Y', 'y', 'u', 'e', 'b', 'c', 'D', 'w', 'r', 'x', 'U', 'K', 'E':
+			// Short options that take a value (attached or as the next argument).
+			return j+1 >= len(flags) && idx+1 < len(args)
 		case 's':
 			opts.silent = true
 		case 'f':

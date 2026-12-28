@@ -178,3 +178,17 @@ func TestTransferErrorWording(t *testing.T) {
 		t.Errorf("curlConnectError(dns) = (%d, %q)", code, msg)
 	}
 }
+
+func TestParseCurlArgsValueFlags(t *testing.T) {
+	opts := parseCurlArgs([]string{
+		"-sfL", "-C", "-", "-Y", "1024", "-y", "30",
+		"--retry", "2", "--speed-limit", "1024", "--speed-time", "30",
+		"-m8", "-o", "/tmp/out.bin", "https://example.invalid/bin",
+	}, "curl/8.10.1")
+	if len(opts.urls) != 1 || opts.urls[0] != "https://example.invalid/bin" {
+		t.Fatalf("urls = %v, want [https://example.invalid/bin]", opts.urls)
+	}
+	if opts.outFile != "/tmp/out.bin" || !opts.silent || !opts.failErr {
+		t.Errorf("unexpected opts: %+v", opts)
+	}
+}

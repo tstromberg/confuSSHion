@@ -208,4 +208,57 @@ func TestBusyBox122WgetDownloadOutput(t *testing.T) {
 	if data, err := fsys.ReadFile("/readme.txt"); err != nil || string(data) != "fixture\n" {
 		t.Errorf("download = %q, %v", data, err)
 	}
+
+	// Connecting to the host's own IPv4 literal must echo that IP, not 127.0.0.1.
+	cfg.IPv4 = "192.168.1.1"
+	out.Reset()
+	stderr.Reset()
+	wget = BaseCommands(cfg)["/bin/wget"]
+	code = wget(t.Context(), &shell.Proc{
+		Sh: sh, Stdout: &out, Stderr: &stderr, Args: []string{"wget", "-O-", "http://192.168.1.1/readme.txt"},
+	})
+	if code != 0 || stderr.String() != "Connecting to 192.168.1.1 (192.168.1.1:80)\n" {
+		t.Errorf("wget IP literal => code=%d stderr=%q", code, stderr.String())
+	}
+}
+
+func TestBusyBoxTopReflectsWorkloadCPU(t *testing.T) {
+	base, err := vfs.NewBase(map[string]*vfs.Node{
+		"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	over := vfs.NewOverlay(nil)
+	over.Workload = vfs.NewWorkload(vfs.WorkloadSpec{
+		User:        "root",
+		Command:     "/bin/busybox gzip -c",
+		Workers:     4,
+		CPUs:        4,
+		WorkerCPU:   80,
+		WorkerRSSKB: 2048,
+	}, time.Now())
+	fsys := &vfs.FS{Base: base, Over: over, User: "root", Group: "root"}
+	sh := shell.New(fsys, 500, "/", nil)
+	cfg := &Config{
+		Version:       "1.36.1",
+		BootTime:      time.Now().Add(-time.Hour),
+		TopCPUSummary: "CPU:   0% usr   1% sys   0% nic  99% idle   0% io   0% irq   0% sirq",
+		Mem:           Memory{TotalKB: 254784, FreeKB: 148204, ModernFree: true},
+	}
+	var out, stderr bytes.Buffer
+	top := BaseCommands(cfg)["/bin/top"]
+	code := top(t.Context(), &shell.Proc{
+		Sh: sh, PID: 500, Stdout: &out, Stderr: &stderr, Args: []string{"top", "-bn1"},
+	})
+	if code != 0 {
+		t.Fatalf("top -bn1 => code=%d stderr=%q", code, stderr.String())
+	}
+	got := out.String()
+	if strings.Contains(got, "99% idle") {
+		t.Errorf("top -bn1 reported 99%% idle despite active 4-worker workload:\n%s", got)
+	}
+	if !strings.Contains(got, "Load average:") || strings.Contains(got, " 1/") {
+		t.Errorf("top -bn1 running-task count ignored active workload workers:\n%s", got)
+	}
 }
