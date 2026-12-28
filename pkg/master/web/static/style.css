@@ -391,10 +391,13 @@ a.humanoid-badge:hover::before { background: #fff; }
 /* session */
 .session-head { margin-top: 20px; overflow-wrap: anywhere; }
 .session-head h1 { font-size: 22px; line-height: 1.25; }
-.session-source { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 6px 0 0; font-size: 12px; }
-.session-source a { color: var(--muted); }
+.session-source {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px;
+  margin: 8px 0 0; font-size: 12px; line-height: 1.5;
+}
+.session-source dt { color: var(--muted); }
+.session-source dd { margin: 0; }
 .session-source a:hover { color: var(--accent); }
-.session-client { min-width: 0; }
 .session-head + .transcript { margin-top: 12px; }
 .transcript { margin-top: 24px; }
 .toolbar { display: flex; justify-content: flex-end; gap: 16px; margin: 0 0 8px; font-size: 12px; }

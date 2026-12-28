@@ -1,17 +1,18 @@
 {{define "content"}}
 {{$s := .Session}}
 <header class="session-head">
-  {{if $s.SessionTitle}}
-    <h1>{{$s.SessionTitle}}</h1>
-  {{else}}
-    <h1>{{if $s.PersonalityName}}<a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityName}}</a>{{else}}Session{{end}}</h1>
+  <h1>{{if $s.SessionTitle}}{{$s.SessionTitle}}{{else if and $s.User $s.Hostname}}{{$s.User}} @ {{$s.Hostname}}{{else}}Session{{end}}</h1>
+  {{with .Source}}
+  {{if or $s.PersonalityName $s.RemoteIP .Client .Language .TimeZone}}
+  <dl class="session-source">
+    {{if $s.PersonalityName}}<dt>Bot ID:</dt><dd><a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityName}}</a></dd>{{end}}
+    {{if $s.RemoteIP}}<dt>IP address:</dt><dd>{{if .IPLookup}}<a href="{{.IPLookup}}" rel="noreferrer" title="Look up this IP address on VirusTotal">{{$s.RemoteIP}}</a>{{else}}{{$s.RemoteIP}}{{end}}</dd>{{end}}
+    {{if .Client}}<dt>{{.ClientLabel}}:</dt><dd>{{if eq .Client $s.ClientVersion}}<a href="/sessions?client={{.Client}}">{{.Client}}</a>{{else}}{{.Client}}{{end}}</dd>{{end}}
+    {{if .Language}}<dt title="From the Accept-Language request header">Language:</dt><dd>{{.Language}}</dd>{{end}}
+    {{if .LocalTime}}<dt title="Session start in the client-reported time zone">Local time:</dt><dd><time datetime="{{.LocalDateTime}}">{{.LocalTime}}</time> <span class="muted">({{.TimeZone}})</span></dd>
+    {{else if .TimeZone}}<dt>Time zone:</dt><dd>{{.TimeZone}}</dd>{{end}}
+  </dl>
   {{end}}
-  {{if or (and $s.SessionTitle $s.PersonalityName) $s.RemoteIP (and $s.ClientVersion (not $s.Redis))}}
-  <p class="session-source">
-    {{if and $s.SessionTitle $s.PersonalityName}}<a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityName}}</a>{{end}}
-    {{if $s.RemoteIP}}<a href="/ip/{{$s.RemoteIP}}">{{$s.RemoteIP}}</a>{{end}}
-    {{if and $s.ClientVersion (not $s.Redis)}}<a class="session-client" href="/sessions?client={{$s.ClientVersion}}">{{cleanTerm $s.ClientVersion}}</a>{{end}}
-  </p>
   {{end}}
 </header>
 

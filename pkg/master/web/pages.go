@@ -174,11 +174,11 @@ func splitSessionRequests(reqs []ingest.SSHRequest) (headers []httpHeaderView, s
 	for i := range reqs {
 		req := reqs[i]
 		if req.Type == "http-header" {
-			name, val, _ := strings.Cut(req.Value, ": ")
+			name, val, _ := strings.Cut(req.Value, ":")
 			headers = append(headers, httpHeaderView{
 				TS:    req.TS,
 				Name:  name,
-				Value: val,
+				Value: strings.TrimSpace(val),
 			})
 			continue
 		}
@@ -233,6 +233,7 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 		basePage
 
 		Session      *store.Session
+		Source       sessionSourceView
 		HTTPHeaders  []httpHeaderView
 		SSHRequests  []ingest.SSHRequest
 		SSHTotal     int // SSHRequests before trimming to maxSessionRows
@@ -254,6 +255,7 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 	s.render(w, http.StatusOK, "session.html", sessionPage{
 		basePage:     bp,
 		Session:      sess,
+		Source:       sessionSource(sess, httpHeaders),
 		Transcript:   transcript,
 		HTTPHeaders:  httpHeaders,
 		SSHRequests:  sshReqs[:min(sshTotal, maxSessionRows)],

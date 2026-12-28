@@ -1052,6 +1052,8 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 			{TS: ts, Type: "http-header", Value: "Host: ml-node-01"},
 			{TS: ts, Type: "http-header", Value: "Next-Action: act-42"},
 			{TS: ts, Type: "http-header", Value: "X-Forwarded-For: 10.9.8.7"},
+			{TS: ts, Type: "http-header", Value: "accept-language: fr-CA, fr;q=0.9"},
+			{TS: ts, Type: "http-header", Value: "X-Time-Zone: America/Toronto"},
 		},
 	})
 	if err != nil {
@@ -1072,11 +1074,14 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		`href="/ip/198.51.100.55"`,
+		`href="https://www.virustotal.com/gui/ip-address/198.51.100.55"`,
+		"<dt>User-agent:</dt>",
 		"CustomProbe/9.1",
+		"<dd>fr-CA, fr;q=0.9</dd>",
+		`<time datetime="2026-12-05T11:00:00-05:00">2026-12-05 11:00:00 EST</time>`,
 		"<span class=\"http-method\">POST</span> <code>/</code>",
 		"HTTP 500",
-		"3 HTTP headers",
+		"5 HTTP headers",
 		"<h4>Client HTTP Headers</h4>",
 		"<code>Next-Action</code>",
 		"<code>act-42</code>",
@@ -1123,7 +1128,7 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 	if err := json.Unmarshal(jrec.Body.Bytes(), &rep); err != nil {
 		t.Fatalf("unmarshal session json: %v", err)
 	}
-	if len(rep.HTTPHeaders) != 3 || rep.HTTPHeaders[1].Name != "Next-Action" || rep.HTTPHeaders[1].Value != "act-42" {
+	if len(rep.HTTPHeaders) != 5 || rep.HTTPHeaders[1].Name != "Next-Action" || rep.HTTPHeaders[1].Value != "act-42" {
 		t.Errorf("http_headers = %+v", rep.HTTPHeaders)
 	}
 	if len(rep.SSHRequests) != 0 {
