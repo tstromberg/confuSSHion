@@ -443,6 +443,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	} {
 		if !hasBinary(nodes, name) {
 			switch name {
+			case "yum":
+				data := []byte("#!/usr/bin/python\nimport sys\nfrom yum import main\nsys.exit(main(sys.argv[1:]))\n")
+				nodes["/usr/bin/yum"] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "root", MTime: buildTime, Source: bytes.NewReader(data), Size: int64(len(data))}
 			case "bash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
 				"ln", "touch", "echo", "pwd", "uname", "arch", "hostname", "dmesg", "ps", "df",
 				"mount", "dd", "tar", "gzip", "gunzip", "grep", "egrep", "fgrep", "sed", "awk",
@@ -582,7 +585,7 @@ func (e *Env) populateBaseConfigs(nodes map[string]*vfs.Node, now time.Time) {
 	} {
 		if _, ok := nodes[bf.p]; !ok {
 			hdr := []byte("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03")
-			nodes[bf.p] = &vfs.Node{Mode: 0o644, Owner: "root", Group: "root", MTime: now, Source: bytes.NewReader(hdr), Size: bf.sz}
+			nodes[bf.p] = &vfs.Node{Mode: 0o644, Owner: "root", Group: "root", MTime: now, Source: &linuxfs.PaddedReader{Header: hdr, Size: bf.sz}, Size: bf.sz}
 		}
 	}
 }
@@ -862,7 +865,7 @@ func rhel6BinarySize(p string) int64 {
 		"sort": 99600, "ss": 82264, "ssh": 468408, "su": 34904, "sudo": 123832,
 		"tail": 58168, "tar": 305784, "top": 67720, "uname": 28072, "uptime": 7568,
 		"w": 14416, "wc": 36912, "wget": 367856, "which": 24728, "who": 46720,
-		"whoami": 25944, "yum": 801,
+		"whoami": 25944,
 	}
 	name := path.Base(p)
 	if sz, ok := sizes[name]; ok {

@@ -1,7 +1,6 @@
 package nixos
 
 import (
-	"bytes"
 	"debug/elf"
 	"fmt"
 	"io/fs"
@@ -15,6 +14,8 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
+
+const nixLoader = "/nix/store/0bxwvycymkb9jxjgn5n4aq0w5gic42cn-glibc-2.42/lib/ld-linux-x86-64.so.2"
 
 const cpuFlags = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 " +
 	"ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc rep_good amd_lbr_v2 nopl xtopology nonstop_tsc " +
@@ -78,10 +79,9 @@ func (h *vfsHelper) putExec(p string) {
 		return
 	}
 	h.ensureDir(path.Dir(p), 0o755, "root", "root")
-	h.nodes[p] = &vfs.Node{
-		Mode: 0o755, Owner: "root", Group: "root", MTime: h.now,
-		Source: bytes.NewReader(h.elf), Size: int64(len(h.elf)),
-	}
+	image := linuxfs.Command(h.elf)
+	image.Loader = nixLoader
+	h.nodes[p] = image.Node(p, h.now)
 }
 
 func (e *Env) applyPersona(nodes map[string]*vfs.Node) {

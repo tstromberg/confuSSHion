@@ -121,13 +121,8 @@
   <ul class="session-files">
     {{range $s.SampleViews}}
     <li>
-      <div class="session-file-name">
-        <a href="/file/{{.SHA256}}">{{if .Paths}}{{cleanLine (join .Paths ", ")}}{{else}}{{shortHash .SHA256}}{{end}}</a>
-        {{template "verdict" .Outcome}}
-      </div>
-      <div class="session-file-meta muted">{{if .Paths}}<code>{{shortHash .SHA256}}</code> · {{end}}{{if .FileType}}{{cleanLine .FileType}} · {{end}}{{bytesFmt .Size}}{{if gt .TotalDrops 0}} · dropped {{.TotalDrops}}×{{end}} · <a href="https://sha256.is/{{.SHA256}}" rel="noopener noreferrer">sha256.is</a></div>
-      {{$others := otherHoneypots .HoneypotCounts $s.Hostname $s.Env}}
-      {{if $others}}<div class="session-file-meta muted">Also uploaded to {{range $i, $hp := $others}}{{if $i}}, {{end}}<a href="{{hostURL "" $hp.Hostname $hp.Env}}" title="{{$hp.OS}}">{{$hp.Hostname}}</a> ({{$hp.Count}}×){{end}}</div>{{end}}
+      <a class="{{verdictClass .Outcome}}" href="https://sha256.is/{{.SHA256}}" rel="noopener noreferrer">[{{or .Outcome "pending"}}]</a>
+      <a href="/file/{{.SHA256}}"{{if .Paths}} title="{{cleanLine (join .Paths ", ")}}"{{end}}>{{if .Paths}}{{cleanLine (fileName (index .Paths 0))}}{{else}}{{shortHash .SHA256}}{{end}}</a>{{with or (cleanLine .AtomdriftReason) (cleanLine .FileType)}} - {{.}}{{end}}
     </li>
     {{end}}
   </ul>

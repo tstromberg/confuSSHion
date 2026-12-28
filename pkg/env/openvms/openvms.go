@@ -285,7 +285,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 
 	for _, d := range []string{
-		"/", "/SYS$SYSROOT", "/SYS$SYSROOT/SYSMGR", "/SYS$SYSROOT/SYSEXE", "/SYS$SYSROOT/SYSCOMMON",
+		"/", "/SYS$SYSROOT", "/SYS$SYSROOT/SYSMGR", "/SYS$SYSROOT/SYSEXE", "/SYS$SYSROOT/SYS$STARTUP", "/SYS$SYSROOT/SYSCOMMON",
+		"/SYS$COMMON",
 		"/DSA0", "/DSA0/USERS", "/DSA0/USERS/SYSTEM", "/DSA0/USERS/OPS", "/DSA0/USERS/ADMIN", "/DSA0/USERS/TEST",
 	} {
 		putDir(d)
@@ -311,6 +312,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/SYS$SYSROOT/SYSMGR/WELCOME.TXT",
 		"\r\n    Welcome to OpenVMS (TM) x86_64 Operating System, Version "+vmsVersion+"\r\n"+
 			"    VSI OpenVMS "+vmsVersion+" on node "+strings.ToUpper(e.Config.Hostname)+"\r\n")
+	putFile("/SYS$SYSROOT/SYSMGR/LOGIN.COM", "$ SET PROMPT=\"$ \"\r\n$ EXIT\r\n")
 	putFile("/DSA0/USERS/SYSTEM/LOGIN.COM", "$ SET PROMPT=\"$ \"\r\n$ EXIT\r\n")
 	putFile("/DSA0/USERS/OPS/LOGIN.COM", "$ SET PROMPT=\"$ \"\r\n$ EXIT\r\n")
 
@@ -340,8 +342,28 @@ func vfsToVMS(p string) string {
 	return dev + ":[" + strings.ToUpper(strings.Join(parts[1:], ".")) + "]"
 }
 
+// vfsToVMSDir formats only the directory portion of a VFS path (e.g. "[SYSMGR]")
+// as returned by F$DIRECTORY().
+func vfsToVMSDir(p string) string {
+	parts := strings.Split(strings.Trim(path.Clean(p), "/"), "/")
+	if len(parts) <= 1 || parts[0] == "" {
+		return "[000000]"
+	}
+	return "[" + strings.ToUpper(strings.Join(parts[1:], ".")) + "]"
+}
+
+// vmsDeviceOf returns the root VFS device prefix (e.g. "/DSA0" or "/SYS$SYSROOT") of cwd.
+func vmsDeviceOf(cwd string) string {
+	parts := strings.Split(strings.Trim(path.Clean(cwd), "/"), "/")
+	if len(parts) == 0 || parts[0] == "" {
+		return "/SYS$SYSROOT"
+	}
+	return "/" + parts[0]
+}
+
 // vmsToVFS translates an OpenVMS spec (including standard logicals like
-// SYS$MANAGER:, SYS$SYSTEM:, SYS$LOGIN:) to a VFS path.
+// SYS$MANAGER:, SYS$SYSTEM:, SYS$LOGIN:, concealed rooted logicals, and
+// relative/absolute directory specs) to a VFS path.
 func vmsToVFS(cwd, spec string, logicals map[string]string) string {
 	s := strings.TrimSpace(strings.Trim(spec, `"`))
 	if s == "" {
@@ -353,19 +375,25 @@ func vmsToVFS(cwd, spec string, logicals map[string]string) string {
 	}
 	s = strings.ToUpper(s)
 	if dev, rest, ok := strings.Cut(s, ":"); ok {
-		if target, exists := logicals[dev]; exists && !strings.HasPrefix(rest, "[") {
-			if rest == "" {
-				return target
-			}
-			return path.Join(target, rest)
-		}
 		dirPart := ""
 		filePart := rest
+		hasBracket := false
 		if strings.HasPrefix(rest, "[") {
 			if closeIdx := strings.IndexByte(rest, ']'); closeIdx > 0 {
+				hasBracket = true
 				dirPart = strings.ReplaceAll(rest[1:closeIdx], ".", "/")
 				filePart = rest[closeIdx+1:]
 			}
+		}
+		if target, exists := logicals[dev]; exists && strings.HasPrefix(target, "/") {
+			base := target
+			if hasBracket && dirPart != "" && dirPart != "000000" {
+				base = path.Join(base, dirPart)
+			}
+			if filePart != "" {
+				return path.Join(base, filePart)
+			}
+			return base
 		}
 		base := "/" + dev
 		if dirPart != "" && dirPart != "000000" {
@@ -380,11 +408,37 @@ func vmsToVFS(cwd, spec string, logicals map[string]string) string {
 		if closeIdx := strings.IndexByte(s, ']'); closeIdx > 0 {
 			inner := s[1:closeIdx]
 			rest := s[closeIdx+1:]
-			if inner == "-" {
-				return path.Join(path.Dir(cwd), rest)
+			devRoot := vmsDeviceOf(cwd)
+			switch {
+			case inner == "":
+				// [] means current directory.
+				return path.Join(cwd, rest)
+			case inner == "000000":
+				// [000000] means root directory of the current device.
+				return path.Join(devRoot, rest)
+			case strings.HasPrefix(inner, "-"):
+				// [-], [--], [-.SIBLING], etc.
+				cur := path.Clean(cwd)
+				rem := inner
+				for strings.HasPrefix(rem, "-") {
+					if cur != devRoot && cur != "/" {
+						cur = path.Dir(cur)
+					}
+					rem = rem[1:]
+				}
+				rem = strings.TrimPrefix(rem, ".")
+				if rem != "" {
+					cur = path.Join(cur, strings.ReplaceAll(rem, ".", "/"))
+				}
+				return path.Join(cur, rest)
+			case strings.HasPrefix(inner, "."):
+				// [.SUB] is relative to current directory.
+				sub := strings.TrimPrefix(inner, ".")
+				return path.Join(cwd, strings.ReplaceAll(sub, ".", "/"), rest)
+			default:
+				// [DIR.SUB] without leading dot is absolute on the current device.
+				return path.Join(devRoot, strings.ReplaceAll(inner, ".", "/"), rest)
 			}
-			inner = strings.TrimPrefix(inner, ".")
-			return path.Join(cwd, strings.ReplaceAll(inner, ".", "/"), rest)
 		}
 	}
 	return path.Join(cwd, s)

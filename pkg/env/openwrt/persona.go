@@ -40,7 +40,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			}
 		}
 	}
-	putExec := func(p string) { putExecSized(p, 65536) }
+	image := linuxfs.Command(mipselELF)
+	image.Loader = "/lib/ld-musl-mipsel-sf.so.1"
+	putExec := func(p string) {
+		if nodes[p] == nil {
+			nodes[p] = image.Node(p, now)
+		}
+	}
 
 	for _, d := range []string{
 		"/", "/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin", "/etc", "/etc/config",

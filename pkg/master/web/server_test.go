@@ -283,9 +283,8 @@ func TestMasterWebEndToEnd(t *testing.T) {
 		{"/s/" + resp.ID, "text/html", `data-os-term="solaris"`},
 		{"/s/" + resp.ID, "text/html", "dtterm — sparky-t4"},
 		{"/s/" + resp.ID, "text/html", "apt-get update"},
-		{"/s/" + resp.ID, "text/html", "ELF 64-bit x86_64"},
+		{"/s/" + resp.ID, "text/html", ">.bot</a> - Mirai variant"},
 		{"/s/" + resp.ID, "text/html", "https://sha256.is/" + sampleSHA},
-		{"/s/" + resp.ID, "text/html", "dropped 1×"},
 		{"/s/" + resp.ID, "text/html", "credential tried"},
 		{"/s/" + resp.ID + ".txt", "text/plain", "ATOMDRIFT BOT BLOTTER"},
 		{"/s/" + resp.ID + ".cast", "application/x-asciicast", `"version":2`},
@@ -2007,21 +2006,19 @@ func TestSessionAndFileBeamlineDescriptionsAndHoneypots(t *testing.T) {
 	sessHTML := get("/s/" + sessID)
 	for _, want := range []string{
 		`class="session-files"`,
-		`href="/file/` + shaReason + `"`,
-		"dropped 4×",
-		`Also uploaded to <a href="/host/p9-lpar01/aix73" title="IBM AIX 7.3">p9-lpar01</a> (2×), <a href="/host/pyongyang-srv01/redstar" title="Red Star OS 3.0 Server (Pyongyang) x86_64">pyongyang-srv01</a> (1×)`,
+		`href="https://sha256.is/` + shaReason + `" rel="noopener noreferrer">[hostile]</a>`,
+		`href="/file/` + shaReason + `" title="/bin/probe">probe</a> - Packed loader with encryption`,
+		`href="https://sha256.is/` + shaFindings + `" rel="noopener noreferrer">[benign]</a>`,
+		`href="/file/` + shaFindings + `" title="/bin/probe32">probe32</a> - ELF 32-bit x86`,
 	} {
 		if !strings.Contains(sessHTML, want) {
 			t.Errorf("GET /s/%s missing %q", sessID, want)
 		}
 	}
-	for _, unwanted := range []string{"Packed loader with encryption", "Cited as malicious by one threat intelligence feed."} {
+	for _, unwanted := range []string{"dropped 4×", "Also uploaded to", "ELF 64-bit x86_64", "Cited as malicious by one threat intelligence feed."} {
 		if strings.Contains(sessHTML, unwanted) {
-			t.Errorf("GET /s/%s includes file analysis %q", sessID, unwanted)
+			t.Errorf("GET /s/%s includes extra file metadata %q", sessID, unwanted)
 		}
-	}
-	if strings.Contains(sessHTML, "Also uploaded to") && strings.Contains(sessHTML, `Also uploaded to <a href="/host/kaesong-srv01`) {
-		t.Errorf("GET /s/%s listed current honeypot under Also uploaded to", sessID)
 	}
 
 	hostHTML := get("/host/kaesong-srv01/redstar")

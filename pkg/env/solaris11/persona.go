@@ -1,7 +1,7 @@
 package solaris11
 
 import (
-	"bytes"
+	"debug/elf"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
@@ -44,13 +45,16 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) error {
 	return nil
 }
 
+func sparcCommandImage() env.CommandImage {
+	header := env.ELFHeader(elf.ELFCLASS32, elf.ELFDATA2MSB, elf.ET_EXEC, elf.EM_SPARC32PLUS)
+	header[7] = byte(elf.ELFOSABI_SOLARIS)
+	return env.CommandImage{Header: header, Loader: "/lib/ld.so.1", Group: "bin", Mode: 0o555}
+}
+
 // ensureCommandStubs installs SPARC ELF executable stubs for standard
 // Solaris 11.2 commands when absent from the base image.
 func ensureCommandStubs(nodes map[string]*vfs.Node) {
-	stub := make([]byte, 64)
-	copy(stub, "\x7fELF\x01\x02\x01") // 32-bit big-endian ELF
-	stub[17] = 2                      // ET_EXEC
-	stub[19] = 18                     // EM_SPARC32PLUS
+	image := sparcCommandImage()
 	mtime := time.Date(2014, 6, 24, 18, 0, 0, 0, time.UTC)
 	for _, p := range []string{
 		"/usr/bin/cat",
@@ -63,14 +67,7 @@ func ensureCommandStubs(nodes map[string]*vfs.Node) {
 	} {
 		if nodes[p] == nil {
 			ensureParentDirs(nodes, p, 0o755, "root", "bin", mtime)
-			nodes[p] = &vfs.Node{
-				Mode:   0o555,
-				Owner:  "root",
-				Group:  "bin",
-				MTime:  mtime,
-				Size:   48640,
-				Source: bytes.NewReader(stub),
-			}
+			nodes[p] = image.Node(p, mtime)
 		}
 	}
 }
@@ -83,10 +80,7 @@ func ensureManBinary(nodes map[string]*vfs.Node) {
 	if nodes["/usr/share/man"] == nil || nodes["/usr/bin"] == nil {
 		return
 	}
-	stub := make([]byte, 64)
-	copy(stub, "\x7fELF\x01\x02\x01") // 32-bit big-endian ELF
-	stub[17] = 2                      // ET_EXEC
-	stub[19] = 18                     // EM_SPARC32PLUS
+	image := sparcCommandImage()
 	mtime := time.Date(2014, 6, 24, 18, 0, 0, 0, time.UTC)
 	for _, p := range []string{
 		"/usr/bin/man", "/usr/bin/apropos", "/usr/bin/whatis",
@@ -97,14 +91,7 @@ func ensureManBinary(nodes map[string]*vfs.Node) {
 		"/usr/sbin/groupadd", "/usr/sbin/groupdel",
 	} {
 		if nodes[p] == nil {
-			nodes[p] = &vfs.Node{
-				Mode:   0o555,
-				Owner:  "root",
-				Group:  "bin",
-				MTime:  mtime,
-				Size:   52864,
-				Source: bytes.NewReader(stub),
-			}
+			nodes[p] = image.Node(p, mtime)
 		}
 	}
 }

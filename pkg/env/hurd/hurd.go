@@ -233,7 +233,7 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 	}
 	ef, err := elf.NewFile(bytes.NewReader(data))
 	if err != nil {
-		// Minimal 20-byte Hurd ELF stubs (used in tests and base VFS) have no
+		// Minimal 20-byte Hurd ELF stubs (used in tests) have no
 		// program or section headers and pass header validation above.
 		return ""
 	}
@@ -380,14 +380,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
 	}
 	// 32-bit little-endian i386 GNU/Hurd ELF stub.
-	stub := []byte{
-		0x7f, 'E', 'L', 'F', 0x01, 0x01, 0x01, 0x03,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x02, 0x00, 0x03, 0x00,
-	}
+	header := env.ELFHeader(elf.ELFCLASS32, elf.ELFDATA2LSB, elf.ET_EXEC, elf.EM_386)
+	header[7] = byte(elf.ELFOSABI_LINUX)
+	image := env.CommandImage{Header: header, Loader: "/lib/ld.so.1", Group: "root", Mode: 0o755}
 	putExec := func(p string) {
 		if _, ok := nodes[p]; !ok {
-			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "root", MTime: now, Source: bytes.NewReader(stub), Size: int64(len(stub))}
+			nodes[p] = image.Node(p, now)
 		}
 	}
 

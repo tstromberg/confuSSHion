@@ -5,7 +5,6 @@
 package astralinux
 
 import (
-	"bytes"
 	"context"
 	"debug/elf"
 	"encoding/binary"
@@ -336,7 +335,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	stub := linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_X86_64)
 	putExec := func(p string) {
 		if _, ok := nodes[p]; !ok {
-			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "root", MTime: now, Source: bytes.NewReader(stub), Size: int64(len(stub))}
+			nodes[p] = linuxfs.Command(stub).Node(p, now)
 		}
 	}
 
@@ -523,7 +522,7 @@ func (e *Env) populateBaseConfigs(nodes map[string]*vfs.Node, now time.Time) {
 		{"/boot/System.map-" + kernelRelease, 6124800},
 	} {
 		hdr := []byte("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03")
-		nodes[bf.p] = &vfs.Node{Mode: 0o644, Owner: "root", Group: "root", MTime: now, Source: bytes.NewReader(hdr), Size: bf.sz}
+		nodes[bf.p] = &vfs.Node{Mode: 0o644, Owner: "root", Group: "root", MTime: now, Source: &linuxfs.PaddedReader{Header: hdr, Size: bf.sz}, Size: bf.sz}
 	}
 }
 

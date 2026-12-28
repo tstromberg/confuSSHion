@@ -230,3 +230,147 @@ func TestOpenVMSDynamicUserAndLoginBanner(t *testing.T) {
 		t.Errorf("TYPE WELCOME.TXT => code=%d out=%q err=%q", code, out, errOut)
 	}
 }
+
+func TestOpenVMSAccuracyAuditFixes(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "SYSTEM", Group: "SYSTEM"}
+	run := func(cmd string) (int, string, string) {
+		var outBuf, errBuf bytes.Buffer
+		c := e.RunExec(context.Background(), env.ExecRequest{
+			FS: fsys, Home: "/SYS$SYSROOT/SYSMGR", Cmd: cmd,
+			Stdin: strings.NewReader(""), Stdout: &outBuf, Stderr: &errBuf,
+		})
+		return c, outBuf.String(), errBuf.String()
+	}
+
+	// 1. Startup/login procedures execute cleanly without DCL errors (including
+	//    SYS$STARTUP:APACHE$STARTUP.COM, SET TERMINAL/INQUIRE, SET PROMPT="$ ",
+	//    and DCL '-' line continuations).
+	for _, proc := range []string{
+		"@SYS$MANAGER:SYSTARTUP_VMS.COM",
+		"@SYS$STARTUP:APACHE$STARTUP.COM",
+		"@SYS$MANAGER:SYLOGIN.COM",
+		"@SYS$MANAGER:SYLOGICALS.COM",
+		"@SYS$MANAGER:LOGIN.COM",
+	} {
+		code, _, stderr := run(proc)
+		if code != 0 || stderr != "" {
+			t.Errorf("%s failed: code=%d stderr=%q", proc, code, stderr)
+		}
+	}
+
+	// 2. VMS directory spec translation: [DIR] absolute on current device,
+	//    [000000] root, [-], [-.SIBLING], concealed logicals with [...].
+	sess := e.newDCLSession(fsys, "/DSA0/USERS/OPS")
+	if got := vmsToVFS(sess.cwd, "[USERS.ADMIN]", sess.logicals); got != "/DSA0/USERS/ADMIN" {
+		t.Errorf("absolute [USERS.ADMIN] = %q, want /DSA0/USERS/ADMIN", got)
+	}
+	if got := vmsToVFS(sess.cwd, "[000000]", sess.logicals); got != "/DSA0" {
+		t.Errorf("[000000] = %q, want /DSA0", got)
+	}
+	if got := vmsToVFS(sess.cwd, "[-.TEST]", sess.logicals); got != "/DSA0/USERS/TEST" {
+		t.Errorf("[-.TEST] = %q, want /DSA0/USERS/TEST", got)
+	}
+	if got := vmsToVFS(sess.cwd, "APACHE$COMMON:[CONF]HTTPD.CONF", sess.logicals); got != "/SYS$COMMON/APACHE/CONF/HTTPD.CONF" {
+		t.Errorf("APACHE$COMMON:[CONF]HTTPD.CONF = %q", got)
+	}
+
+	// 3. F$DIRECTORY returns [DIR] without device; F$ENVIRONMENT("DEFAULT") includes device.
+	code, out, stderr := run(`WRITE SYS$OUTPUT F$DIRECTORY()`)
+	if code != 0 || strings.TrimSpace(out) != "[SYSMGR]" {
+		t.Errorf("F$DIRECTORY() => code=%d out=%q stderr=%q, want [SYSMGR]", code, out, stderr)
+	}
+	code, out, _ = run(`WRITE SYS$OUTPUT F$ENVIRONMENT("DEFAULT")`)
+	if code != 0 || strings.TrimSpace(out) != "SYS$SYSROOT:[SYSMGR]" {
+		t.Errorf("F$ENVIRONMENT(DEFAULT) => code=%d out=%q", code, out)
+	}
+
+	// 4. Expressions, string concatenation, comma-separated WRITE, and expanded lexicals.
+	exprCases := []struct{ cmd, want string }{
+		{`WRITE SYS$OUTPUT "Node: " + F$GETSYI("NODENAME")`, "Node: VMSNODE"},
+		{`WRITE SYS$OUTPUT "A", "-", "B"`, "A-B"},
+		{`WRITE SYS$OUTPUT 2 + 3`, "5"},
+		{`WRITE SYS$OUTPUT F$GETSYI("ARCH_TYPE")`, "4"},
+		{`WRITE SYS$OUTPUT F$GETSYI("AVAILCPU_CNT")`, "2"},
+		{`WRITE SYS$OUTPUT F$GETSYI("MEMSIZE")`, "2097152"},
+		{`WRITE SYS$OUTPUT F$GETSYI("PAGE_SIZE")`, "8192"},
+		{`WRITE SYS$OUTPUT F$GETJPI("","PID")`, "20200410"},
+		{`WRITE SYS$OUTPUT F$PRIVILEGE("SYSPRV")`, "TRUE"},
+		{`WRITE SYS$OUTPUT F$LENGTH("OpenVMS")`, "7"},
+		{`WRITE SYS$OUTPUT F$EXTRACT(4,3,"OpenVMS")`, "VMS"},
+		{`WRITE SYS$OUTPUT F$EDIT("  vms  ","TRIM,UPCASE")`, "VMS"},
+		{`WRITE SYS$OUTPUT F$SEARCH("WELCOME.TXT")`, "SYS$SYSROOT:[SYSMGR]WELCOME.TXT;1"},
+	}
+	for _, tc := range exprCases {
+		c, o, errO := run(tc.cmd)
+		if c != 0 || strings.TrimSpace(o) != tc.want {
+			t.Errorf("%s => code=%d out=%q err=%q, want %q", tc.cmd, c, o, errO, tc.want)
+		}
+	}
+
+	// 5. $STATUS and $SEVERITY update after failing commands.
+	var statusBuf bytes.Buffer
+	s2 := e.newDCLSession(fsys, "/SYS$SYSROOT/SYSMGR")
+	s2.execLine(context.Background(), "BOGUS_CMD", strings.NewReader(""), &statusBuf, &statusBuf)
+	statusBuf.Reset()
+	s2.execLine(context.Background(), "WRITE SYS$OUTPUT $SEVERITY", strings.NewReader(""), &statusBuf, &statusBuf)
+	if strings.TrimSpace(statusBuf.String()) != "2" {
+		t.Errorf("$SEVERITY after failed cmd = %q, want 2", statusBuf.String())
+	}
+
+	// 6. MONITOR PROCESSES PIDs match SHOW SYSTEM PIDs; MONITOR SYSTEM count is consistent.
+	_, monOut, _ := run("MONITOR PROCESSES")
+	for _, want := range []string{"20200101", "20200122", "20200410", "SWAPPER", "VSI$SSH_SSHD", "SYSTEM"} {
+		if !strings.Contains(monOut, want) {
+			t.Errorf("MONITOR PROCESSES missing %q:\n%s", want, monOut)
+		}
+	}
+
+	// 7. SHOW DEVICE translates logical names (SYS$SYSDEVICE).
+	code, out, stderr = run("SHOW DEVICE SYS$SYSDEVICE")
+	if code != 0 || !strings.Contains(out, "DSA0:") {
+		t.Errorf("SHOW DEVICE SYS$SYSDEVICE => code=%d out=%q err=%q", code, out, stderr)
+	}
+
+	// 8. Wildcards and post-argument qualifiers in DIRECTORY, plus RENAME/APPEND/PRODUCT/TCPIP/HELP.
+	cmdCases := []struct{ cmd, want string }{
+		{"DIR *.COM", "SYSTARTUP_VMS.COM;1"},
+		{"DIR WELCOME.TXT/FULL", "File protection:"},
+		{"DIR/SIZE WELCOME.TXT", "Total of 1 file,"},
+		{"TYPE/HEAD=2 SYSTARTUP_VMS.COM", "SET NOON"},
+		{"SEARCH/NUMBERS WELCOME.TXT VSI", "VSI OpenVMS"},
+		{"SHOW PROCESS", "Default file spec:  SYS$SYSROOT:[SYSMGR]"},
+		{"SHOW PRIVILEGES", "SYSPRV"},
+		{"SHOW PROTECTION", "SYSTEM=RWED"},
+		{"SHOW TERMINAL", "VT200_Series"},
+		{"SHOW QUOTA", "[000001,000004]"},
+		{"SHOW CLUSTER", "| VMSNODE | VMS V9.2-3 | MEMBER  |"},
+		{"PRODUCT SHOW PRODUCT", "VSI X86VMS OPENVMS V9.2-3"},
+		{"TCPIP SHOW VERSION", "VSI TCP/IP Services"},
+		{"TCPIP SHOW ROUTE", "10.92.1.1"},
+		{"TCPIP SHOW HOST", "VMSNODE"},
+		{"TCPIP SHOW SERVICE", "VSI$SSH_SSHD"},
+		{"HELP DIRECTORY", "Qualifiers: /FULL"},
+		{"RUN SYS$SYSTEM:AUTHORIZE SHOW SYSTEM", "[000001,000004]"},
+	}
+	for _, tc := range cmdCases {
+		c, o, errO := run(tc.cmd)
+		if c != 0 || !strings.Contains(o, tc.want) {
+			t.Errorf("%s => code=%d out=%q err=%q, want %q", tc.cmd, c, o, errO, tc.want)
+		}
+	}
+
+	// 9. Error cases: undefined symbol, invalid TCPIP subcommand, SHOW INTRUSION.
+	if c, _, errO := run("SHOW SYMBOL DOES_NOT_EXIST"); c == 0 || !strings.Contains(errO, "%DCL-W-UNDSYM") {
+		t.Errorf("SHOW SYMBOL missing => code=%d err=%q", c, errO)
+	}
+	if c, _, errO := run("TCPIP BOGUS"); c == 0 || !strings.Contains(errO, "%TCPIP-E-INVCMD") {
+		t.Errorf("TCPIP BOGUS => code=%d err=%q", c, errO)
+	}
+	if c, _, errO := run("SHOW INTRUSION"); c == 0 || !strings.Contains(errO, "%SHOW-F-NOINTRUDERS") {
+		t.Errorf("SHOW INTRUSION => code=%d err=%q", c, errO)
+	}
+}

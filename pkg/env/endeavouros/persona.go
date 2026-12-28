@@ -32,11 +32,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	elfHdr := linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_X86_64)
 	putExec := func(p string) {
 		if _, ok := nodes[p]; !ok {
-			const stubSize int64 = 65536
-			nodes[p] = &vfs.Node{
-				Mode: 0o755, Owner: "root", Group: "root", MTime: now,
-				Source: &linuxfs.PaddedReader{Header: elfHdr, Size: stubSize}, Size: stubSize,
-			}
+			nodes[p] = linuxfs.Command(elfHdr).Node(p, now)
 		}
 	}
 

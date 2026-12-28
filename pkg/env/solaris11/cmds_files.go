@@ -1978,9 +1978,11 @@ func describeELF(data []byte) string {
 		if len(ef.Progs) > 0 {
 			hasDyn := false
 			for _, prog := range ef.Progs {
+				if prog.Type == elf.PT_INTERP && eType == elf.ET_DYN {
+					kind = "pie executable"
+				}
 				if prog.Type == elf.PT_INTERP || prog.Type == elf.PT_DYNAMIC {
 					hasDyn = true
-					break
 				}
 			}
 			if !hasDyn {

@@ -6,7 +6,6 @@
 package dragonflybsd
 
 import (
-	"bytes"
 	"context"
 	"debug/elf"
 	"encoding/binary"
@@ -293,14 +292,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "wheel", MTime: now, Data: data, Size: int64(len(data))}
 	}
-	stub := []byte{
-		0x7f, 'E', 'L', 'F', 0x02, 0x01, 0x01, 0x09,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x02, 0x00, 0x3e, 0x00,
-	}
+	header := env.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_EXEC, elf.EM_X86_64)
+	header[7] = byte(elf.ELFOSABI_FREEBSD)
+	image := env.CommandImage{Header: header, Loader: "/usr/libexec/ld-elf.so.2", NoteOS: "DragonFly", OSVersion: 640000, Group: "wheel", Mode: 0o755}
 	putExec := func(p string) {
 		if _, ok := nodes[p]; !ok {
-			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "wheel", MTime: now, Source: bytes.NewReader(stub), Size: int64(len(stub))}
+			nodes[p] = image.Node(p, now)
 		}
 	}
 

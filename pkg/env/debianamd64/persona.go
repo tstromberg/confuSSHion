@@ -212,7 +212,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"tmux", "less", "more", "diff", "patch", "chattr", "lsattr", "clear", "reset",
 		"nohup", "timeout", "nice", "renice", "ionice", "watch", "dd", "mktemp", "realpath",
 	} {
-		putBin("/usr/bin/"+name, 142320)
+		p := "/usr/bin/" + name
+		if nodes[p] == nil {
+			nodes[p] = linuxfs.Command(elfHdr).Node(p, now)
+		}
 	}
 	for _, name := range []string{
 		"sshd", "cron", "zed", "zrepl", "smartd", "dmidecode", "blkid", "fdisk", "swapon",
@@ -220,7 +223,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"useradd", "usermod", "userdel", "groupadd", "shutdown", "reboot", "poweroff",
 		"halt", "service", "update-grub", "fsck", "e2fsck", "fstrim", "dhcpcd",
 	} {
-		putBin("/usr/sbin/"+name, 118400)
+		p := "/usr/sbin/" + name
+		if nodes[p] == nil {
+			nodes[p] = linuxfs.Command(elfHdr).Node(p, now)
+		}
 	}
 
 	// Populate server package files (GRUB, headers, systemd units, AppArmor, tzdata,

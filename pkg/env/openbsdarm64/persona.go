@@ -1,7 +1,7 @@
 package openbsdarm64
 
 import (
-	"bytes"
+	"debug/elf"
 	"fmt"
 	"io"
 	"io/fs"
@@ -140,11 +140,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			at(9*time.Second), e.Config.Hostname, osRelease, at(14*time.Second), e.Config.Hostname),
 		0o640, "root", "wheel", now)
 
-	arm64Stub := make([]byte, 64)
-	copy(arm64Stub, "\x7fELF\x02\x01\x01\x00")
-	arm64Stub[16] = 3   // ET_DYN
-	arm64Stub[18] = 183 // EM_AARCH64
-
+	header := env.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_AARCH64)
+	image := env.CommandImage{Header: header, Loader: "/usr/libexec/ld.so", NoteOS: "OpenBSD", Group: "wheel", Mode: 0o555}
 	binTools := []string{
 		"ksh", "sh", "cat", "chmod", "cp", "date", "dd", "df", "echo", "hostname",
 		"ln", "ls", "mkdir", "mv", "ps", "pwd", "rm", "rmdir", "sleep", "tar", "test", "[",
@@ -172,14 +169,11 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		for _, name := range names {
 			p := dir + "/" + name
 			if nodes[p] == nil {
-				nodes[p] = &vfs.Node{
-					Mode:   0o755,
-					Owner:  "root",
-					Group:  "wheel",
-					MTime:  now,
-					Source: bytes.NewReader(arm64Stub),
-					Size:   int64(len(arm64Stub)),
+				n := image.Node(p, now)
+				if dir == "/usr/local/bin" {
+					n.Mode |= 0o200
 				}
+				nodes[p] = n
 			}
 		}
 	}

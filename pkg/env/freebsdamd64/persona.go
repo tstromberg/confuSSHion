@@ -1,7 +1,7 @@
 package freebsdamd64
 
 import (
-	"bytes"
+	"debug/elf"
 	"fmt"
 	"io"
 	"io/fs"
@@ -176,26 +176,22 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			at(9*time.Second), e.Config.Hostname, osRelease, at(14*time.Second), e.Config.Hostname),
 		0o644, "root", "wheel", now)
 
-	amd64Stub := make([]byte, 64)
-	copy(amd64Stub, "\x7fELF\x02\x01\x01\x09") // FreeBSD OSABI (9)
-	amd64Stub[16] = 3                          // ET_DYN
-	amd64Stub[18] = 62                         // EM_X86_64
+	machine := elf.EM_X86_64
 	if e.identity.arch == "arm64" {
-		amd64Stub[18] = 183
+		machine = elf.EM_AARCH64
 	}
-
+	header := env.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, machine)
+	header[7] = byte(elf.ELFOSABI_FREEBSD)
+	image := env.CommandImage{Header: header, Loader: "/libexec/ld-elf.so.1", NoteOS: "FreeBSD", OSVersion: 1501000, Group: "wheel", Mode: 0o555}
 	installStubs := func(dir string, names []string) {
 		for _, name := range names {
 			p := dir + "/" + name
 			if nodes[p] == nil {
-				nodes[p] = &vfs.Node{
-					Mode:   0o755,
-					Owner:  "root",
-					Group:  "wheel",
-					MTime:  now,
-					Source: bytes.NewReader(amd64Stub),
-					Size:   int64(len(amd64Stub)),
+				n := image.Node(p, now)
+				if dir == "/usr/local/bin" {
+					n.Mode |= 0o200
 				}
+				nodes[p] = n
 			}
 		}
 	}

@@ -1,7 +1,6 @@
 package ubuntuamd64
 
 import (
-	"bytes"
 	"debug/elf"
 	"fmt"
 	"io"
@@ -430,10 +429,7 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 		for _, name := range names {
 			p := dir + "/" + name
 			if nodes[p] == nil {
-				nodes[p] = &vfs.Node{
-					Mode: 0o755, Owner: "root", Group: "root", MTime: mtime,
-					Source: bytes.NewReader(amd64Stub), Size: int64(len(amd64Stub)),
-				}
+				nodes[p] = linuxfs.Command(amd64Stub).Node(p, mtime)
 			}
 		}
 	}

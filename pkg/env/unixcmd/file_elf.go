@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"path"
 	"strings"
+
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 )
 
 // The ELF description is two halves, as in libmagic: the magic/Magdir/elf
@@ -882,22 +884,6 @@ func (r *elfReader) stub(h []byte, ehsize int) bool {
 		r.bo.Uint16(h[ehsize-8:]) == 0 && r.bo.Uint16(h[ehsize-4:]) == 0
 }
 
-// elfDistro is how a distribution's glibc binaries for one architecture
-// read: the dynamic loader they name and the kernel their ABI note asks for.
-type elfDistro struct {
-	loader   string
-	gnuLinux string
-}
-
-var elfDistros = map[uint16]elfDistro{
-	uint16(elf.EM_X86_64):    {"/lib64/ld-linux-x86-64.so.2", "3.2.0"},
-	uint16(elf.EM_AARCH64):   {"/lib/ld-linux-aarch64.so.1", "3.7.0"},
-	uint16(elf.EM_RISCV):     {"/lib/ld-linux-riscv64-lp64d.so.1", "4.15.0"},
-	uint16(elf.EM_LOONGARCH): {"/lib64/ld-linux-loongarch-lp64d.so.1", "5.19.0"},
-	uint16(elf.EM_ARM):       {"/lib/ld-linux-armhf.so.3", "3.2.0"},
-	uint16(elf.EM_386):       {"/lib/ld-linux.so.2", "2.6.18"},
-}
-
 // stubELF describes a synthesized binary as the real one it stands for: a
 // stripped, dynamically linked glibc PIE (or, for ET_EXEC, a fixed-address
 // executable) with a build ID derived from its path, or a shared library.
@@ -906,15 +892,16 @@ var elfDistros = map[uint16]elfDistro{
 // OSABI, an interpreter, and an ABI note.
 func (c FileConfig) stubELF(r *elfReader, h []byte) (string, bool) {
 	mach := r.bo.Uint16(h[18:])
-	d, ok := elfDistros[mach]
-	if !ok {
+	loader, version := linuxfs.GlibcABI(elf.Machine(mach))
+	if loader == "" {
 		return "", false
 	}
 	if c.Loader != "" {
-		d.loader = c.Loader
+		loader = c.Loader
 	}
+	gnuLinux := fmt.Sprintf("%d.%d.%d", version[0], version[1], version[2])
 	if c.GNULinux != "" {
-		d.gnuLinux = c.GNULinux
+		gnuLinux = c.GNULinux
 	}
 	where := r.in.origin
 	if where == "" {
@@ -932,7 +919,7 @@ func (c FileConfig) stubELF(r *elfReader, h []byte) (string, bool) {
 	r.exec = r.bo.Uint16(h[16:]) == uint16(elf.ET_DYN) && !library
 	sum := sha1.Sum([]byte(where)) //nolint:gosec // see the import
 	buildID := ", BuildID[sha1]=" + hex.EncodeToString(sum[:])
-	abi := ", for GNU/Linux " + d.gnuLinux
+	abi := ", for GNU/Linux " + gnuLinux
 
 	switch {
 	case c.Release < 532:
@@ -944,8 +931,8 @@ func (c FileConfig) stubELF(r *elfReader, h []byte) (string, bool) {
 		return ", dynamically linked" + buildID + ", stripped", true
 	case c.Release < 539:
 		// Toolchains of this age placed .note.ABI-tag before the build ID.
-		return ", dynamically linked, interpreter " + d.loader + abi + buildID + ", stripped", true
+		return ", dynamically linked, interpreter " + loader + abi + buildID + ", stripped", true
 	default:
-		return ", dynamically linked, interpreter " + d.loader + buildID + abi + ", stripped", true
+		return ", dynamically linked, interpreter " + loader + buildID + abi + ", stripped", true
 	}
 }

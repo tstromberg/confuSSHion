@@ -94,18 +94,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.FreeBSDTruss, "/usr/bin/truss")
 	reg(unixcmd.FreeBSDKtrace, "/usr/bin/ktrace")
 	if e.Config.ReferenceHost != "" {
-		fallback := solaris11.PortableCommands()["file"]
-		reg(func(ctx context.Context, p *shell.Proc) int {
-			if len(p.Args) == 2 && p.Abs(p.Args[1]) == "/bin/sh" {
-				machine := "x86-64"
-				if e.identity.arch == "arm64" {
-					machine = "ARM aarch64"
-				}
-				p.Printf("%s: ELF 64-bit LSB pie executable, %s, version 1 (FreeBSD), dynamically linked, interpreter /libexec/ld-elf.so.1, for FreeBSD 15.1, FreeBSD-style, stripped\n", p.Args[1], machine)
-				return 0
-			}
-			return fallback(ctx, p)
-		}, "/usr/bin/file")
+		reg(unixcmd.File(unixcmd.FileConfig{Release: 546}), "/usr/bin/file")
 	}
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar")
 	reg(solaris11.CmdBSDChecksum, "/sbin/md5", "/sbin/sha1", "/sbin/sha256", "/sbin/sha512")
@@ -1265,8 +1254,8 @@ func cmdStat(_ context.Context, p *shell.Proc) int {
 				"%s", strconv.FormatInt(node.Size, 10),
 				"%Sp", modeStr,
 				"%A", modeStr,
-				"%Lp", fmt.Sprintf("%o", node.Mode.Perm()),
-				"%a", fmt.Sprintf("%o", node.Mode.Perm()),
+				"%Lp", fmt.Sprintf("%o", unixcmd.Permissions(node.Mode)),
+				"%a", fmt.Sprintf("%o", unixcmd.Permissions(node.Mode)),
 				"%Su", owner,
 				"%U", owner,
 				"%Sg", group,

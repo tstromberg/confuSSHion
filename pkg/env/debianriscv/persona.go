@@ -1,7 +1,6 @@
 package debianriscv
 
 import (
-	"bytes"
 	"debug/elf"
 	"fmt"
 	"io"
@@ -548,14 +547,7 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 	for _, name := range usrBinTools {
 		p := "/usr/bin/" + name
 		if nodes[p] == nil {
-			nodes[p] = &vfs.Node{
-				Mode:   0o755,
-				Owner:  "root",
-				Group:  "root",
-				MTime:  mtime,
-				Source: bytes.NewReader(rv64Stub),
-				Size:   int64(len(rv64Stub)),
-			}
+			nodes[p] = linuxfs.Command(rv64Stub).Node(p, mtime)
 		}
 	}
 	usrSbinTools := []string{
@@ -569,14 +561,7 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 	for _, name := range usrSbinTools {
 		p := "/usr/sbin/" + name
 		if nodes[p] == nil {
-			nodes[p] = &vfs.Node{
-				Mode:   0o755,
-				Owner:  "root",
-				Group:  "root",
-				MTime:  mtime,
-				Source: bytes.NewReader(rv64Stub),
-				Size:   int64(len(rv64Stub)),
-			}
+			nodes[p] = linuxfs.Command(rv64Stub).Node(p, mtime)
 		}
 	}
 	// If running without the full usrmerge tarball (e.g. unit tests), symlink /bin -> usr/bin

@@ -1,8 +1,12 @@
 package freebsdamd64
 
 import (
+	"debug/elf"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
 // Identity outputs sampled from the real hosts on 2026-12-07. These fixtures
@@ -157,6 +161,52 @@ func TestReferenceInterfacesAndDisks(t *testing.T) {
 		out, _, code := runShell(t, e, "root", "ls /dev/"+tc.disk)
 		if code != 0 || !strings.Contains(out, tc.disk) {
 			t.Errorf("%s missing disk %s: %q", tc.host, tc.disk, out)
+		}
+	}
+}
+
+func TestSmaugLocalCommands(t *testing.T) {
+	e, err := New(nil, Config{ReferenceHost: "smaug"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "custportal"}
+	sizes := map[int64]string{}
+	for _, name := range []string{"doas", "curl", "tmux", "wget"} {
+		p := "/usr/local/bin/" + name
+		n, err := fsys.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if prev := sizes[n.Size]; prev != "" || n.Size < 4096 {
+			t.Errorf("unexpected size for %s: %d (also %s)", p, n.Size, prev)
+		}
+		sizes[n.Size] = name
+		f, err := elf.NewFile(n.Source)
+		if err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		if f.Machine != elf.EM_AARCH64 || f.OSABI != elf.ELFOSABI_FREEBSD || f.Type != elf.ET_DYN {
+			t.Fatalf("%s: %+v", p, f.FileHeader)
+		}
+		out, stderr, code := runShell(t, e, "custportal", "file -b "+p)
+		if code != 0 || stderr != "" || !strings.Contains(out, "pie executable, ARM aarch64") || !strings.Contains(out, "interpreter /libexec/ld-elf.so.1") || !strings.Contains(out, "for FreeBSD 15.1") {
+			t.Errorf("file %s: %q %q (%d)", p, out, stderr, code)
+		}
+		if name == "doas" {
+			out, stderr, code = runShell(t, e, "custportal", "ls -l "+p)
+			fields := strings.Fields(out)
+			if code != 0 || stderr != "" || len(fields) < 5 || fields[0] != "-rwsr-xr-x" || fields[4] != fmt.Sprint(n.Size) {
+				t.Errorf("ls %s: %q %q (%d)", p, out, stderr, code)
+			}
+			out, stderr, code = runShell(t, e, "custportal", "stat -f '%Lp %Sp %Su %Sg %z' "+p)
+			if want := fmt.Sprintf("4755 -rwsr-xr-x root wheel %d\n", n.Size); code != 0 || stderr != "" || out != want {
+				t.Errorf("stat %s: %q %q (%d), want %q", p, out, stderr, code, want)
+			}
+			out, stderr, code = runShell(t, e, "custportal", "cat "+p)
+			if code != 0 || stderr != "" || int64(len(out)) != n.Size {
+				t.Errorf("cat %s: %d bytes %q (%d), want %d", p, len(out), stderr, code, n.Size)
+			}
 		}
 	}
 }

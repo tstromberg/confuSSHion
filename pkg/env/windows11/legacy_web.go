@@ -252,7 +252,7 @@ func (a *legacyWinWebApp) Seed(nodes map[string]*vfs.Node, mtime time.Time) {
 		files.File(webapp.VFSPath(`C:\Inetpub\iissamples\exair\howitworks\codebrws.asp`), a.User, a.Group, 0o644,
 			"<%@ Language=VBScript %>\r\n<% REM IIS Sample Source Viewer %>\r\n")
 		if a.UnicodeBait {
-			files.File(webapp.VFSPath(`C:\Program Files\Common Files\System\msadc\msadcs.dll`), a.User, a.Group, 0o755, "MZ\x90\x00")
+			files.Synthetic(webapp.VFSPath(`C:\Program Files\Common Files\System\msadc\msadcs.dll`), a.User, a.Group, 0o755, webapp.MagicPE, 114_688)
 			files.File(webapp.VFSPath(a.ScriptsDir+`\iisadmin\default.htm`), a.User, a.Group, 0o644,
 				"<html><body>IIS 4.0 Administration</body></html>\r\n")
 		}

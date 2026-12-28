@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -354,6 +355,9 @@ func templateFuncs(assetVer string) template.FuncMap {
 			default:
 				return "v-pending"
 			}
+		},
+		"fileName": func(p string) string {
+			return path.Base(strings.ReplaceAll(p, `\`, "/"))
 		},
 		"join":  strings.Join,
 		"shape": atomdrift.MoleculeShape,

@@ -6,7 +6,6 @@
 package raspios
 
 import (
-	"bytes"
 	"context"
 	"debug/elf"
 	"encoding/binary"
@@ -342,7 +341,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	stub := linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_AARCH64)
 	putExec := func(p string) {
 		if _, ok := nodes[p]; !ok {
-			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "root", MTime: now, Source: bytes.NewReader(stub), Size: int64(len(stub))}
+			nodes[p] = linuxfs.Command(stub).Node(p, now)
 		}
 	}
 

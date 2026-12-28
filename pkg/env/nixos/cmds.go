@@ -57,7 +57,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	portable["file"] = unixcmd.File(unixcmd.FileConfig{
 		Release: 546,
 		Magic:   "/nix/store/7ch8fr2fnwqaapa1k2c9pzm0d5n5i9w4-file-5.46/share/misc/magic",
-		Loader:  "/nix/store/0bxwvycymkb9jxjgn5n4aq0w5gic42cn-glibc-2.42/lib/ld-linux-x86-64.so.2",
+		Loader:  nixLoader,
 	})
 	for name, fn := range portable {
 		regSw(fn, name)

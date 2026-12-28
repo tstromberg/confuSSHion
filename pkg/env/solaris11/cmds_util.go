@@ -72,7 +72,7 @@ func (e *Env) cmdStat(_ context.Context, proc *shell.Proc) int {
 		proc.Printf("  File: '%s'\n", name)
 		proc.Printf("  Size: %-15d Blocks: %-10d IO Block: 8192   %s\n", node.Size, (node.Size+511)/512, statFileType(node.Mode))
 		proc.Printf("Access: (%04o/%s)  Uid: (%5d/%8s)   Gid: (%5d/%8s)\n",
-			node.Mode.Perm(), formatMode(node.Mode), uid, defaultRoot(node.Owner), gid, defaultRoot(node.Group))
+			unixcmd.Permissions(node.Mode), formatMode(node.Mode), uid, defaultRoot(node.Owner), gid, defaultRoot(node.Group))
 		proc.Printf("Modify: %s\n", node.MTime.UTC().Format("2006-01-02 15:04:05.000000000 +0000"))
 	}
 	return status
@@ -101,7 +101,7 @@ func (e *Env) formatStat(fsys *vfs.FS, spec, name string, node vfs.Node) string 
 		case 's':
 			out.WriteString(strconv.FormatInt(node.Size, 10))
 		case 'a':
-			fmt.Fprintf(&out, "%o", node.Mode.Perm())
+			fmt.Fprintf(&out, "%o", unixcmd.Permissions(node.Mode))
 		case 'A':
 			out.WriteString(formatMode(node.Mode))
 		case 'F':

@@ -8,7 +8,6 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"fmt"
-	"io"
 	"io/fs"
 	"net"
 	"net/netip"
@@ -22,77 +21,48 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
-// ELFHeader builds a 64-byte synthetic ELF header matching class, endian,
-// object type (ET_EXEC or ET_DYN), and machine architecture, with valid
-// e_version, architecture e_flags, and header/section entry sizes so probes
-// such as `cat /proc/self/exe` or `dd bs=52 count=1 if=/bin/echo` parse it as
-// an authentic binary.
+// ELFHeader returns the native header used by Linux executables.
 func ELFHeader(class elf.Class, endian elf.Data, typ elf.Type, machine elf.Machine) []byte {
-	hdr := make([]byte, 64)
-	copy(hdr, "\x7fELF")
-	hdr[4] = byte(class)
-	hdr[5] = byte(endian)
-	hdr[6] = byte(elf.EV_CURRENT)
+	return env.ELFHeader(class, endian, typ, machine)
+}
 
+// PaddedReader is a fixed-length sparse file with a materialized prefix.
+type PaddedReader = env.PaddedReader
+
+// Command returns the command image for a Linux architecture.
+func Command(header []byte) env.CommandImage {
+	c := env.CommandImage{Header: header, Group: "root", Mode: 0o755}
 	var bo binary.ByteOrder = binary.LittleEndian
-	if endian == elf.ELFDATA2MSB {
+	if header[5] == byte(elf.ELFDATA2MSB) {
 		bo = binary.BigEndian
 	}
-	bo.PutUint16(hdr[16:18], uint16(typ))
-	bo.PutUint16(hdr[18:20], uint16(machine))
-	bo.PutUint32(hdr[20:24], uint32(elf.EV_CURRENT))
+	machine := elf.Machine(bo.Uint16(header[18:]))
+	c.Loader, c.LinuxVersion = GlibcABI(machine)
+	if machine == elf.EM_MIPS {
+		c.Loader = "/lib/ld.so.1"
+	}
+	return c
+}
 
-	var flags uint32
+// GlibcABI supplies the same interpreter and kernel version to generated
+// command files and to file(1) for older header-only base images.
+func GlibcABI(machine elf.Machine) (string, [3]uint32) {
 	switch machine {
-	case elf.EM_ARM:
-		flags = 0x05000000 // EF_ARM_EABI_VER5
-	case elf.EM_MIPS:
-		flags = 0x70001001 // EF_MIPS_ARCH_32R2 | EF_MIPS_CPIC | EF_MIPS_NOREORDER
+	case elf.EM_X86_64:
+		return "/lib64/ld-linux-x86-64.so.2", [3]uint32{3, 2, 0}
+	case elf.EM_AARCH64:
+		return "/lib/ld-linux-aarch64.so.1", [3]uint32{3, 7, 0}
 	case elf.EM_RISCV:
-		flags = 0x00000005 // EF_RISCV_RVC | EF_RISCV_FLOAT_ABI_DOUBLE
+		return "/lib/ld-linux-riscv64-lp64d.so.1", [3]uint32{4, 15, 0}
 	case elf.EM_LOONGARCH:
-		flags = 0x00000043 // EF_LOONGARCH_ABI_DOUBLE_FLOAT | EF_LOONGARCH_OBJABI_V1
+		return "/lib64/ld-linux-loongarch-lp64d.so.1", [3]uint32{5, 19, 0}
+	case elf.EM_ARM:
+		return "/lib/ld-linux-armhf.so.3", [3]uint32{3, 2, 0}
+	case elf.EM_386:
+		return "/lib/ld-linux.so.2", [3]uint32{2, 6, 18}
 	default:
+		return "", [3]uint32{}
 	}
-	if class == elf.ELFCLASS64 {
-		bo.PutUint32(hdr[48:52], flags)
-		bo.PutUint16(hdr[52:54], 64) // e_ehsize
-		bo.PutUint16(hdr[54:56], 56) // e_phentsize
-		bo.PutUint16(hdr[58:60], 64) // e_shentsize
-	} else {
-		bo.PutUint32(hdr[36:40], flags)
-		bo.PutUint16(hdr[40:42], 52) // e_ehsize
-		bo.PutUint16(hdr[42:44], 32) // e_phentsize
-		bo.PutUint16(hdr[46:48], 40) // e_shentsize
-	}
-	return hdr
-}
-
-// PaddedReader implements io.ReaderAt with an ELF header prefix followed by
-// zero bytes up to Size, avoiding RAM allocation for synthetic binaries.
-type PaddedReader struct {
-	Header []byte
-	Size   int64
-}
-
-// ReadAt implements io.ReaderAt.
-func (r *PaddedReader) ReadAt(p []byte, off int64) (int, error) {
-	if off >= r.Size {
-		return 0, io.EOF
-	}
-	n := int(min(int64(len(p)), r.Size-off))
-	for i := range n {
-		pos := off + int64(i)
-		if pos < int64(len(r.Header)) {
-			p[i] = r.Header[pos]
-		} else {
-			p[i] = 0
-		}
-	}
-	if off+int64(n) >= r.Size {
-		return n, io.EOF
-	}
-	return n, nil
 }
 
 // NetInterface describes one network device for /proc/net/dev, /proc/net/route,
@@ -300,15 +270,7 @@ func (b *builder) ensureExec(p string, elfHdr []byte) {
 		return
 	}
 	b.ensureDir(path.Dir(p), 0o755)
-	const stubSize int64 = 65536
-	b.nodes[p] = &vfs.Node{
-		Mode:   0o755,
-		Owner:  "root",
-		Group:  "root",
-		MTime:  b.now,
-		Source: &PaddedReader{Header: elfHdr, Size: stubSize},
-		Size:   stubSize,
-	}
+	b.nodes[p] = Command(elfHdr).Node(p, b.now)
 }
 
 // Apply populates missing /proc and /sys entries in nodes according to spec,

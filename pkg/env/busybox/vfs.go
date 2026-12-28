@@ -4,7 +4,6 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"fmt"
-	"io"
 	"io/fs"
 	"strconv"
 	"strings"
@@ -70,72 +69,13 @@ func SeedSymlinks(nodes map[string]*vfs.Node, now time.Time, binApplets, sbinApp
 	}
 }
 
-// ELFHeader returns a 64-byte synthetic ELF header matching class, endian, and
-// machine, with valid e_version, architecture e_flags, and e_ehsize so probes
-// such as `dd bs=52 count=1 if=/bin/echo` parse it as an authentic ELF binary.
+// ELFHeader returns the native executable header for this appliance.
 func ELFHeader(class elf.Class, endian elf.Data, machine elf.Machine) []byte {
-	hdr := make([]byte, 64)
-	copy(hdr, "\x7fELF")
-	hdr[4] = byte(class)
-	hdr[5] = byte(endian)
-	hdr[6] = byte(elf.EV_CURRENT)
-
-	var bo binary.ByteOrder = binary.LittleEndian
-	if endian == elf.ELFDATA2MSB {
-		bo = binary.BigEndian
-	}
-	bo.PutUint16(hdr[16:18], uint16(elf.ET_EXEC))
-	bo.PutUint16(hdr[18:20], uint16(machine))
-	bo.PutUint32(hdr[20:24], uint32(elf.EV_CURRENT))
-
-	var flags uint32
-	switch machine {
-	case elf.EM_ARM:
-		flags = 0x05000000 // EF_ARM_EABI_VER5
-	case elf.EM_MIPS:
-		flags = 0x70001001 // EF_MIPS_ARCH_32R2 | EF_MIPS_CPIC | EF_MIPS_NOREORDER
-	default:
-	}
-	if class == elf.ELFCLASS64 {
-		bo.PutUint32(hdr[48:52], flags)
-		bo.PutUint16(hdr[52:54], 64) // e_ehsize
-		bo.PutUint16(hdr[54:56], 56) // e_phentsize
-		bo.PutUint16(hdr[58:60], 64) // e_shentsize
-	} else {
-		bo.PutUint32(hdr[36:40], flags)
-		bo.PutUint16(hdr[40:42], 52) // e_ehsize
-		bo.PutUint16(hdr[42:44], 32) // e_phentsize
-		bo.PutUint16(hdr[46:48], 40) // e_shentsize
-	}
-	return hdr
+	return env.ELFHeader(class, endian, elf.ET_EXEC, machine)
 }
 
-// PaddedReader implements io.ReaderAt with an ELF header prefix followed by
-// zero bytes up to Size, avoiding RAM allocation for synthetic binaries.
-type PaddedReader struct {
-	Header []byte
-	Size   int64
-}
-
-// ReadAt implements io.ReaderAt.
-func (r *PaddedReader) ReadAt(p []byte, off int64) (int, error) {
-	if off >= r.Size {
-		return 0, io.EOF
-	}
-	n := int(min(int64(len(p)), r.Size-off))
-	for i := range n {
-		pos := off + int64(i)
-		if pos < int64(len(r.Header)) {
-			p[i] = r.Header[pos]
-		} else {
-			p[i] = 0
-		}
-	}
-	if off+int64(n) >= r.Size {
-		return n, io.EOF
-	}
-	return n, nil
-}
+// PaddedReader is a fixed-length sparse file with a materialized prefix.
+type PaddedReader = env.PaddedReader
 
 // CheckELF validates an ELF executable against expected class, endianness, and
 // machine architecture, returning, when mismatched, the exec format error BusyBox ash reports

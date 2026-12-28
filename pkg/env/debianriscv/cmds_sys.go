@@ -1345,7 +1345,7 @@ func (*Env) cmdStat(_ context.Context, p *shell.Proc) int {
 		if format != "" {
 			r := strings.NewReplacer(
 				"%s", strconv.FormatInt(node.Size, 10),
-				"%a", fmt.Sprintf("%o", node.Mode.Perm()),
+				"%a", fmt.Sprintf("%o", unixcmd.Permissions(node.Mode)),
 				"%A", modeStr,
 				"%U", node.Owner,
 				"%G", node.Group,
@@ -1356,7 +1356,7 @@ func (*Env) cmdStat(_ context.Context, p *shell.Proc) int {
 			continue
 		}
 		p.Printf("  File: %s\n  Size: %-15d Blocks: %-10d IO Block: 4096\n", name, node.Size, (node.Size+511)/512)
-		p.Printf("Access: (%04o/%s)  Uid: (%s)  Gid: (%s)\n", node.Mode.Perm(), modeStr, node.Owner, node.Group)
+		p.Printf("Access: (%04o/%s)  Uid: (%s)  Gid: (%s)\n", unixcmd.Permissions(node.Mode), modeStr, node.Owner, node.Group)
 		p.Printf("Modify: %s\n", node.MTime.Format("2006-01-02 15:04:05.000000000 +0000"))
 	}
 	return status

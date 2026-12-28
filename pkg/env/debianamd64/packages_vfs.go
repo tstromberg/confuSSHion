@@ -107,7 +107,10 @@ func seedServerPackages(
 			"comment_char %\nescape_char /\nLC_IDENTIFICATION\ntitle \""+loc+" locale\"\nEND LC_IDENTIFICATION\n", 0o644)
 	}
 	for _, bin := range debianExtraBins {
-		putELF("/usr/bin/"+bin, 0o755, 96256)
+		p := "/usr/bin/" + bin
+		if nodes[p] == nil {
+			nodes[p] = linuxfs.Command(elfHdr).Node(p, now)
+		}
 	}
 }
 
