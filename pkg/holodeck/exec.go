@@ -297,9 +297,8 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 			}, *req.Account)
 		}
 	}
-	httpSession := strings.HasPrefix(req.AuthMethod, "http/") || strings.HasPrefix(req.AuthMethod, "https/")
 	cmdRes, transfers, fsys, attemptedTCP := h.runCmd(
-		ctx, curEnv, curBase, sess, remoteIP, user, req.AuthMethod, req.Cmd, req.Dir, req.Stdin, httpSession, req.Container,
+		ctx, curEnv, curBase, sess, remoteIP, user, req.AuthMethod, req.Cmd, req.Dir, req.Stdin, req.Container,
 	)
 	res.Stdout, res.Stderr, res.ExitCode = cmdRes.Stdout, cmdRes.Stderr, cmdRes.ExitCode
 	h.recordEvent(ctx, sess, "cmd", req.Cmd, res.Stdout+res.Stderr, res.ExitCode)
@@ -318,9 +317,8 @@ func (h *Holodeck) runCmd(
 	sess *store.Session,
 	remoteIP, user, authMethod, cmd, dir string,
 	stdin []byte,
-	bindSampleHooks bool,
 	container *env.ContainerConfig,
-) (ExecResult, []vfs.Transfer, *vfs.FS, map[string]bool) {
+) (ExecResult, transferBatch, *vfs.FS, map[string]bool) {
 	var res ExecResult
 	res.SID = sess.SID
 
@@ -351,7 +349,6 @@ func (h *Holodeck) runCmd(
 	}
 	if view != nil {
 		fsys = view.FS
-		overlay = fsys.Over
 		home = view.Env["HOME"]
 		dir = container.WorkDir
 		if dir == "" {
@@ -362,19 +359,9 @@ func (h *Holodeck) runCmd(
 	if entryApp := webapp.EntryApp(authMethod); entryApp != "" {
 		fsys.SetMeta(env.MetaEntryApp, entryApp)
 	}
-	if bindSampleHooks {
-		act := activeCmd{sid: sess.SID, cmd: cmd}
-		bg := context.WithoutCancel(ctx)
-		fsys.OnSampleWrite = func(p string, data []byte, appended bool) {
-			h.noteSampleWrite(bg, remoteIP, overlay, p, data, act, appended)
-		}
-		fsys.OnSampleRead = func(p string, data []byte) {
-			h.finishAppendRead(bg, remoteIP, p, data, act)
-		}
-	} else {
-		h.setActiveCmd(remoteIP, sess.SID, cmd)
-		defer h.clearActiveCmd(remoteIP, sess.SID)
-	}
+	h.bindSessionSampleHooks(ctx, fsys, sess)
+	h.setActiveCmd(sess.SID, cmd)
+	defer h.clearActiveCmd(sess.SID)
 	h.notifyCommand(sess, cmd)
 
 	outBuf := &cappedBuffer{max: maxExecCapture}
@@ -576,7 +563,7 @@ func (ss *ServiceSession) RunCommand(ctx context.Context, cmd string, stdin []by
 		return ExecResult{ExitCode: 1}
 	}
 	res, transfers, fsys, attemptedTCP := ss.h.runCmd(
-		ctx, ss.curEnv, ss.curBase, ss.sess, ss.remoteIP, ss.user, ss.authMethod, cmd, "", stdin, true, nil,
+		ctx, ss.curEnv, ss.curBase, ss.sess, ss.remoteIP, ss.user, ss.authMethod, cmd, "", stdin, nil,
 	)
 	ss.h.flushTransfers(ctx, ss.sess, transfers)
 	ss.h.harvestInputTCP(ctx, ss.sess, fsys, cmd, urlHarvestExecWait, attemptedTCP)

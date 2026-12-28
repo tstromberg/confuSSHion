@@ -19,8 +19,13 @@ const maxTransfersPerCommand = 32
 // command event and deduplicated against out-of-band TCP harvesting.
 type transferCollector struct {
 	mu           sync.Mutex
-	items        []vfs.Transfer
+	batch        transferBatch
 	attemptedTCP map[string]bool
+}
+
+type transferBatch struct {
+	items   []vfs.Transfer
+	omitted int
 }
 
 func newTransferCollector(fsys *vfs.FS) *transferCollector {
@@ -38,8 +43,10 @@ func (c *transferCollector) Record(t vfs.Transfer) {
 		return
 	}
 	c.mu.Lock()
-	if len(c.items) < maxTransfersPerCommand {
-		c.items = append(c.items, t)
+	if len(c.batch.items) < maxTransfersPerCommand {
+		c.batch.items = append(c.batch.items, t)
+	} else {
+		c.batch.omitted++
 	}
 	if t.Tool == "nc" || t.Tool == "bash" {
 		if addr := canonicalTCPAddress(t.Target); addr != "" {
@@ -53,15 +60,15 @@ func (c *transferCollector) Record(t vfs.Transfer) {
 }
 
 // Drain returns and clears all transfers recorded since the last Drain.
-func (c *transferCollector) Drain() []vfs.Transfer {
+func (c *transferCollector) Drain() transferBatch {
 	if c == nil {
-		return nil
+		return transferBatch{}
 	}
 	c.mu.Lock()
-	items := c.items
-	c.items = nil
+	batch := c.batch
+	c.batch = transferBatch{}
 	c.mu.Unlock()
-	return items
+	return batch
 }
 
 // AttemptedTCP returns a snapshot of canonical host:port endpoints already
@@ -118,12 +125,16 @@ func sanitizeTransferToken(s string) string {
 	return b.String()
 }
 
-func (h *Holodeck) flushTransfers(ctx context.Context, sess *store.Session, transfers []vfs.Transfer) {
-	if h == nil || sess == nil || len(transfers) == 0 {
+func (h *Holodeck) flushTransfers(ctx context.Context, sess *store.Session, batch transferBatch) {
+	if h == nil || sess == nil {
 		return
 	}
-	for _, t := range transfers {
-		h.recordTransferEvent(ctx, sess, t)
+	for i, transfer := range batch.items {
+		output := formatTransferEvent(transfer)
+		if i == len(batch.items)-1 && batch.omitted > 0 {
+			output += fmt.Sprintf(" omitted=%d", batch.omitted)
+		}
+		h.recordEvent(ctx, sess, "xfer", "", output, 0)
 	}
 }
 

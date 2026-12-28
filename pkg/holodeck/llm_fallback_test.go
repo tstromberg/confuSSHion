@@ -125,7 +125,7 @@ func TestLLMFallbackContextJSONFilesAndCaching(t *testing.T) {
 	if err := st.SaveSession(ctx, sess); err != nil {
 		t.Fatal(err)
 	}
-	h.setActiveCmd(sess.RemoteIP, sess.SID, "netstat -s")
+	h.setActiveCmd(sess.SID, "netstat -s")
 
 	// 1. Stock base binary (netstat -s) -> hits LLM once, caches in SQLite.
 	var stdout, stderr bytes.Buffer

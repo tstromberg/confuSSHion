@@ -242,6 +242,7 @@ type Sample struct {
 	FileType string    `json:"file_type,omitempty"`
 	Verdict  string    `json:"verdict,omitempty"`
 	Size     int64     `json:"size,omitempty"`
+	LoginSID string    `json:"login_sid,omitempty"`
 }
 
 // LLMFallback describes a single command/program execution that fell through to

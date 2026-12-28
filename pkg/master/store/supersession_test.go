@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,7 +62,11 @@ func TestSupersessionLiveMerge(t *testing.T) {
 	}
 	initialHash := s1Initial.PersonalityHash
 
-	id2, _, err := st.IngestSession(ctx, makeSupersessionBundle("sid-2", base.Add(2*time.Minute), 3*time.Second, "nproc", "16\n"))
+	second := makeSupersessionBundle("sid-2", base.Add(2*time.Minute), 3*time.Second, "nproc", "16\n")
+	second.Samples = []ingest.Sample{
+		{TS: second.StartTime, SHA256: strings.Repeat("a", 64), Op: "read", Path: "/tmp/sample", LoginSID: second.SID},
+	}
+	id2, _, err := st.IngestSession(ctx, second)
 	if err != nil || id2 != id1 {
 		t.Fatalf("expected sid-2 to merge into %s, got %s err=%v", id1, id2, err)
 	}
@@ -92,6 +97,9 @@ func TestSupersessionLiveMerge(t *testing.T) {
 	}
 	if len(got.Events) != 3 || got.Events[0].LoginSID != "sid-1" || got.Events[1].LoginSID != "sid-2" || got.Events[2].LoginSID != "sid-3" {
 		t.Fatalf("unexpected merged events: %+v", got.Events)
+	}
+	if len(got.Samples) != 1 || got.Samples[0].LoginSID != "sid-2" {
+		t.Fatalf("merged sample lost its original login: %+v", got.Samples)
 	}
 	if got.PersonalityHash == initialHash {
 		t.Fatalf("expected personality hash to update after merging new commands, still %s", initialHash)

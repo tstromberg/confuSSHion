@@ -14,6 +14,7 @@ type xferRecord struct {
 	rx         int64
 	tx         int64
 	durationMS int64
+	omitted    int64
 }
 
 // parseXferEvent decodes a sensor "xfer" telemetry event of the form:
@@ -62,6 +63,10 @@ func parseXferEvent(raw string) (xferRecord, bool) {
 		case "tx":
 			if n, err := strconv.ParseInt(val, 10, 64); err == nil && n >= 0 {
 				rec.tx = n
+			}
+		case "omitted":
+			if n, err := strconv.ParseInt(val, 10, 64); err == nil && n > 0 {
+				rec.omitted = n
 			}
 		case "duration_ms":
 			if n, err := strconv.ParseInt(val, 10, 64); err == nil && n >= 0 {
@@ -132,6 +137,9 @@ func formatXferNote(raw string) string {
 	if dur := formatXferDuration(rec.durationMS); dur != "" {
 		detail += " (" + dur + ")"
 	}
+	if rec.omitted > 0 {
+		detail += fmt.Sprintf(" · %d additional transfers omitted", rec.omitted)
+	}
 	return head + " — " + detail
 }
 
@@ -155,6 +163,9 @@ func summarizeXferAction(raw string) httpAction {
 	detail := strings.Join(parts, " · ")
 	if dur := formatXferDuration(rec.durationMS); dur != "" {
 		detail += " (" + dur + ")"
+	}
+	if rec.omitted > 0 {
+		detail += fmt.Sprintf(" · %d additional transfers omitted", rec.omitted)
 	}
 	return httpAction{
 		Label:  "Transfer",

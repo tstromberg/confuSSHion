@@ -131,6 +131,10 @@ func TestXferRenderingAcrossToolsAndCardFallback(t *testing.T) {
 			raw:  `tool=curl target="http://1.2.3.4/x.sh" rx=2048 tx=0 duration_ms=310 status="200 OK"`,
 			want: "curl http://1.2.3.4/x.sh — 200 OK · 2.0 KB received (300ms)",
 		},
+		{
+			raw:  `tool=sftp rx=0 tx=0 omitted=2`,
+			want: "sftp — 0 B transferred · 2 additional transfers omitted",
+		},
 	}
 	for _, tc := range cases {
 		if got := formatXferNote(tc.raw); got != tc.want {

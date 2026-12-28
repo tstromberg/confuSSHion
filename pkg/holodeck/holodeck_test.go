@@ -82,14 +82,16 @@ func TestOverlayPersistenceAndSampleCapture(t *testing.T) {
 		},
 	})
 
-	ov1 := h1.overlayFor(ctx, "203.0.113.9")
+	const ip = "203.0.113.9"
+	ov1 := h1.overlayFor(ctx, ip)
 	fs1 := &vfs.FS{Base: solEnv.Base, Over: ov1, User: "root", Group: "root"}
-	h1.setActiveCmd("203.0.113.9", "sess-drop", "echo short > /tmp/tiny")
+	h1.bindSessionSampleHooks(ctx, fs1, &store.Session{SID: "sess-drop", RemoteIP: ip})
+	h1.setActiveCmd("sess-drop", "echo short > /tmp/tiny")
 	if err := fs1.WriteFile("/tmp/tiny", []byte("short"), 0o644, false); err != nil {
 		t.Fatal(err)
 	}
 	payload := []byte("#!/bin/sh\necho dropped payload larger than thirty-two bytes\n")
-	h1.setActiveCmd("203.0.113.9", "sess-drop", "curl -LO https://example.com/drop.sh")
+	h1.setActiveCmd("sess-drop", "curl -LO https://example.com/drop.sh")
 	if err := fs1.WriteFile("/tmp/drop.sh", payload, 0o755, false); err != nil {
 		t.Fatal(err)
 	}
@@ -97,12 +99,16 @@ func TestOverlayPersistenceAndSampleCapture(t *testing.T) {
 		t.Errorf("captured = %+v, want [{/tmp/drop.sh https://example.com/drop.sh}] (<=32B skipped)", captured)
 	}
 	// Verify inbound SCP and SFTP derive peer provenance URLs.
-	h1.setActiveCmd("203.0.113.9", "sess-scp", "scp -t /tmp/pushed.elf")
-	if err := fs1.WriteFile("/tmp/pushed.elf", payload, 0o755, false); err != nil {
+	scpFS := &vfs.FS{Base: solEnv.Base, Over: ov1, User: "root", Group: "root"}
+	h1.bindSessionSampleHooks(ctx, scpFS, &store.Session{SID: "sess-scp", RemoteIP: ip})
+	h1.setActiveCmd("sess-scp", "scp -t /tmp/pushed.elf")
+	if err := scpFS.WriteFile("/tmp/pushed.elf", payload, 0o755, false); err != nil {
 		t.Fatal(err)
 	}
-	h1.setActiveCmd("203.0.113.9", "sess-sftp", "sftp")
-	if err := fs1.WriteFile("/tmp/sftp.elf", payload, 0o755, false); err != nil {
+	sftpFS := &vfs.FS{Base: solEnv.Base, Over: ov1, User: "root", Group: "root"}
+	h1.bindSessionSampleHooks(ctx, sftpFS, &store.Session{SID: "sess-sftp", RemoteIP: ip})
+	h1.setActiveCmd("sess-sftp", "sftp")
+	if err := sftpFS.WriteFile("/tmp/sftp.elf", payload, 0o755, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(captured) != 3 ||
@@ -111,18 +117,34 @@ func TestOverlayPersistenceAndSampleCapture(t *testing.T) {
 		t.Errorf("captured with scp/sftp = %+v", captured)
 	}
 
-	// Reading the dropped sample records a read association with the active command.
-	h1.setActiveCmd("203.0.113.9", "sess-drop", "file /tmp/drop.sh")
+	// Read through each login while the other commands are still active.
+	h1.setActiveCmd("sess-drop", "file /tmp/drop.sh")
 	if _, err := fs1.ReadFile("/tmp/drop.sh"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := sftpFS.ReadFile("/tmp/drop.sh"); err != nil {
+		t.Fatal(err)
+	}
+	h1.clearActiveCmd("sess-sftp")
+	if _, err := fs1.ReadFile("/tmp/drop.sh"); err != nil {
+		t.Fatal(err)
+	}
+	sftpRefs, err := st.ListSampleRefsBySession(ctx, "sess-sftp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sftpRefs) != 2 || sftpRefs[1].Op != "read" || sftpRefs[1].Command != "sftp" {
+		t.Fatalf("SFTP refs = %+v, want one write and one attributed read", sftpRefs)
+	}
+
 	refs, err := st.ListSampleRefsBySession(ctx, "sess-drop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(refs) != 2 || refs[0].Op != "write" || refs[0].Command != "curl -LO https://example.com/drop.sh" ||
-		refs[1].Op != "read" || refs[1].Command != "file /tmp/drop.sh" {
-		t.Errorf("sample refs = %+v, want write+read refs with commands", refs)
+	if len(refs) != 3 || refs[0].Op != "write" || refs[0].Command != "curl -LO https://example.com/drop.sh" ||
+		refs[1].Op != "read" || refs[1].Command != "file /tmp/drop.sh" ||
+		refs[2].Op != "read" || refs[2].Command != refs[1].Command {
+		t.Errorf("sample refs = %+v, want one write and two attributed reads", refs)
 	}
 
 	// Simulate server restart: a fresh Holodeck on the same SQLite DB restores the overlay.
@@ -168,6 +190,7 @@ func TestAppendWithoutReadStoresFinalPayload(t *testing.T) {
 	})
 	ov := h.overlayFor(ctx, ip)
 	fsys := &vfs.FS{Base: solEnv.Base, Over: ov, User: "root", Group: "root"}
+	h.bindSessionSampleHooks(ctx, fsys, &store.Session{SID: "sess-asm", RemoteIP: ip})
 	sh := shell.New(fsys, 80, "/tmp", nil)
 	var out, errBuf bytes.Buffer
 	sh.Stdout, sh.Stderr = &out, &errBuf
@@ -176,11 +199,11 @@ func TestAppendWithoutReadStoresFinalPayload(t *testing.T) {
 		first  = `echo 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-one' > /tmp/.k`
 		second = `echo 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-two' >> /tmp/.k`
 	)
-	h.setActiveCmd(ip, "sess-asm", first)
+	h.setActiveCmd("sess-asm", first)
 	if code := sh.RunCommand(ctx, first); code != 0 {
 		t.Fatalf("first append status %d stderr %q", code, errBuf.String())
 	}
-	h.setActiveCmd(ip, "sess-asm", second)
+	h.setActiveCmd("sess-asm", second)
 	if code := sh.RunCommand(ctx, second); code != 0 {
 		t.Fatalf("second append status %d stderr %q", code, errBuf.String())
 	}
@@ -189,7 +212,7 @@ func TestAppendWithoutReadStoresFinalPayload(t *testing.T) {
 	}
 
 	const readCmd = `sh /tmp/.k`
-	h.setActiveCmd(ip, "sess-asm", readCmd)
+	h.setActiveCmd("sess-asm", readCmd)
 	want, err := fsys.ReadFile("/tmp/.k")
 	if err != nil {
 		t.Fatal(err)
@@ -214,7 +237,8 @@ func TestAppendWithoutReadStoresFinalPayload(t *testing.T) {
 	}
 
 	// Nobody read this one. Session end keeps a single copy of the final bytes.
-	h.setActiveCmd(ip, "sess-flush", `echo leftover >> /tmp/.m`)
+	h.bindSessionSampleHooks(ctx, fsys, &store.Session{SID: "sess-flush", RemoteIP: ip})
+	h.setActiveCmd("sess-flush", `echo leftover >> /tmp/.m`)
 	left := []byte("leftover payload that is longer than thirty-two bytes\n")
 	more := []byte("and the rest of the assembled script\n")
 	if err := fsys.WriteFile("/tmp/.m", left, 0o644, true); err != nil {
@@ -233,7 +257,8 @@ func TestAppendWithoutReadStoresFinalPayload(t *testing.T) {
 	}
 
 	// Truncating and writing a new body finishes the previous assembly.
-	h.setActiveCmd(ip, "sess-replace", `echo restart > /tmp/.n`)
+	h.bindSessionSampleHooks(ctx, fsys, &store.Session{SID: "sess-replace", RemoteIP: ip})
+	h.setActiveCmd("sess-replace", `echo restart > /tmp/.n`)
 	body := bytes.Repeat([]byte("c"), 40)
 	if err := fsys.WriteFile("/tmp/.n", body, 0o644, true); err != nil {
 		t.Fatal(err)
@@ -786,8 +811,8 @@ func TestAccountProvisioningDoesNotCaptureSamplesAndUpdatesLastLogin(t *testing.
 	}
 
 	// Simulate login #1 running "sh" and completing (clearing activeCmd).
-	h.setActiveCmd(remoteIP, "sess-1", "sh")
-	h.clearActiveCmd(remoteIP, "sess-1")
+	h.setActiveCmd("sess-1", "sh")
+	h.clearActiveCmd("sess-1")
 
 	// Login #2 re-runs ensureSessionAccount (reading /etc/passwd and /etc/group from overlay)
 	// and also reads /etc/passwd during an active command; neither should record sample refs.
@@ -795,12 +820,13 @@ func TestAccountProvisioningDoesNotCaptureSamplesAndUpdatesLastLogin(t *testing.
 	if prov2.UID != prov1.UID || home2 != home1 {
 		t.Fatalf("re-provision mismatch: (%+v, %q) vs (%+v, %q)", prov2, home2, prov1, home1)
 	}
-	h.setActiveCmd(remoteIP, "sess-2", "id")
+	h.setActiveCmd("sess-2", "id")
 	userFS := &vfs.FS{Base: ubEnv.Base, Over: ov, User: prov2.Name, Group: prov2.Group}
+	h.bindSessionSampleHooks(ctx, userFS, &store.Session{SID: "sess-2", RemoteIP: remoteIP})
 	if _, err := userFS.ReadFile("/etc/passwd"); err != nil {
 		t.Fatalf("read /etc/passwd: %v", err)
 	}
-	h.clearActiveCmd(remoteIP, "sess-2")
+	h.clearActiveCmd("sess-2")
 
 	for _, sid := range []string{"", "sess-1", "sess-2"} {
 		refs, err := st.ListSampleRefsBySession(ctx, sid)

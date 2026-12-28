@@ -62,7 +62,6 @@ const (
 	// high-volume scanning.
 	maxCachedOverlays = 1024
 	maxAuthRecords    = 4096
-	maxActiveCmds     = 4096
 	maxIPBudgets      = 4096
 	authRecordTTL     = 5 * time.Minute
 	ipAuthTTL         = 1 * time.Hour
@@ -413,27 +412,39 @@ func (h *Holodeck) currentOS() string {
 	return osName
 }
 
-func (h *Holodeck) setActiveCmd(remoteIP, sid, cmd string) {
+func (h *Holodeck) setActiveCmd(sid, cmd string) {
 	h.mu.Lock()
-	if len(h.activeCmds) >= maxActiveCmds {
-		clear(h.activeCmds)
-	}
-	h.activeCmds[remoteIP] = activeCmd{sid: sid, cmd: cmd}
+	h.activeCmds[sid] = activeCmd{sid: sid, cmd: cmd}
 	h.mu.Unlock()
 }
 
-func (h *Holodeck) getActiveCmd(remoteIP string) activeCmd {
+func (h *Holodeck) getActiveCmd(sid string) activeCmd {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.activeCmds[remoteIP]
+	return h.activeCmds[sid]
 }
 
-func (h *Holodeck) clearActiveCmd(remoteIP, sid string) {
+func (h *Holodeck) clearActiveCmd(sid string) {
 	h.mu.Lock()
-	if cur, ok := h.activeCmds[remoteIP]; ok && (sid == "" || cur.sid == sid) {
-		delete(h.activeCmds, remoteIP)
-	}
+	delete(h.activeCmds, sid)
 	h.mu.Unlock()
+}
+
+// bindSessionSampleHooks attributes operations on a shared overlay to the
+// session that owns the filesystem handle.
+func (h *Holodeck) bindSessionSampleHooks(ctx context.Context, fsys *vfs.FS, sess *store.Session) {
+	ctx = context.WithoutCancel(ctx)
+	remoteIP, sid, overlay := sess.RemoteIP, sess.SID, fsys.Over
+	fsys.OnSampleRead = func(p string, data []byte) {
+		act := h.getActiveCmd(sid)
+		act.sid = sid
+		h.finishAppendRead(ctx, remoteIP, p, data, act)
+	}
+	fsys.OnSampleWrite = func(p string, data []byte, appended bool) {
+		act := h.getActiveCmd(sid)
+		act.sid = sid
+		h.noteSampleWrite(ctx, remoteIP, overlay, p, data, act, appended)
+	}
 }
 
 // hostIP extracts the IP address from a host:port string, handling both IPv4
@@ -475,10 +486,10 @@ func (h *Holodeck) overlayForEnv(ctx context.Context, remoteIP string, curEnv en
 	bg := context.WithoutCancel(ctx)
 	var ov *vfs.Overlay
 	ov = vfs.NewOverlay(func(p string, data []byte, appended bool) {
-		h.handleSampleWrite(bg, remoteIP, ov, p, data, appended)
+		h.noteSampleWrite(bg, remoteIP, ov, p, data, activeCmd{}, appended)
 	})
 	ov.SetOnRead(func(p string, data []byte) {
-		h.handleSampleRead(bg, remoteIP, p, data)
+		h.finishAppendRead(bg, remoteIP, p, data, activeCmd{})
 	})
 
 	if h.store != nil {
@@ -531,10 +542,6 @@ func (h *Holodeck) restoreOverlay(ctx context.Context, ov *vfs.Overlay, envName,
 		restored[nodes[i].Path] = h.fromStoreNode(&nodes[i])
 	}
 	ov.Restore(restored)
-}
-
-func (h *Holodeck) handleSampleWrite(ctx context.Context, remoteIP string, ov *vfs.Overlay, p string, data []byte, appended bool) {
-	h.noteSampleWrite(ctx, remoteIP, ov, p, data, h.getActiveCmd(remoteIP), appended)
 }
 
 func (h *Holodeck) recordSampleWrite(ctx context.Context, remoteIP string, ov *vfs.Overlay, p string, data []byte, act activeCmd) {
@@ -621,10 +628,6 @@ func formatPeerURL(scheme, remoteIP, vfsPath string) string {
 	return scheme + "://" + host + vfsPath
 }
 
-func (h *Holodeck) handleSampleRead(ctx context.Context, remoteIP, p string, data []byte) {
-	h.finishAppendRead(ctx, remoteIP, p, data, h.getActiveCmd(remoteIP))
-}
-
 func (h *Holodeck) recordSampleRead(ctx context.Context, remoteIP, p string, data []byte, act activeCmd) {
 	if act.sid == "" {
 		return
@@ -632,9 +635,8 @@ func (h *Holodeck) recordSampleRead(ctx context.Context, remoteIP, p string, dat
 	sum := sha256.Sum256(data)
 	digest := sum[:]
 	if h.store != nil {
-		// Only record reads of files that were previously captured as attacker
-		// samples (via handleSampleWrite); ignore reads of internal overlay
-		// state such as dynamically provisioned /etc/passwd or /etc/group.
+		// Only record reads of previously captured files. Internal overlay
+		// state such as provisioned account files is excluded.
 		hasWrite, err := h.store.HasSampleWrite(ctx, digest)
 		if err != nil || !hasWrite {
 			return
@@ -681,10 +683,9 @@ func (h *Holodeck) handleNodeChange(ctx context.Context, envName, remoteIP, p st
 	if isAuthorizedKeysPath(p) {
 		h.syncPlantedKeys(ctx, remoteIP, p, n, removed)
 	}
-	act := h.getActiveCmd(remoteIP)
 	switch {
 	case removed:
-		klog.V(2).Infof("session[%s] file remove from=%s path=%q cmd=%q", act.sid, remoteIP, p, act.cmd)
+		klog.V(2).Infof("file remove from=%s path=%q", remoteIP, p)
 		if h.store != nil {
 			if err := h.store.DeleteNode(ctx, envName, remoteIP, p); err != nil {
 				klog.Errorf("delete overlay node %s: %v", p, err)
@@ -692,13 +693,13 @@ func (h *Holodeck) handleNodeChange(ctx context.Context, envName, remoteIP, p st
 		}
 		return
 	case n == nil:
-		klog.V(2).Infof("session[%s] file whiteout from=%s path=%q cmd=%q", act.sid, remoteIP, p, act.cmd)
+		klog.V(2).Infof("file whiteout from=%s path=%q", remoteIP, p)
 	case n.Mode.IsDir():
-		klog.V(2).Infof("session[%s] dir modify from=%s path=%q mode=%o cmd=%q", act.sid, remoteIP, p, n.Mode.Perm(), act.cmd)
+		klog.V(2).Infof("dir modify from=%s path=%q mode=%o", remoteIP, p, n.Mode.Perm())
 	case n.Mode&fs.ModeSymlink != 0:
-		klog.V(2).Infof("session[%s] symlink from=%s path=%q target=%q cmd=%q", act.sid, remoteIP, p, n.Target, act.cmd)
+		klog.V(2).Infof("symlink from=%s path=%q target=%q", remoteIP, p, n.Target)
 	default:
-		klog.V(2).Infof("session[%s] file modify from=%s path=%q size=%d mode=%o cmd=%q", act.sid, remoteIP, p, n.Size, n.Mode.Perm(), act.cmd)
+		klog.V(2).Infof("file modify from=%s path=%q size=%d mode=%o", remoteIP, p, n.Size, n.Mode.Perm())
 	}
 	if h.store == nil {
 		return

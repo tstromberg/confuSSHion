@@ -246,7 +246,8 @@ CREATE TABLE IF NOT EXISTS sample_refs (
 	ts         INTEGER NOT NULL,
 	op         TEXT NOT NULL,
 	path       TEXT NOT NULL,
-	command    TEXT NOT NULL DEFAULT ''
+	command    TEXT NOT NULL DEFAULT '',
+	login_sid  TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_sref_sha ON sample_refs(sha256, id);
 CREATE INDEX IF NOT EXISTS idx_sref_sess ON sample_refs(session_id, id);
@@ -832,6 +833,15 @@ func ensureSupersessionColumns(ctx context.Context, db *sql.DB) error {
 	if !evCols["login_sid"] {
 		if _, err := db.ExecContext(ctx, `ALTER TABLE events ADD COLUMN login_sid TEXT NOT NULL DEFAULT ''`); err != nil {
 			return fmt.Errorf("migrate events.login_sid: %w", err)
+		}
+	}
+	refCols, err := listTableColumns(ctx, db, "sample_refs")
+	if err != nil {
+		return err
+	}
+	if !refCols["login_sid"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE sample_refs ADD COLUMN login_sid TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("migrate sample_refs.login_sid: %w", err)
 		}
 	}
 	return nil

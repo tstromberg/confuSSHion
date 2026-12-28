@@ -438,8 +438,8 @@ func appendBundleChildrenTx(
 			return fmt.Errorf("upsert sample %s: %w", sha, err)
 		}
 		_, err = tx.ExecContext(ctx,
-			`INSERT INTO sample_refs (sha256, session_id, ts, op, path, command) VALUES (?, ?, ?, ?, ?, ?)`,
-			sha, sessionID, ts.Unix(), sm.Op, sm.Path, sm.Command,
+			`INSERT INTO sample_refs (sha256, session_id, ts, op, path, command, login_sid) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			sha, sessionID, ts.Unix(), sm.Op, sm.Path, sm.Command, sm.LoginSID,
 		)
 		if err != nil {
 			return fmt.Errorf("insert sample ref %s: %w", sha, err)
@@ -637,7 +637,7 @@ func loadSessionAuthTx(ctx context.Context, tx *sql.Tx, sessionID string) ([]ing
 
 func loadSessionSamplesTx(ctx context.Context, tx *sql.Tx, sessionID string) ([]ingest.Sample, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT r.ts, r.sha256, sm.size, r.op, r.path, r.command, sm.file_type, sm.verdict
+		SELECT r.ts, r.sha256, sm.size, r.op, r.path, r.command, sm.file_type, sm.verdict, r.login_sid
 		FROM sample_refs r
 		JOIN samples sm ON sm.sha256 = r.sha256
 		WHERE r.session_id = ?
@@ -651,7 +651,7 @@ func loadSessionSamplesTx(ctx context.Context, tx *sql.Tx, sessionID string) ([]
 	for rows.Next() {
 		var sm ingest.Sample
 		var ts int64
-		scanErr := rows.Scan(&ts, &sm.SHA256, &sm.Size, &sm.Op, &sm.Path, &sm.Command, &sm.FileType, &sm.Verdict)
+		scanErr := rows.Scan(&ts, &sm.SHA256, &sm.Size, &sm.Op, &sm.Path, &sm.Command, &sm.FileType, &sm.Verdict, &sm.LoginSID)
 		if scanErr != nil {
 			return nil, scanErr
 		}

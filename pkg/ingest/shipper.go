@@ -507,6 +507,7 @@ func (s *Shipper) buildSessionBundle(ctx context.Context, sid string) (*SessionB
 			}
 			bundle.Samples = append(bundle.Samples, Sample{
 				TS:       ref.TS,
+				LoginSID: ref.SID,
 				SHA256:   ref.HexSHA256(),
 				Size:     size,
 				Op:       ref.Op,

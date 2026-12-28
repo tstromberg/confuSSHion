@@ -273,7 +273,7 @@ func (h *Holodeck) recordLLMFallback(
 		return
 	}
 	cmdLine := sess.LoginCommand
-	if act := h.getActiveCmd(sess.RemoteIP); act.sid == sess.SID && act.cmd != "" {
+	if act := h.getActiveCmd(sess.SID); act.sid == sess.SID && act.cmd != "" {
 		cmdLine = act.cmd
 	}
 	errStr := ""
