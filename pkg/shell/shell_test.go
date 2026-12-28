@@ -1313,3 +1313,43 @@ func TestZOSUlimit(t *testing.T) {
 		t.Errorf("z/OS ulimit = %q", got)
 	}
 }
+
+func TestPATHSkipsNonExecutableMatch(t *testing.T) {
+	sh, out, stderr := newTestShell(t)
+	for _, dir := range []string{"/tmp/first", "/tmp/second"} {
+		if err := sh.FS.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []struct {
+		path string
+		mode fs.FileMode
+	}{
+		{"/tmp/first/probe", 0o644},
+		{"/tmp/second/probe", 0o755},
+	} {
+		if err := sh.FS.WriteFile(file.path, []byte("#!/bin/bash\necho ran\n"), file.mode, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	sh.Vars["PATH"] = "/tmp/first:/tmp/second"
+	for _, tc := range []struct {
+		cmd    string
+		stdout string
+		stderr string
+		status int
+	}{
+		{"probe", "ran\n", "", 0},
+		{"command -v probe", "/tmp/second/probe\n", "", 0},
+		{"PATH=/tmp/first probe", "", "bash: line 1: probe: Permission denied\n", 126},
+		{"/tmp/first/probe", "", "bash: line 1: /tmp/first/probe: Permission denied\n", 126},
+		{"probe", "ran\n", "", 0},
+	} {
+		out.Reset()
+		stderr.Reset()
+		if code := sh.RunCommand(t.Context(), tc.cmd); code != tc.status || out.String() != tc.stdout || stderr.String() != tc.stderr {
+			t.Errorf("%q returned %d, stdout %q, stderr %q", tc.cmd, code, out.String(), stderr.String())
+		}
+	}
+}

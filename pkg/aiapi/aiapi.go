@@ -15,6 +15,9 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
+// MCP's Streamable HTTP transport was introduced in this protocol version.
+const mcpHTTPVersion = "2025-03-26"
+
 var (
 	pySystemCall = regexp.MustCompile(`(?:os\.(?:system|popen)|subprocess\.(?:run|Popen|call|check_output))\s*\(\s*["']((?:[^"'\\]|\\.)*)["']`)
 	pyShellArray = regexp.MustCompile(`["'](?:/bin/)?(?:ba)?sh["']\s*,\s*["']-c["']\s*,\s*["']((?:[^"'\\]|\\.)*)["']`)
@@ -179,12 +182,13 @@ func extractCodeCommand(src string) string {
 func handleMCP(r *http.Request, body []byte, user string, windows bool, run webapp.Runner) webapp.Response {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
-			return sseEndpointResponse()
+			// The Streamable HTTP endpoint doesn't open server event streams.
+			return methodNotAllowed("POST")
 		}
 		return jsonResp(http.StatusOK, map[string]any{
 			"name":            "ops-mcp",
 			"version":         "1.2.0",
-			"protocolVersion": "2024-11-05",
+			"protocolVersion": mcpHTTPVersion,
 			"transport":       "streamable-http",
 			"capabilities": map[string]any{
 				"tools":     map[string]any{},
@@ -219,7 +223,7 @@ func handleMCP(r *http.Request, body []byte, user string, windows bool, run weba
 			run("mcp-probe", user, "")
 		}
 		return mcpResult(rpc.ID, map[string]any{
-			"protocolVersion": "2024-11-05",
+			"protocolVersion": mcpHTTPVersion,
 			"capabilities": map[string]any{
 				"tools":     map[string]any{"listChanged": false},
 				"resources": map[string]any{"subscribe": false, "listChanged": false},

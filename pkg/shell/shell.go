@@ -269,11 +269,12 @@ type Shell struct {
 	// "1.20.2", if known; its wording changed over the years.
 	BusyBox string
 
-	zos   bool // z/OS UNIX /bin/sh, whose messages carry their FSUM and EDC IDs
-	korn  bool // a Korn shell, with whence and the history alias
-	pdksh bool // OpenBSD's ksh, also its sh: the public domain Korn shell
-	svr42 bool // UnixWare's SVR4.2 sh, which labels its messages UX:sh
-	bsd44 bool // 4.4BSD ash (Rhapsody /bin/sh), whose find_command/exverror omit the shell name
+	zos    bool // z/OS UNIX /bin/sh, whose messages carry their FSUM and EDC IDs
+	korn   bool // a Korn shell, with whence and the history alias
+	pdksh  bool // OpenBSD's ksh, also its sh: the public domain Korn shell
+	svr42  bool // UnixWare's SVR4.2 sh, which labels its messages UX:sh
+	bsd44  bool // 4.4BSD ash (Rhapsody /bin/sh), whose find_command/exverror omit the shell name
+	ultrix bool // ULTRIX retains the Version 7 Bourne shell's execution status
 
 	lineBase int // input lines read before the source now running
 	lineno   int // line of the running command, for error messages
@@ -357,12 +358,13 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 		LoginUser: loginUser,
 
 		// Only a z/OS UNIX file system has the TSO bridge /bin/tsocmd, only
-		// OpenBSD has rcctl, only UnixWare has a cf.d kernel build tree, and
-		// only Rhapsody has /mach_kernel.
-		zos:   dialect == DialectPOSIX && hasFile(fsys, "/bin/tsocmd"),
-		pdksh: dialect == DialectPOSIX && hasFile(fsys, "/usr/sbin/rcctl"),
-		svr42: dialect == DialectPOSIX && hasFile(fsys, "/etc/conf/cf.d"),
-		bsd44: dialect == DialectPOSIX && hasFile(fsys, "/mach_kernel"),
+		// OpenBSD has rcctl, only UnixWare has a cf.d kernel build tree,
+		// Rhapsody has /mach_kernel, and ULTRIX has /etc/sizer.
+		zos:    dialect == DialectPOSIX && hasFile(fsys, "/bin/tsocmd"),
+		pdksh:  dialect == DialectPOSIX && hasFile(fsys, "/usr/sbin/rcctl"),
+		svr42:  dialect == DialectPOSIX && hasFile(fsys, "/etc/conf/cf.d"),
+		bsd44:  dialect == DialectPOSIX && hasFile(fsys, "/mach_kernel"),
+		ultrix: fsys != nil && fsys.Base != nil && fsys.Over != nil && hasFile(fsys, "/etc/sizer"),
 	}
 	// UNICOS /bin/sh is the Korn shell (SR-2011: "sh (see ksh)").
 	s.korn = dialect == DialectKsh || s.zos || dialect == DialectPOSIX && hasFile(fsys, "/etc/udb")
@@ -1457,14 +1459,21 @@ func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, 
 
 // execNamed runs the program name with the argument vector args.
 func (s *Shell) execNamed(ctx context.Context, name string, args []string, env map[string]string, f fds) int {
-	origPath, progPath, err := s.lookPathResolved(name)
+	searchPath := s.Vars["PATH"]
+	if commandPath, ok := env["PATH"]; ok {
+		searchPath = commandPath
+	}
+	origPath, progPath, err := s.lookPathResolved(name, searchPath)
 	if err != nil {
 		return s.notFound(f, name, err)
 	}
 	node, err := s.FS.Stat(progPath)
 	if err != nil {
 		s.errorf(f.err, "%s: No such file or directory", name)
-		return 127
+		return s.ExecFailureStatus(127)
+	}
+	if !s.canExecute(progPath, node.Mode) {
+		return s.notFound(f, name, vfs.ErrPerm)
 	}
 	proc := &Proc{Sh: s, Path: progPath, Args: args, Env: env, Stdin: f.in, Stdout: f.out, Stderr: f.err, PID: s.fork()}
 	if (node.Data == nil && node.Size > 0) || node.Origin != "" { // not overwritten (or moved/copied base binary)
@@ -1486,17 +1495,8 @@ func (s *Shell) execNamed(ctx context.Context, name string, args []string, env m
 		}
 	}
 	data, err := s.FS.ReadFile(progPath)
-	if err != nil || node.Mode&0o111 == 0 {
-		if s.Dialect == DialectCsh {
-			printf(f.err, "%s: Permission denied.\n", name)
-			return 1
-		}
-		if s.Dialect == DialectBash || s.Dialect == DialectDash || s.Dialect == DialectAsh {
-			s.errorf(f.err, "%s: Permission denied", name)
-		} else {
-			s.errorf(f.err, "%s: cannot execute", name)
-		}
-		return 126
+	if err != nil {
+		return s.notFound(f, name, vfs.ErrPerm)
 	}
 
 	interp, ok := shebang(data)
@@ -1523,7 +1523,7 @@ func (s *Shell) execNamed(ctx context.Context, name string, args []string, env m
 			return 126
 		}
 		s.errorf(f.err, "%s: %s", name, s.notFoundWords())
-		return 127
+		return s.ExecFailureStatus(127)
 	}
 	if cmd := s.Cmds[interpPath]; cmd != nil {
 		proc.Path = interpPath
@@ -1572,7 +1572,7 @@ func procCmdline(args []string) string {
 
 func (s *Shell) delegateUnknown(ctx context.Context, proc *Proc) int {
 	if s.Unknown == nil {
-		return 126
+		return s.ExecFailureStatus(126)
 	}
 	return s.Unknown(ctx, proc)
 }
@@ -1621,23 +1621,43 @@ func (s *Shell) systemCmd(p string) Command {
 // lookPath resolves name to a program file, searching PATH if name has no
 // slash.
 func (s *Shell) lookPath(name string) (string, error) {
-	_, realPath, err := s.lookPathResolved(name)
+	_, realPath, err := s.lookPathResolved(name, s.Vars["PATH"])
 	return realPath, err
 }
 
-func (s *Shell) lookPathResolved(name string) (origPath, realPath string, err error) {
+func (s *Shell) lookPathResolved(name, searchPath string) (origPath, realPath string, err error) {
 	if strings.Contains(name, "/") {
 		return s.fileExt(s.abs(name))
 	}
-	for dir := range strings.SplitSeq(s.Vars["PATH"], ":") {
-		if dir == "" {
-			dir = "."
+	var firstMatch, firstResolved string
+	for dir := range strings.SplitSeq(searchPath, ":") {
+		cand, resolved, err := s.fileExt(s.abs(path.Join(dir, name)))
+		if err != nil {
+			continue
 		}
-		if cand, rp, fErr := s.fileExt(s.abs(path.Join(dir, name))); fErr == nil {
-			return cand, rp, nil
+		node, err := s.FS.Stat(resolved)
+		if err != nil {
+			continue
+		}
+		if s.canExecute(resolved, node.Mode) {
+			return cand, resolved, nil
+		}
+		if firstMatch == "" {
+			firstMatch, firstResolved = cand, resolved
 		}
 	}
+	// Preserve the first match for lookup builtins and for the execution
+	// error when PATH contains files by this name but none can be run.
+	if firstMatch != "" {
+		return firstMatch, firstResolved, nil
+	}
 	return "", "", vfs.ErrNotExist
+}
+
+func (s *Shell) canExecute(program string, mode fs.FileMode) bool {
+	// Root can ignore ownership, but a regular file needs at least one
+	// execute bit even for root.
+	return mode&0o111 != 0 && s.FS.Access(program, 1) == nil
 }
 
 // fileExt resolves cand as a regular file, trying each PathExt suffix when
@@ -1722,7 +1742,7 @@ func (s *Shell) programPath(name string) string {
 	if strings.Contains(name, "/") {
 		return name
 	}
-	if orig, _, err := s.lookPathResolved(name); err == nil {
+	if orig, _, err := s.lookPathResolved(name, s.Vars["PATH"]); err == nil {
 		return orig
 	}
 	return name
@@ -1753,20 +1773,37 @@ func hasBusyBox(fsys *vfs.FS) bool {
 	return err == nil
 }
 
+// ExecFailureStatus adapts a shell-generated command lookup or execution
+// failure to the shell's conventions.
+func (s *Shell) ExecFailureStatus(status int) int {
+	if s.Dialect == DialectCsh || (s.ultrix && s.Dialect == DialectPOSIX) {
+		return 1
+	}
+	return status
+}
+
 // notFound reports that the program name could not be found or run, as the
 // shell words it, and returns the resulting status.
 func (s *Shell) notFound(f fds, name string, err error) int {
 	switch {
 	case s.Dialect == DialectCsh:
 		printf(f.err, "%s: %s\n", name, cshExecError(err))
-		return 1
+		return s.ExecFailureStatus(127)
+	case errors.Is(err, vfs.ErrPerm):
+		switch s.Dialect {
+		case DialectBash, DialectDash, DialectAsh:
+			s.errorf(f.err, "%s: Permission denied", name)
+		default:
+			s.errorf(f.err, "%s: cannot execute", name)
+		}
+		return s.ExecFailureStatus(126)
 	case strings.Contains(name, "/") && errors.Is(err, vfs.ErrIsDir):
 		if s.Dialect == DialectDash || s.Dialect == DialectAsh {
 			s.errorf(f.err, "%s: Permission denied", name)
 		} else {
 			s.errorf(f.err, "%s: %s", name, s.isDirText())
 		}
-		return 126
+		return s.ExecFailureStatus(126)
 	case s.Dialect != DialectBash:
 		s.errorf(f.err, "%s: %s", name, s.notFoundWords())
 	case strings.Contains(name, "/"):
@@ -1774,7 +1811,7 @@ func (s *Shell) notFound(f fds, name string, err error) int {
 	default:
 		s.errorf(f.err, "%s: command not found", name)
 	}
-	return 127
+	return s.ExecFailureStatus(127)
 }
 
 // freeBSDFamily reports whether fsys is FreeBSD or DragonFly, whose /bin/sh

@@ -104,7 +104,7 @@ func (h *Holodeck) handleUnknownProgramEnv(
 		if curEnv != nil {
 			if msg := curEnv.CheckELF(data, proc.Args[0]); msg != "" {
 				proc.ShellErrorf("%s", msg)
-				return 126
+				return proc.Sh.ExecFailureStatus(126)
 			}
 		}
 	}

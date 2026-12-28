@@ -143,3 +143,47 @@ func TestLiteLLMLiveliness(t *testing.T) {
 		t.Errorf("GET /health/liveliness => %d %q", resp.Status, resp.Body)
 	}
 }
+
+func TestMCPStreamableHTTPVersion(t *testing.T) {
+	const wantVersion = "2025-03-26"
+	for _, route := range []string{"/mcp", "/api/mcp"} {
+		t.Run(route, func(t *testing.T) {
+			discovery, ok := Respond(httptest.NewRequest(http.MethodGet, route, http.NoBody), nil, "anonymous", nil)
+			var metadata struct {
+				ProtocolVersion string `json:"protocolVersion"`
+				Transport       string `json:"transport"`
+			}
+			if err := json.Unmarshal(discovery.Body, &metadata); !ok || discovery.Status != http.StatusOK ||
+				err != nil || metadata.ProtocolVersion != wantVersion || metadata.Transport != "streamable-http" {
+				t.Fatalf("discovery = %d %+v, err = %v", discovery.Status, metadata, err)
+			}
+
+			for _, clientVersion := range []string{"2024-11-05", wantVersion} {
+				payload := `{"jsonrpc":"2.0","id":42,"method":"initialize","params":{"protocolVersion":"` + clientVersion + `","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
+				req := httptest.NewRequest(http.MethodPost, route, strings.NewReader(payload))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", "application/json, text/event-stream")
+				resp, ok := Respond(req, []byte(payload), "anonymous", nil)
+				var envelope struct {
+					JSONRPC string `json:"jsonrpc"`
+					ID      int    `json:"id"`
+					Result  struct {
+						ProtocolVersion string `json:"protocolVersion"`
+					} `json:"result"`
+				}
+				if err := json.Unmarshal(resp.Body, &envelope); !ok || resp.Status != http.StatusOK ||
+					!strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") ||
+					err != nil || envelope.JSONRPC != "2.0" || envelope.ID != 42 || envelope.Result.ProtocolVersion != wantVersion {
+					t.Errorf("initialize %s = %d %+v, err = %v", clientVersion, resp.Status, envelope, err)
+				}
+			}
+
+			req := httptest.NewRequest(http.MethodGet, route, http.NoBody)
+			req.Header.Set("Accept", "text/event-stream")
+			resp, ok := Respond(req, nil, "anonymous", nil)
+			if !ok || resp.Status != http.StatusMethodNotAllowed || resp.Header.Get("Allow") != "POST" {
+				t.Errorf("event stream request = %d, Allow = %q", resp.Status, resp.Header.Get("Allow"))
+			}
+		})
+	}
+}
