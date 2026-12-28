@@ -214,7 +214,7 @@ func (s *Store) queryAuditFailedCommands(
 			  AND (? = 0 OR e.exit_code = ?)
 			GROUP BY s.env, e.input, e.exit_code
 		)
-		SELECT g.env, s.os, g.input, g.exit_code, g.cnt, g.last_ts, e.output
+		SELECT g.env, s.os, g.input, g.exit_code, g.cnt, g.last_ts, e.output, s.auth_method
 		FROM grouped g
 		JOIN events e ON e.id = g.latest_id
 		JOIN sessions s ON s.id = e.session_id
@@ -228,14 +228,20 @@ func (s *Store) queryAuditFailedCommands(
 	defer rows.Close() //nolint:errcheck // read-only query
 
 	out := []AuditFailedCommandStat{}
+	var rawInputs []string
 	for rows.Next() {
 		var row AuditFailedCommandStat
 		var lastTS int64
-		scanErr := rows.Scan(&row.Env, &row.OS, &row.Input, &row.ExitCode, &row.Count, &lastTS, &row.SampleOutput)
+		var method string
+		scanErr := rows.Scan(&row.Env, &row.OS, &row.Input, &row.ExitCode, &row.Count, &lastTS, &row.SampleOutput, &method)
 		if scanErr != nil {
 			return nil, fmt.Errorf("scan failed command: %w", scanErr)
 		}
 		row.LastSeen = time.Unix(lastTS, 0).UTC()
+		rawInputs = append(rawInputs, row.Input)
+		if SessionProto(method) == "postgres" {
+			row.Input, row.SampleOutput = auditPGEvent("exec", row.Input, row.SampleOutput)
+		}
 		row.SampleOutput = clampAuditText(row.SampleOutput, maxAuditOutputBytes)
 		out = append(out, row)
 	}
@@ -244,7 +250,7 @@ func (s *Store) queryAuditFailedCommands(
 	}
 
 	for i := range out {
-		refs, refErr := s.queryFailedCommandSessions(ctx, out[i].Env, out[i].Input, out[i].ExitCode, sessionURL)
+		refs, refErr := s.queryFailedCommandSessions(ctx, out[i].Env, rawInputs[i], out[i].ExitCode, sessionURL)
 		if refErr != nil {
 			return nil, refErr
 		}

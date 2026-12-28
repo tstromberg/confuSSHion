@@ -14,6 +14,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
+	"github.com/tstromberg/confuSSHion/pkg/ingest"
 	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -143,6 +144,10 @@ func (b *redisBackend) session(first string) *holodeck.ServiceSession {
 // Note adds a command and its reply to the transcript, in the "-- " outcome
 // form the PostgreSQL decoy uses.
 func (b *redisBackend) Note(cmd, reply string) {
+	// Quote a command name that could be mistaken for a reply prefix.
+	if strings.HasPrefix(cmd, "-- ") {
+		cmd = `"--"` + cmd[2:]
+	}
 	b.session(cmd)
 	klog.V(1).Infof("redis from=%s cmd=%q reply=%q", b.remote, truncateSQL(cmd), truncateSQL(reply))
 	b.mu.Lock()
@@ -197,9 +202,7 @@ func (b *redisBackend) ReverseShell(origin, host, port string) {
 // so the event the caller records next follows the commands before it.
 func (b *redisBackend) sessionFlushed(first string) *holodeck.ServiceSession {
 	ss := b.session(first)
-	if input, text := b.takePending(); text != "" {
-		ss.RecordEvent(b.ctx, "redis", input, text, 0)
-	}
+	b.recordPending(b.ctx, ss)
 	return ss
 }
 
@@ -245,10 +248,19 @@ func (b *redisBackend) flush(ctx context.Context, rx, tx int64) {
 		return
 	}
 	bg := context.WithoutCancel(ctx)
-	if input, text := b.takePending(); text != "" {
-		ss.RecordEvent(bg, "redis", input, text, 0)
-	}
+	b.recordPending(bg, ss)
 	ss.Close(bg, rx, tx)
+}
+
+func (b *redisBackend) recordPending(ctx context.Context, ss *holodeck.ServiceSession) {
+	if input, text := b.takePending(); text != "" {
+		_, failures := ingest.RedisTranscriptCounts(text)
+		exitCode := 0
+		if failures > 0 {
+			exitCode = 1
+		}
+		ss.RecordEvent(ctx, "redis", input, text, exitCode)
+	}
 }
 
 func (b *redisBackend) ReadFile(p string) ([]byte, error) {

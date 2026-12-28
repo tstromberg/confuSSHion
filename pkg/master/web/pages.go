@@ -15,6 +15,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 	"github.com/tstromberg/confuSSHion/pkg/master/store"
+	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"k8s.io/klog/v2"
 )
 
@@ -709,7 +710,7 @@ func buildPlaybookView(canonical string, hasPerOS bool) playbookView {
 	lines := make([]string, 0, len(rawLines))
 	maxLine := 0
 	for _, raw := range rawLines {
-		line := strings.TrimRight(raw, " \t")
+		line := pgsql.RedactRolePasswords(strings.TrimRight(raw, " \t"))
 		if line == "" {
 			continue
 		}

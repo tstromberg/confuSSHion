@@ -13,17 +13,18 @@ import (
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
+	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 )
 
 const hashHexLen = 12
 
 var (
-	urlRe      = regexp.MustCompile(`(?i)\b(?:https?|ftp|tftp)://[^\s'"` + "`" + `;|&<>()]+`)
-	ipv4Re     = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b`)
-	tmpFileRe  = regexp.MustCompile(`/(?:tmp|var/tmp|dev/shm)/[A-Za-z0-9._-]{3,}`)
-	chpasswdRe = regexp.MustCompile(`(?i)((?:echo|printf)\s+(?:-[en]+\s+)?['"]?)[A-Za-z0-9_.-]+:([^'"|\s]+)(['"]?\s*\|\s*(?:sudo\s+)?chpasswd)`)
-	passwdInRe = regexp.MustCompile(`(?i)((?:echo|printf)\s+(?:-[en]+\s+)?['"]?)([^'"|\n]+)(['"]?\s*\|\s*(?:sudo\s+)?passwd)`)
-	sshKeyRe   = regexp.MustCompile(`\b(ssh-(?:rsa|dss|ed25519)|ecdsa-sha2-(?:nistp256|nistp384|nistp521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[ \t]+AAA[A-Za-z0-9+/=]{12,}`)
+	urlRe          = regexp.MustCompile(`(?i)\b(?:https?|ftp|tftp)://[^\s'"` + "`" + `;|&<>()]+`)
+	ipv4Re         = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b`)
+	tmpFileRe      = regexp.MustCompile(`/(?:tmp|var/tmp|dev/shm)/[A-Za-z0-9._-]{3,}`)
+	chpasswdRe     = regexp.MustCompile(`(?i)((?:echo|printf)\s+(?:-[en]+\s+)?['"]?)[A-Za-z0-9_.-]+:([^'"|\s]+)(['"]?\s*\|\s*(?:sudo\s+)?chpasswd)`)
+	passwdInRe     = regexp.MustCompile(`(?i)((?:echo|printf)\s+(?:-[en]+\s+)?['"]?)([^'"|\n]+)(['"]?\s*\|\s*(?:sudo\s+)?passwd)`)
+	sshKeyRe       = regexp.MustCompile(`\b(ssh-(?:rsa|dss|ed25519)|ecdsa-sha2-(?:nistp256|nistp384|nistp521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[ \t]+AAA[A-Za-z0-9+/=]{12,}`)
 	uuidRe         = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	hexEscapeRunRe = regexp.MustCompile(`(?:\\x[0-9a-fA-F]{2}){3,}`)
 	spaceRe        = regexp.MustCompile(`\s+`)
@@ -50,9 +51,11 @@ type Result struct {
 
 // Compute analyzes bundle and produces its canonical personality fingerprint.
 func Compute(bundle *ingest.SessionBundle) Result {
-	rawCmds := collectCommands(bundle)
+	rawCmds, commandCount := collectCommands(bundle)
 	if len(rawCmds) == 0 {
-		return zeroCommandResult(bundle)
+		res := zeroCommandResult(bundle)
+		res.CommandCount = commandCount
+		return res
 	}
 
 	c2Set := make(map[string]bool)
@@ -121,7 +124,7 @@ func Compute(bundle *ingest.SessionBundle) Result {
 		CanonicalLines:  canonLines,
 		OrderedLines:    orderedCanon,
 		C2Hosts:         c2Hosts,
-		CommandCount:    len(rawCmds),
+		CommandCount:    commandCount,
 		NeedsLLMRoast:   true,
 	}
 }
@@ -335,32 +338,78 @@ func replaceHexAndNumTokens(line string) string {
 	return sb.String()
 }
 
-func collectCommands(bundle *ingest.SessionBundle) []string {
+// CountCommands returns the number of recorded commands represented by the
+// bundle, including requests and statements in protocol transcript batches.
+func CountCommands(bundle *ingest.SessionBundle) int {
+	_, count := collectCommands(bundle)
+	return count
+}
+
+func collectCommands(bundle *ingest.SessionBundle) ([]string, int) {
 	if bundle == nil {
-		return nil
+		return nil, 0
+	}
+	// PostgreSQL stores the opening statement in its own batch as well as
+	// in the database-qualified login command. Merged logins can carry a
+	// copy of that login command in an exec event.
+	firstSQL := make(map[string]string)
+	for _, ev := range bundle.Events {
+		if ev.Kind == "sql" && strings.TrimSpace(ev.Input) != "" && firstSQL[ev.LoginSID] == "" {
+			firstSQL[ev.LoginSID] = strings.TrimSpace(ev.Input)
+		}
 	}
 	var cmds []string
+	var count int
+	loginCommand := strings.TrimSpace(bundle.LoginCommand)
 	seenLogin := false
-	for i := range bundle.Events {
-		ev := bundle.Events[i]
+	for _, ev := range bundle.Events {
 		if ev.Kind == "login" || ev.Kind == "xfer" {
 			continue
 		}
 		in := strings.TrimSpace(ev.Input)
-		if in == "" {
-			continue
+		eventCount := 0
+		if in != "" {
+			eventCount = 1
+			cmds = append(cmds, in)
+			seenLogin = seenLogin || in == loginCommand
 		}
-		if in == strings.TrimSpace(bundle.LoginCommand) {
-			seenLogin = true
+		switch ev.Kind {
+		case "redis":
+			requests, _ := ingest.RedisTranscriptCounts(ev.Output)
+			eventCount = max(eventCount, requests)
+		case "sql":
+			transcript := ev.Output
+			if transcript == "" {
+				transcript = in
+			}
+			eventCount = max(eventCount, pgsql.AuditStatementCount(transcript))
+		case "exec":
+			if sameSQLLogin(in, firstSQL[ev.LoginSID]) {
+				eventCount = 0
+			}
 		}
-		cmds = append(cmds, in)
+		count += eventCount
 	}
-	if !seenLogin {
-		if lc := strings.TrimSpace(bundle.LoginCommand); lc != "" {
-			cmds = append([]string{lc}, cmds...)
+	if !seenLogin && loginCommand != "" {
+		cmds = append([]string{loginCommand}, cmds...)
+		if !sameSQLLogin(loginCommand, firstSQL[bundle.SID]) && !sameSQLLogin(loginCommand, firstSQL[""]) {
+			count++
 		}
 	}
-	return cmds
+	return cmds, count
+}
+
+func sameSQLLogin(loginCommand, firstSQL string) bool {
+	if firstSQL == "" || !strings.HasPrefix(loginCommand, "-- database: ") {
+		return false
+	}
+	_, stmt, ok := strings.Cut(loginCommand, "\n")
+	if !ok {
+		return false
+	}
+	stmt = strings.TrimSpace(stmt)
+	prefix, truncated := strings.CutSuffix(stmt, "...")
+	return stmt == firstSQL || (truncated && prefix != "" && strings.HasPrefix(firstSQL, prefix))
 }
 
 func zeroCommandResult(bundle *ingest.SessionBundle) Result {

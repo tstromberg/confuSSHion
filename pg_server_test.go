@@ -326,3 +326,43 @@ func TestPGDecoyRolePasswordAndDatabase(t *testing.T) {
 		}
 	}
 }
+
+func TestPGBackendRedactsRecordedRolePasswords(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close() //nolint:errcheck // in-memory store
+	persona, err := ubuntuamd64.New(nil, ubuntuamd64.Config{Hostname: "db-node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &pgBackend{
+		ctx: ctx, h: holodeck.New(holodeck.Config{Store: st, Env: persona}),
+		started: time.Now(), remote: "192.0.2.1:1234", user: "postgres", role: "postgres", database: "demo",
+	}
+	const first = "test-role-first"
+	const second = "test-role-second"
+	b.Note("CREATE ROLE demo PASSWORD '"+first+"'", "CREATE ROLE")
+	b.Note("ALTER USER demo PASSWORD $$"+second+"$$", "ALTER ROLE")
+	b.flush(ctx)
+
+	sessions, err := st.ListSessions(ctx, 1)
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("load captured session: got %d sessions, err = %v", len(sessions), err)
+	}
+	if want := "-- database: \"demo\"\nCREATE ROLE demo PASSWORD '[redacted]'"; sessions[0].LoginCommand != want {
+		t.Fatal("expected the captured login command to contain a masked password")
+	}
+	events, err := st.ListEvents(ctx, sessions[0].SID)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("load captured transcript: got %d events, err = %v", len(events), err)
+	}
+	ev := events[0]
+	if ev.Input != "CREATE ROLE demo PASSWORD '[redacted]'" ||
+		strings.Contains(ev.Output, first) || strings.Contains(ev.Output, second) ||
+		strings.Count(ev.Output, "'[redacted]'") != 2 {
+		t.Fatal("the recorded SQL event did not mask both passwords")
+	}
+}

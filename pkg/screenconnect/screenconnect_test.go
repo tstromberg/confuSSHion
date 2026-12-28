@@ -78,7 +78,7 @@ func TestSetupLoginAndUploads(t *testing.T) {
 	if len(artifacts) != 1 || string(artifacts[0]) != ext {
 		t.Errorf("artifacts = %q", artifacts)
 	}
-	if len(subs) != 4 || !strings.Contains(subs[0], "administrator pwn password Passw0rd!") {
+	if len(subs) != 5 || !strings.HasPrefix(subs[0], "screenconnect-probe: ") || !strings.Contains(subs[1], "administrator pwn password Passw0rd!") {
 		t.Errorf("submissions = %q", subs)
 	}
 }

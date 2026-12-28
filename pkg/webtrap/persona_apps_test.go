@@ -189,3 +189,47 @@ func TestKestraFlowOnWindows(t *testing.T) {
 		t.Error("flow did not run as Windows Kestra's SYSTEM account")
 	}
 }
+
+func TestScreenConnectInstallerFollowsPersona(t *testing.T) {
+	linux, err := fedora.New(nil, fedora.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	windows, err := windows11.NewServer2022(nil, windows11.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const installer = "/Bin/ScreenConnect.ClientSetup.msi"
+	for _, tc := range []struct {
+		name    string
+		persona env.Persona
+		hasApp  bool
+	}{
+		{"fedora", linux, false},
+		{"windows", windows, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, st := newPersonaServer(t, tc.persona, 443)
+			req := httptest.NewRequest(http.MethodGet, installer, http.NoBody)
+			site, ok := srv.site()
+			if !ok {
+				t.Fatal("persona has no HTTPS site")
+			}
+			native := site.App.Respond(req, nil, nil)
+			rec := serve(srv, req)
+			if rec.Code != native.Status || rec.Body.String() != string(native.Body) {
+				t.Errorf("served response differs from the persona's route: got %d, want %d", rec.Code, native.Status)
+			}
+			if got := strings.Contains(rec.Header().Get("Server"), "Microsoft-HTTPAPI"); got != tc.hasApp {
+				t.Errorf("Windows HTTP header present = %t, want %t", got, tc.hasApp)
+			}
+			records, err := st.ListUnsyncedRequestRecords(t.Context(), 2)
+			if err != nil || len(records) != 1 {
+				t.Fatalf("request records = %d, err = %v", len(records), err)
+			}
+			if got := records[0].SessionSID != ""; got != tc.hasApp {
+				t.Errorf("installer request linked to session = %t, want %t", got, tc.hasApp)
+			}
+		})
+	}
+}

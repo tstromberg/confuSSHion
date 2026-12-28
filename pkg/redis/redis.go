@@ -96,10 +96,11 @@ type Install struct {
 type Instance struct { //nolint:govet // Install leads, as embedded fields should
 	Install
 
-	runID   string
-	buildID string
-	mu      sync.Mutex
-	state   map[string]*client // by client address
+	runID         string
+	replicationID string
+	buildID       string
+	mu            sync.Mutex
+	state         map[string]*client // by client address
 }
 
 // client is one address's view of the server.
@@ -129,12 +130,14 @@ func New(in *Install) *Instance {
 			Solaris: "/var/spool/cron/crontabs/", AIX: "/var/spool/cron/crontabs/",
 		}[in.Platform]
 	}
-	sum := sha1.Sum([]byte(in.Hostname + "redis" + in.Started.String())) //nolint:gosec // run IDs, not security
+	identity := in.Hostname + "redis" + in.Started.String()
+	sum := sha1.Sum([]byte(identity))                          //nolint:gosec // run IDs, not security
+	replication := sha1.Sum([]byte("replication:" + identity)) //nolint:gosec // replication IDs, not security
 	// The simulated build is identified by its release and toolchain. The
 	// checksum stays stable when the same build starts a new process.
 	build := fmt.Sprintf("%s|%s|%d|%s", in.Version, in.Platform, in.Bits, in.GCC)
 	return &Instance{
-		Install: *in, runID: hex.EncodeToString(sum[:]),
+		Install: *in, runID: hex.EncodeToString(sum[:]), replicationID: hex.EncodeToString(replication[:]),
 		buildID: fmt.Sprintf("%016x", crc64([]byte(build))), state: map[string]*client{},
 	}
 }
@@ -267,19 +270,25 @@ func (i *Instance) info(c *client, section string, now time.Time) string {
 	}
 	add("Server", server...)
 	add("Clients", clients...)
-	used := 866_000 + c.size
-	add("Memory", "used_memory", itoa(used), "used_memory_human", strconv.FormatFloat(float64(used)/1024, 'f', 2, 64)+"K",
-		"used_memory_rss", "10051584", "used_memory_rss_human", "9.59M", "used_memory_peak", itoa(used+41_216),
-		"total_system_memory", "33395740672", "total_system_memory_human", "31.10G",
-		"maxmemory", "0", "maxmemory_human", "0B", "maxmemory_policy", "noeviction",
-		"mem_fragmentation_ratio", "11.61", "mem_allocator", "jemalloc-5.1.0")
-	add("Persistence", "loading", "0", "rdb_changes_since_last_save", itoa(c.changes),
-		"rdb_bgsave_in_progress", "0", "rdb_last_save_time", itoa(int(c.saved.Unix())),
-		"rdb_last_bgsave_status", "ok", "aof_enabled", "0", "aof_rewrite_in_progress", "0")
-	add("Stats", "total_connections_received", itoa(1_000+int(up.Hours())*3),
-		"total_commands_processed", itoa(40_000+int(up.Minutes())*7), "instantaneous_ops_per_sec", "0",
-		"rejected_connections", "0", "expired_keys", "0", "evicted_keys", "0",
-		"keyspace_hits", itoa(9_000+int(up.Minutes())), "keyspace_misses", "312")
+	if i.atLeast(5, 0) && !i.atLeast(6, 0) {
+		add("Memory", info5Memory(c)...)
+		add("Persistence", info5Persistence(c)...)
+		add("Stats", info5Stats(up)...)
+	} else {
+		used := 866_000 + c.size
+		add("Memory", "used_memory", itoa(used), "used_memory_human", strconv.FormatFloat(float64(used)/1024, 'f', 2, 64)+"K",
+			"used_memory_rss", "10051584", "used_memory_rss_human", "9.59M", "used_memory_peak", itoa(used+41_216),
+			"total_system_memory", "33395740672", "total_system_memory_human", "31.10G",
+			"maxmemory", "0", "maxmemory_human", "0B", "maxmemory_policy", "noeviction",
+			"mem_fragmentation_ratio", "11.61", "mem_allocator", "jemalloc-5.1.0")
+		add("Persistence", "loading", "0", "rdb_changes_since_last_save", itoa(c.changes),
+			"rdb_bgsave_in_progress", "0", "rdb_last_save_time", itoa(int(c.saved.Unix())),
+			"rdb_last_bgsave_status", "ok", "aof_enabled", "0", "aof_rewrite_in_progress", "0")
+		add("Stats", "total_connections_received", itoa(1_000+int(up.Hours())*3),
+			"total_commands_processed", itoa(40_000+int(up.Minutes())*7), "instantaneous_ops_per_sec", "0",
+			"rejected_connections", "0", "expired_keys", "0", "evicted_keys", "0",
+			"keyspace_hits", itoa(9_000+int(up.Minutes())), "keyspace_misses", "312")
+	}
 	replication := []string{"role", "master", "connected_slaves", "0"}
 	if c.master != "" {
 		host, port, _ := net.SplitHostPort(c.master) //nolint:errcheck // joined by REPLICAOF
@@ -293,7 +302,7 @@ func (i *Instance) info(c *client, section string, now time.Time) string {
 		}
 	}
 	if i.atLeast(4, 0) {
-		replication = append(replication, "master_replid", i.runID, "master_replid2", strings.Repeat("0", 40))
+		replication = append(replication, "master_replid", i.replicationID, "master_replid2", strings.Repeat("0", 40))
 	}
 	replication = append(replication, "master_repl_offset", "0")
 	if i.atLeast(4, 0) {

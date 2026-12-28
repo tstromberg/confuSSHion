@@ -333,3 +333,37 @@ func TestRedisDecoyRogueMaster(t *testing.T) {
 		t.Errorf("events:\n%s", strings.Join(kinds, "\n"))
 	}
 }
+
+func TestRedisBackendRecordsBatchFailure(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close() //nolint:errcheck // in-memory store
+	persona, err := ubuntuamd64.New(nil, ubuntuamd64.Config{Hostname: "redis-node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &redisBackend{
+		ctx: ctx, h: holodeck.New(holodeck.Config{Store: st, Env: persona}),
+		started: time.Now(), remote: "192.0.2.1:1234", user: "redis", version: "5.0.14",
+	}
+	b.Note("PING", "PONG")
+	b.Note("-- example", "(error) ERR unknown command")
+	b.Note("QUIT", "OK")
+	b.flush(ctx, 0, 0)
+
+	sessions, err := st.ListSessions(ctx, 1)
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("load captured session: got %d sessions, err = %v", len(sessions), err)
+	}
+	events, err := st.ListEvents(ctx, sessions[0].SID)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("load captured event: got %d events, err = %v", len(events), err)
+	}
+	ev := events[0]
+	if ev.Kind != "redis" || ev.Input != "PING" || ev.ExitCode != 1 || !strings.Contains(ev.Output, "\n\"--\" example\n") {
+		t.Errorf("unexpected captured Redis batch: %+v", ev)
+	}
+}

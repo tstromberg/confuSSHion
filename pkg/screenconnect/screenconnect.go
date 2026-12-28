@@ -98,6 +98,9 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	}
 	switch {
 	case strings.EqualFold(p, "/Bin/ScreenConnect.ClientSetup.msi"):
+		if r.Method == http.MethodGet {
+			webapp.RecordSubmission(r, run, "screenconnect-probe", "SYSTEM", r.Method+" "+r.URL.RequestURI())
+		}
 		resp := a.reply(http.StatusOK, "application/x-msi", clientSetup)
 		resp.Header["Content-Disposition"] = []string{`attachment; filename="ScreenConnect.ClientSetup.msi"`}
 		return resp

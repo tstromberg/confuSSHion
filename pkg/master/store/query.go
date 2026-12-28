@@ -11,7 +11,10 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/humanoid"
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
+	"github.com/tstromberg/confuSSHion/pkg/master/badges"
+	"github.com/tstromberg/confuSSHion/pkg/master/fingerprint"
 	"github.com/tstromberg/confuSSHion/pkg/openwebui"
+	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 )
 
 // GetSessionSummary returns the top-level session row and personality metadata
@@ -91,6 +94,9 @@ func (s *Store) getSessionByID(ctx context.Context, id string) (*Session, error)
 	if sess.LoginCount <= 0 {
 		sess.LoginCount = 1
 	}
+	if SessionProto(sess.AuthMethod) == "postgres" {
+		sess.LoginCommand = pgsql.RedactRolePasswords(sess.LoginCommand)
+	}
 	return &sess, nil
 }
 
@@ -129,7 +135,45 @@ func (s *Store) loadSessionDetails(ctx context.Context, sess *Session) error {
 	if logins, lErr := s.listSessionLogins(ctx, sess.ID); lErr == nil {
 		sess.Logins = logins
 	}
+	proto := SessionProto(sess.AuthMethod)
+	if proto == "postgres" {
+		for i := range sess.Events {
+			ev := &sess.Events[i]
+			ev.Input, ev.Output = auditPGEvent(ev.Kind, ev.Input, ev.Output)
+		}
+		for i := range sess.Logins {
+			lg := &sess.Logins[i]
+			lg.LoginCommand = pgsql.RedactRolePasswords(lg.LoginCommand)
+		}
+	}
+	if proto == "postgres" || proto == "redis" {
+		var errorCount int
+		for _, ev := range sess.Events {
+			errorCount += badges.EventErrorCount(ev)
+		}
+		sess.ErrorCount = max(sess.ErrorCount, errorCount)
+	}
+	if proto == "postgres" || proto == "redis" {
+		count := fingerprint.CountCommands(&ingest.SessionBundle{
+			SID: sess.SID, LoginCommand: sess.LoginCommand, Events: sess.Events,
+		})
+		if proto == "postgres" {
+			sess.CommandCount = count
+		} else {
+			sess.CommandCount = max(sess.CommandCount, count)
+		}
+	}
 	return nil
+}
+
+// auditPGEvent protects both SQL batches and login commands preserved as events.
+func auditPGEvent(kind, input, output string) (string, string) {
+	switch kind {
+	case "sql", "exec", "login":
+		return pgsql.RedactRolePasswords(input), pgsql.RedactRolePasswords(output)
+	default:
+		return input, output
+	}
 }
 
 func (s *Store) listSessionLogins(ctx context.Context, sessionID string) ([]SessionLogin, error) {
@@ -748,6 +792,9 @@ func scanSessionListRows(rows *sql.Rows) ([]*Session, error) {
 		sess.IsHumanoid = sess.HumanoidScore >= humanoid.Threshold
 		if sess.LoginCount <= 0 {
 			sess.LoginCount = 1
+		}
+		if SessionProto(sess.AuthMethod) == "postgres" {
+			sess.LoginCommand = pgsql.RedactRolePasswords(sess.LoginCommand)
 		}
 		out = append(out, &sess)
 	}

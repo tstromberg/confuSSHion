@@ -654,3 +654,47 @@ func TestPayloadsCaptured(t *testing.T) {
 		t.Errorf("upstream = %q", got)
 	}
 }
+
+func TestRedis5InfoSections(t *testing.T) {
+	_, send := newTestWith(t, func(in *Install) {
+		in.Version = "5.0.14"
+	})
+	readInfo := func(raw string) map[string]string {
+		result := make(map[string]string)
+		for line := range strings.SplitSeq(raw, "\r\n") {
+			if key, val, ok := strings.Cut(line, ":"); ok {
+				result[key] = val
+			}
+		}
+		return result
+	}
+	info := readInfo(send(resp("INFO")))
+	for field, want := range map[string]string{
+		"cluster_enabled": "0", "repl_backlog_size": "1048576", "second_repl_offset": "-1",
+		"used_memory_scripts": "0", "number_of_cached_scripts": "0", "aof_last_write_status": "ok",
+		"rdb_current_bgsave_time_sec": "-1", "aof_rewrite_scheduled": "0", "sync_full": "0",
+	} {
+		if info[field] != want {
+			t.Errorf("INFO %s = %q, want %q", field, info[field], want)
+		}
+	}
+	replID := info["master_replid"]
+	if len(replID) != 40 || replID == info["run_id"] || strings.HasPrefix(replID, info["redis_build_id"]) {
+		t.Error("expected a replication ID independent of the run and build IDs")
+	}
+	if got := readInfo(send(resp("INFO", "replication")))["master_replid"]; got != replID {
+		t.Error("replication ID changed between INFO calls")
+	}
+	memory := readInfo(send(resp("INFO", "memory")))
+	for _, field := range []string{
+		"used_memory_peak_perc", "used_memory_overhead", "used_memory_startup", "used_memory_dataset",
+		"allocator_allocated", "allocator_active", "allocator_resident", "mem_fragmentation_bytes",
+	} {
+		if memory[field] == "" || memory[field] != info[field] {
+			t.Errorf("INFO memory %s = %q, default INFO = %q", field, memory[field], info[field])
+		}
+	}
+	if _, ok := memory["rdb_last_save_time"]; ok {
+		t.Error("INFO memory contained a persistence field")
+	}
+}

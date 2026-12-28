@@ -189,7 +189,7 @@ func (b *pgBackend) ensureSession(firstStmt string) *holodeck.ServiceSession {
 		Password:      b.password,
 		AuthMethod:    "pgsql/" + b.role,
 		ClientVersion: b.app,
-		LoginCommand:  truncateSQL("-- database: " + strconv.Quote(b.database) + "\n" + firstStmt),
+		LoginCommand:  truncateSQL("-- database: " + strconv.Quote(b.database) + "\n" + pgsql.RedactRolePasswords(firstStmt)),
 		ExchangeKind:  "sql",
 	}
 	b.ss = b.h.StartServiceSession(b.ctx, &req)
@@ -214,6 +214,7 @@ func (b *pgBackend) RunStdin(stmt, cmd, stdin string) (stdout string, code int) 
 }
 
 func (b *pgBackend) Note(stmt, outcome string) {
+	stmt = pgsql.RedactRolePasswords(stmt)
 	ss := b.ensureSession(stmt)
 	var entry strings.Builder
 	entry.WriteString(stmt)

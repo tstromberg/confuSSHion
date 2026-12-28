@@ -97,11 +97,7 @@ func Evaluate(bundle *ingest.SessionBundle, cmdCount int) Assessment {
 		if ev.Kind == "login" || ev.Kind == "http-response" || ev.Kind == "http-upload" || ev.Kind == "http-submission" || ev.Kind == "xfer" {
 			continue
 		}
-		if ev.ExitCode != 0 {
-			res.ErrorCount++
-		} else if ev.Kind == "sql" {
-			res.ErrorCount += countSQLErrors(ev.Output)
-		}
+		res.ErrorCount += EventErrorCount(ev)
 		if strings.Contains(ev.Output, "not found") {
 			for _, m := range notFoundRe.FindAllStringSubmatch(ev.Output, -1) {
 				if cmd := cleanMissingCmd(m[1]); cmd != "" {
@@ -342,6 +338,27 @@ func countSamples(samples []ingest.Sample) (hostile, written int) {
 		}
 	}
 	return hostile, written
+}
+
+// EventErrorCount counts individual protocol failures and falls back to the
+// event's exit status when no error text was recorded.
+func EventErrorCount(ev ingest.Event) int {
+	switch ev.Kind {
+	case "login", "http-response", "http-upload", "http-submission", "xfer":
+		return 0
+	case "sql":
+		if n := countSQLErrors(ev.Output); n > 0 {
+			return n
+		}
+	case "redis":
+		if _, failures := ingest.RedisTranscriptCounts(ev.Output); failures > 0 {
+			return failures
+		}
+	}
+	if ev.ExitCode != 0 {
+		return 1
+	}
+	return 0
 }
 
 func countSQLErrors(output string) int {

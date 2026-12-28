@@ -162,7 +162,7 @@ func (s *Store) AuditCommands(ctx context.Context, filter CommandAuditFilter, pu
 	}
 
 	rows, err := s.rdb.QueryContext(ctx, `
-		SELECT e.ts, e.session_id, s.env, s.os, s.arch, s.hostname, e.input, e.output, e.exit_code
+		SELECT e.ts, e.session_id, s.env, s.os, s.arch, s.hostname, e.input, e.output, e.exit_code, s.auth_method
 		FROM events e
 		JOIN sessions s ON s.id = e.session_id
 		WHERE e.kind IN ('cmd', 'exec')
@@ -189,15 +189,19 @@ func (s *Store) AuditCommands(ctx context.Context, filter CommandAuditFilter, pu
 	for rows.Next() {
 		var row AuditCommandRow
 		var tsUnix int64
+		var method string
 		scanErr := rows.Scan(
 			&tsUnix, &row.SessionID, &row.Env, &row.OS, &row.Arch, &row.Hostname,
-			&row.Input, &row.Output, &row.ExitCode,
+			&row.Input, &row.Output, &row.ExitCode, &method,
 		)
 		if scanErr != nil {
 			return nil, fmt.Errorf("scan audit command: %w", scanErr)
 		}
 		row.TS = time.Unix(tsUnix, 0).UTC()
 		row.URL = sessionURL(row.SessionID)
+		if SessionProto(method) == "postgres" {
+			row.Input, row.Output = auditPGEvent("exec", row.Input, row.Output)
+		}
 		row.Output = clampAuditText(row.Output, maxAuditOutputBytes)
 		row.Count = 1
 		report.Commands = append(report.Commands, row)
@@ -224,7 +228,7 @@ func (s *Store) queryAuditCommandsDeduped(
 			  AND (? = '' OR e.input LIKE ? OR e.output LIKE ?)
 			GROUP BY s.env, e.input
 		)
-		SELECT e.ts, e.session_id, s.env, s.os, s.arch, s.hostname, e.input, e.output, e.exit_code, g.cnt
+		SELECT e.ts, e.session_id, s.env, s.os, s.arch, s.hostname, e.input, e.output, e.exit_code, g.cnt, s.auth_method
 		FROM grouped g
 		JOIN events e ON e.id = g.latest_id
 		JOIN sessions s ON s.id = e.session_id
@@ -246,15 +250,19 @@ func (s *Store) queryAuditCommandsDeduped(
 	for rows.Next() {
 		var row AuditCommandRow
 		var tsUnix int64
+		var method string
 		scanErr := rows.Scan(
 			&tsUnix, &row.SessionID, &row.Env, &row.OS, &row.Arch, &row.Hostname,
-			&row.Input, &row.Output, &row.ExitCode, &row.Count,
+			&row.Input, &row.Output, &row.ExitCode, &row.Count, &method,
 		)
 		if scanErr != nil {
 			return nil, fmt.Errorf("scan deduped audit command: %w", scanErr)
 		}
 		row.TS = time.Unix(tsUnix, 0).UTC()
 		row.URL = sessionURL(row.SessionID)
+		if SessionProto(method) == "postgres" {
+			row.Input, row.Output = auditPGEvent("exec", row.Input, row.Output)
+		}
 		row.Output = clampAuditText(row.Output, maxAuditOutputBytes)
 		out = append(out, row)
 	}

@@ -36,11 +36,12 @@ func (s *Store) SessionPreviews(ctx context.Context, ids []string, perSession in
 // latestInputs returns the last limit recorded events with input, oldest first.
 func (s *Store) latestInputs(ctx context.Context, sessionID string, limit int) ([]ingest.Event, error) {
 	rows, err := s.rdb.QueryContext(ctx, `
-		SELECT ts, kind, input, output, exit_code, login_sid FROM (
-			SELECT id, ts, kind, input, output, exit_code, login_sid FROM events
+		SELECT e.ts, e.kind, e.input, e.output, e.exit_code, e.login_sid, s.auth_method
+		FROM (
+			SELECT id, ts, kind, input, output, exit_code, login_sid, session_id FROM events
 			WHERE session_id = ? AND input != ''
 			ORDER BY id DESC LIMIT ?
-		) ORDER BY ts, id`, sessionID, limit)
+		) e JOIN sessions s ON s.id = e.session_id ORDER BY e.ts, e.id`, sessionID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -49,8 +50,12 @@ func (s *Store) latestInputs(ctx context.Context, sessionID string, limit int) (
 	for rows.Next() {
 		var ts int64
 		var ev ingest.Event
-		if err := rows.Scan(&ts, &ev.Kind, &ev.Input, &ev.Output, &ev.ExitCode, &ev.LoginSID); err != nil {
+		var method string
+		if err := rows.Scan(&ts, &ev.Kind, &ev.Input, &ev.Output, &ev.ExitCode, &ev.LoginSID, &method); err != nil {
 			return nil, err
+		}
+		if SessionProto(method) == "postgres" {
+			ev.Input, ev.Output = auditPGEvent(ev.Kind, ev.Input, ev.Output)
 		}
 		ev.TS = time.Unix(ts, 0).UTC()
 		out = append(out, ev)

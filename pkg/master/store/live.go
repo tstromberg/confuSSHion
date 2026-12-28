@@ -303,6 +303,11 @@ func LiveEventsFromSessionEvent(in *LiveSessionEventInput) []LiveEvent {
 	if ts.IsZero() {
 		ts = time.Now().UTC()
 	}
+	if in.Kind == "sql" || SessionProto(in.AuthMethod) == "postgres" {
+		sanitized := *in
+		sanitized.Input, sanitized.Output = auditPGEvent(in.Kind, in.Input, in.Output)
+		in = &sanitized
+	}
 	proto := SessionProtoLabel(in.AuthMethod, in.ClientVersion, in.LocalAddr)
 	makeEv := func(kind, p, dir, scope, summary string) LiveEvent {
 		return LiveEvent{

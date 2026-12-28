@@ -14,6 +14,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 	"github.com/tstromberg/confuSSHion/pkg/master/badges"
 	"github.com/tstromberg/confuSSHion/pkg/master/fingerprint"
+	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	gossh "golang.org/x/crypto/ssh"
 )
 
@@ -26,6 +27,17 @@ import (
 func (s *Store) IngestSession(ctx context.Context, bundle *ingest.SessionBundle) (sessionID string, isNewSpecies bool, err error) {
 	if bundle == nil || strings.TrimSpace(bundle.SID) == "" {
 		return "", false, errors.New("session bundle missing sid")
+	}
+
+	if SessionProto(bundle.AuthMethod) == "postgres" {
+		sanitized := *bundle
+		sanitized.LoginCommand = pgsql.RedactRolePasswords(bundle.LoginCommand)
+		sanitized.Events = slices.Clone(bundle.Events)
+		for i := range sanitized.Events {
+			ev := &sanitized.Events[i]
+			ev.Input, ev.Output = auditPGEvent(ev.Kind, ev.Input, ev.Output)
+		}
+		bundle = &sanitized
 	}
 
 	loginID := MakeSessionID(bundle.Sensor, bundle.SID)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 	"github.com/tstromberg/confuSSHion/pkg/master/fingerprint"
+	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 )
 
 // inputBehaviorPriority identifies client inputs that can explain a concrete
@@ -142,7 +143,11 @@ func (s *Store) loadDistinctiveCommands(ctx context.Context, bots []*Personality
 		}
 		slices.SortFunc(selected, func(a, b command) int { return a.index - b.index })
 		for _, cmd := range selected {
-			byHash[hash].DistinctiveCommands = append(byHash[hash].DistinctiveCommands, cmd.line)
+			line := cmd.line
+			if SessionProto(bundle.AuthMethod) == "postgres" {
+				line = pgsql.RedactRolePasswords(line)
+			}
+			byHash[hash].DistinctiveCommands = append(byHash[hash].DistinctiveCommands, line)
 		}
 	}
 	return nil

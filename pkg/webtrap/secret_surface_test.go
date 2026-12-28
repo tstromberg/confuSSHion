@@ -38,17 +38,6 @@ func TestSensitiveProbePreservesNativeLeakAndBaitsMissingFile(t *testing.T) {
 	}
 }
 
-func TestScreenConnectLoginRequiresFingerprint(t *testing.T) {
-	plain := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader("username=admin&password=x"))
-	if isScreenConnectFlow(plain, []byte("username=admin&password=x")) {
-		t.Fatal("generic POST /login was claimed as ScreenConnect")
-	}
-	scBody := []byte("ctl00%24Main%24userNameBox=admin&ctl00%24Main%24passwordBox=x")
-	if !isScreenConnectFlow(httptest.NewRequest(http.MethodPost, "/Login", strings.NewReader(string(scBody))), scBody) {
-		t.Fatal("ScreenConnect ASP.NET form was not recognized")
-	}
-}
-
 func TestDotenvFallbackReflectsRequestedEnvironment(t *testing.T) {
 	surface := sensitiveProbeSurface{hostname: "odd-box"}
 	for _, tt := range []struct {

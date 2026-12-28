@@ -410,12 +410,6 @@ func TestUniversalExploitSurfaceAcrossPersona(t *testing.T) {
 			boaCommand.Code, boaCommand.Header(), boaConfig.Code, boaConfig.Body.String())
 	}
 
-	msi := do(http.MethodGet, "/Bin/ScreenConnect.ClientSetup.msi?e=Access&y=Guest", "", nil)
-	if msi.Code != http.StatusOK || !strings.Contains(msi.Header().Get("Server"), "ScreenConnect/23.9.7") ||
-		!strings.Contains(msi.Body.String(), "ScreenConnect Client") {
-		t.Errorf("ScreenConnect probe => %d %v %.80q", msi.Code, msi.Header(), msi.Body.String())
-	}
-
 	secret := do(http.MethodGet, "/.env", "", nil)
 	if secret.Code != http.StatusOK || !strings.Contains(secret.Body.String(), "DB_PASSWORD=") {
 		t.Errorf("secret probe => %d %v %.200q", secret.Code, secret.Header(), secret.Body.String())
@@ -441,7 +435,6 @@ func TestUniversalExploitSurfaceAcrossPersona(t *testing.T) {
 		"https/boa-probe":              "root",
 		"https/boa-config-export":      "root",
 		"https/netlink-gpon-rce":       "root",
-		"https/screenconnect-probe":    "SYSTEM",
 		"https/secret-file-probe":      "anonymous",
 		"https/iis-nemesiis":           "DefaultAppPool",
 	} {
@@ -450,7 +443,7 @@ func TestUniversalExploitSurfaceAcrossPersona(t *testing.T) {
 		}
 	}
 	records, err := st.ListUnsyncedRequestRecords(t.Context(), 20)
-	if err != nil || len(records) != 15 {
+	if err != nil || len(records) != 14 {
 		t.Fatalf("request records = %d, err=%v", len(records), err)
 	}
 	for _, record := range records {

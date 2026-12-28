@@ -210,3 +210,20 @@ func TestSSHKeyBodiesRedactedAndDeduplicated(t *testing.T) {
 		t.Fatal("different key comments must remain distinguishable")
 	}
 }
+
+func TestCountPostgresStatementsAcrossMergedLogins(t *testing.T) {
+	const first = "SELECT 'one;two'"
+	const second = "SELECT $$three;four$$"
+	bundle := &ingest.SessionBundle{
+		SID: "first", AuthMethod: "pgsql/postgres",
+		LoginCommand: "-- database: \"demo\"\n" + first,
+		Events: []ingest.Event{
+			{Kind: "sql", LoginSID: "first", Input: first, Output: first + ";\n-- one;two\n-- SELECT 1\n"},
+			{Kind: "exec", LoginSID: "second", Input: "-- database: \"demo\"\n" + second},
+			{Kind: "sql", LoginSID: "second", Input: second, Output: second + ";\n-- three;four\n-- SELECT 1\nSELECT 5;\n-- 5\n-- SELECT 1\n"},
+		},
+	}
+	if got := Compute(bundle).CommandCount; got != 3 {
+		t.Errorf("command count = %d, want 3", got)
+	}
+}

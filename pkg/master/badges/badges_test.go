@@ -136,11 +136,12 @@ func TestSQLErrorsCountedInAssessment(t *testing.T) {
 				Input:  "CHECKPOINT",
 				Output: "CHECKPOINT;\n-- CHECKPOINT\nVACUUM FULL;\n-- VACUUM\n",
 			},
+			{Kind: "sql", Input: "SELECT 1", ExitCode: 1},
 		},
 	}
-	got := Evaluate(b, 2)
-	if got.ErrorCount != 1 {
-		t.Errorf("sql ErrorCount = %d, want 1", got.ErrorCount)
+	got := Evaluate(b, 3)
+	if got.ErrorCount != 2 {
+		t.Errorf("sql ErrorCount = %d, want 2", got.ErrorCount)
 	}
 }
 
