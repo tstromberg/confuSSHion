@@ -3,7 +3,7 @@
 <header class="session-head">
   <h1>{{if $s.SessionTitle}}{{$s.SessionTitle}}{{else if and $s.User $s.Hostname}}{{$s.User}} @ {{$s.Hostname}}{{else}}Session{{end}}</h1>
   {{with .Source}}
-  {{if or $s.PersonalityName $s.RemoteIP .Client .Language .TimeZone}}
+  {{if or $s.PersonalityName $s.RemoteIP .Client .Language .TimeZone .Target .Platform .Protocol}}
   <dl class="session-source">
     {{if $s.PersonalityName}}<dt>Bot ID:</dt><dd><a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityName}}</a></dd>{{end}}
     {{if $s.RemoteIP}}<dt>IP address:</dt><dd>{{if .IPLookup}}<a href="{{.IPLookup}}" rel="noreferrer" title="Look up this IP address on VirusTotal">{{$s.RemoteIP}}</a>{{else}}{{$s.RemoteIP}}{{end}}</dd>{{end}}
@@ -11,6 +11,8 @@
     {{if .Language}}<dt title="From the Accept-Language request header">Language:</dt><dd>{{.Language}}</dd>{{end}}
     {{if .LocalTime}}<dt title="Session start in the client-reported time zone">Local time:</dt><dd><time datetime="{{.LocalDateTime}}">{{.LocalTime}}</time> <span class="muted">({{.TimeZone}})</span></dd>
     {{else if .TimeZone}}<dt>Time zone:</dt><dd>{{.TimeZone}}</dd>{{end}}
+    {{if or .Target .Platform}}<dt>Target:</dt><dd>{{if .Target}}<a href="{{hostURL $s.Sensor $s.Hostname $s.Env}}">{{.Target}}</a>{{if .Platform}} ({{.Platform}}){{end}}{{else}}{{.Platform}}{{end}}</dd>{{end}}
+    {{if .Protocol}}<dt>Protocol:</dt><dd>{{.Protocol}}</dd>{{end}}
   </dl>
   {{end}}
   {{end}}
@@ -108,7 +110,7 @@
   {{end}}
   {{if $browser}}
     </div>
-    <div class="nav-status" aria-hidden="true">Document: Done</div>
+    {{if ne $browser.Skin "firefox"}}<div class="nav-status" aria-hidden="true">Document: Done</div>{{end}}
   </section>
   {{end}}
 </div>
@@ -116,19 +118,19 @@
 {{if $s.SampleViews}}
 <section class="man">
   <h2>FILES</h2>
-  <div class="stack">
+  <ul class="session-files">
     {{range $s.SampleViews}}
-    <p>
-      {{if .Paths}}<b>{{cleanLine (join .Paths ", ")}}</b> {{end}}
-      <a href="/file/{{.SHA256}}">{{shortHash .SHA256}}</a>
-      {{template "verdict" .Outcome}}
-      <span class="muted">{{if .FileType}}{{cleanLine .FileType}} · {{end}}{{bytesFmt .Size}}{{if gt .TotalDrops 0}} · dropped {{.TotalDrops}}×{{end}} · <a href="https://sha256.is/{{.SHA256}}" rel="noopener noreferrer">sha256.is</a></span>
-      {{if .AtomdriftReason}}<br><span class="muted">{{cleanLine .AtomdriftReason}}</span>{{else if .SummaryTraits}}<br><span class="muted">{{range $i, $t := .SummaryTraits}}{{if $i}} · {{end}}<span class="verdict {{verdictClass $t.CritLabel}}">{{$t.CritLabel}}</span> {{if $t.Desc}}{{cleanLine $t.Desc}}{{else}}<code>{{cleanLine $t.ID}}</code>{{end}}{{end}}</span>{{end}}
+    <li>
+      <div class="session-file-name">
+        <a href="/file/{{.SHA256}}">{{if .Paths}}{{cleanLine (join .Paths ", ")}}{{else}}{{shortHash .SHA256}}{{end}}</a>
+        {{template "verdict" .Outcome}}
+      </div>
+      <div class="session-file-meta muted">{{if .Paths}}<code>{{shortHash .SHA256}}</code> · {{end}}{{if .FileType}}{{cleanLine .FileType}} · {{end}}{{bytesFmt .Size}}{{if gt .TotalDrops 0}} · dropped {{.TotalDrops}}×{{end}} · <a href="https://sha256.is/{{.SHA256}}" rel="noopener noreferrer">sha256.is</a></div>
       {{$others := otherHoneypots .HoneypotCounts $s.Hostname $s.Env}}
-      {{if $others}}<br><span class="muted">Also uploaded to {{range $i, $hp := $others}}{{if $i}}, {{end}}<a href="{{hostURL "" $hp.Hostname $hp.Env}}" title="{{$hp.OS}}">{{$hp.Hostname}}</a> ({{$hp.Count}}×){{end}}</span>{{end}}
-    </p>
+      {{if $others}}<div class="session-file-meta muted">Also uploaded to {{range $i, $hp := $others}}{{if $i}}, {{end}}<a href="{{hostURL "" $hp.Hostname $hp.Env}}" title="{{$hp.OS}}">{{$hp.Hostname}}</a> ({{$hp.Count}}×){{end}}</div>{{end}}
+    </li>
     {{end}}
-  </div>
+  </ul>
 </section>
 {{end}}
 

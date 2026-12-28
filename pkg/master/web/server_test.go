@@ -285,7 +285,6 @@ func TestMasterWebEndToEnd(t *testing.T) {
 		{"/s/" + resp.ID, "text/html", "apt-get update"},
 		{"/s/" + resp.ID, "text/html", "ELF 64-bit x86_64"},
 		{"/s/" + resp.ID, "text/html", "https://sha256.is/" + sampleSHA},
-		{"/s/" + resp.ID, "text/html", "Mirai variant"},
 		{"/s/" + resp.ID, "text/html", "dropped 1×"},
 		{"/s/" + resp.ID, "text/html", "credential tried"},
 		{"/s/" + resp.ID + ".txt", "text/plain", "ATOMDRIFT BOT BLOTTER"},
@@ -1033,7 +1032,7 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 		ConnectionID:  "http-abcdef123456",
 		Env:           "ubuntu-amd64",
 		Hostname:      "ml-node-01",
-		OS:            "Ubuntu 24.04.5 LTS",
+		OS:            "Ubuntu 24.04.5 LTS x86_64",
 		Arch:          "x86_64",
 		User:          "www-data",
 		AuthMethod:    "http/nextjs-action",
@@ -1077,6 +1076,8 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 		`href="https://www.virustotal.com/gui/ip-address/198.51.100.55"`,
 		"<dt>User-agent:</dt>",
 		"CustomProbe/9.1",
+		`<dt>Target:</dt><dd><a href="/host/ml-node-01/ubuntu-amd64">ml-node-01</a> (Ubuntu 24.04.5 LTS / x86_64)</dd>`,
+		"<dt>Protocol:</dt><dd>80/tcp (http)</dd>",
 		"<dd>fr-CA, fr;q=0.9</dd>",
 		`<time datetime="2026-12-05T11:00:00-05:00">2026-12-05 11:00:00 EST</time>`,
 		"<span class=\"http-method\">POST</span> <code>/</code>",
@@ -2005,13 +2006,18 @@ func TestSessionAndFileBeamlineDescriptionsAndHoneypots(t *testing.T) {
 
 	sessHTML := get("/s/" + sessID)
 	for _, want := range []string{
-		"Packed loader with encryption",
-		"Cited as malicious by one threat intelligence feed.",
+		`class="session-files"`,
+		`href="/file/` + shaReason + `"`,
 		"dropped 4×",
 		`Also uploaded to <a href="/host/p9-lpar01/aix73" title="IBM AIX 7.3">p9-lpar01</a> (2×), <a href="/host/pyongyang-srv01/redstar" title="Red Star OS 3.0 Server (Pyongyang) x86_64">pyongyang-srv01</a> (1×)`,
 	} {
 		if !strings.Contains(sessHTML, want) {
 			t.Errorf("GET /s/%s missing %q", sessID, want)
+		}
+	}
+	for _, unwanted := range []string{"Packed loader with encryption", "Cited as malicious by one threat intelligence feed."} {
+		if strings.Contains(sessHTML, unwanted) {
+			t.Errorf("GET /s/%s includes file analysis %q", sessID, unwanted)
 		}
 	}
 	if strings.Contains(sessHTML, "Also uploaded to") && strings.Contains(sessHTML, `Also uploaded to <a href="/host/kaesong-srv01`) {

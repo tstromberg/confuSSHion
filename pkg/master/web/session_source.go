@@ -1,6 +1,9 @@
 package web
 
 import (
+	"fmt"
+	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -9,12 +12,45 @@ import (
 
 type sessionSourceView struct {
 	IPLookup, Client, ClientLabel, Language, TimeZone, LocalTime, LocalDateTime string
+	Target, Platform, Protocol                                                  string
 }
 
 func sessionSource(sess *store.Session, headers []httpHeaderView) sessionSourceView {
 	source := sessionSourceView{ClientLabel: "Client"}
 	if addr, ok := parseIPString(sess.RemoteIP); ok {
 		source.IPLookup = "https://www.virustotal.com/gui/ip-address/" + addr.WithZone("").String()
+	}
+	source.Target = sanitizeOneLine(sess.Hostname, 0)
+	osName := sanitizeOneLine(sess.OS, 0)
+	arch := sanitizeOneLine(sess.Arch, 0)
+	// Some personas already include the architecture at the end of the OS name.
+	if arch != "" {
+		if name, ok := strings.CutSuffix(osName, " "+arch); ok {
+			osName = name
+		}
+	}
+	source.Platform = osName
+	if arch != "" && !strings.EqualFold(osName, arch) {
+		if osName == "" {
+			source.Platform = arch
+		} else {
+			source.Platform += " / " + arch
+		}
+	}
+	if auth := strings.TrimSpace(sess.AuthMethod); auth != "" {
+		source.Protocol = store.SessionProto(auth)
+		if scheme, _, _ := strings.Cut(strings.ToLower(auth), "/"); scheme == "http" || scheme == "https" {
+			source.Protocol = scheme
+		}
+	}
+	if _, rawPort, err := net.SplitHostPort(strings.TrimSpace(sess.LocalAddr)); err == nil {
+		if port, err := strconv.ParseUint(rawPort, 10, 16); err == nil && port != 0 {
+			listener := fmt.Sprintf("%d/tcp", port)
+			if source.Protocol != "" {
+				listener += " (" + source.Protocol + ")"
+			}
+			source.Protocol = listener
+		}
 	}
 	if sess.Redis != nil {
 		return source

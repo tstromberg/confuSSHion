@@ -399,6 +399,11 @@ a.humanoid-badge:hover::before { background: #fff; }
 .session-source dd { margin: 0; }
 .session-source a:hover { color: var(--accent); }
 .session-head + .transcript { margin-top: 12px; }
+.session-files { list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }
+.session-files li { padding: 6px 0; }
+.session-files li + li { border-top: 1px solid var(--rule); }
+.session-file-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-weight: 700; }
+.session-file-meta { margin-top: 2px; font-size: 12px; }
 .transcript { margin-top: 24px; }
 .toolbar { display: flex; justify-content: flex-end; gap: 16px; margin: 0 0 8px; font-size: 12px; }
 /* Browser chrome frames the entire recorded session in normal document flow. */
@@ -537,11 +542,45 @@ a.humanoid-badge:hover::before { background: #fff; }
 
 /* Tabbed browsers share the toolbar layout and use their own window treatments. */
 [data-browser="firefox"] {
-  --frame: #343044; --chrome: #eeeef3; --edge: #7d748a; --trim: #201a2f; --badge: #61436e;
+  --frame: #302b3f; --chrome: #f9f7fb; --edge: #827b91; --trim: #302b3f; --badge: #4c4560;
+  --field: #eae7f0;
   --chrome-font: system-ui, sans-serif;
-  border-radius: 8px 8px 0 0;
+  padding: 1px; box-shadow: none; border-radius: 9px 9px 0 0;
 }
-[data-browser="firefox"] .nav-tabs span { border-radius: 5px; margin-bottom: 4px; border: 0; }
+[data-browser="firefox"] .nav-title {
+  grid-area: 1 / 1 / 2 / -1; justify-self: end; align-self: center; z-index: 1;
+}
+[data-browser="firefox"] .nav-caption { display: none; }
+[data-browser="firefox"] .nav-controls i { background: transparent; box-shadow: none; color: #eae6f2; width: 17px; }
+[data-browser="firefox"] .nav-tabs {
+  grid-area: 1 / 1 / 2 / -1; display: flex; align-items: center; gap: 8px;
+  min-width: 0; padding: 5px 68px 5px 6px;
+}
+[data-browser="firefox"] .nav-tabs span {
+  position: relative; width: 34ch; padding: 6px 25px 6px 27px;
+  background: #e5dcee; border: 0; border-radius: 6px; font-weight: 500;
+}
+[data-browser="firefox"] .nav-tabs span::before {
+  content: ">_"; position: absolute; left: 7px; top: 7px; width: 15px; line-height: 14px; text-align: center;
+  color: #f7f3ff; background: #554268; border-radius: 3px; font: 10px/14px monospace;
+}
+[data-browser="firefox"] .nav-tabs span::after {
+  content: "×"; position: absolute; right: 8px; color: #4c4560;
+}
+[data-browser="firefox"] .nav-tabs::after { content: "+"; color: #f7f3ff; font-size: 17px; }
+[data-browser="firefox"] .nav-actions { padding: 6px 2px 6px 5px; }
+[data-browser="firefox"] .nav-actions span:nth-child(2) { opacity: .55; }
+[data-browser="firefox"] .nav-actions span:last-child { display: none; }
+[data-browser="firefox"] .nav-address { gap: 9px; min-width: 0; padding: 6px 9px 6px 4px; }
+[data-browser="firefox"] .nav-address code { border: 0; padding: 5px 8px; }
+[data-browser="firefox"] .nav-address code::before {
+  content: ""; display: inline-block; vertical-align: -2px; width: 10px; height: 12px; margin-right: 8px;
+  background: #67587e; clip-path: polygon(50% 0, 100% 16%, 88% 68%, 50% 100%, 12% 68%, 0 16%);
+}
+[data-browser="firefox"] .nav-address::after {
+  content: ""; flex: 0 0 13px; height: 10px;
+  background: repeating-linear-gradient(to bottom, #4c4560 0 1px, transparent 1px 4px);
+}
 [data-browser="edge"], [data-browser="chromium"], [data-browser="aqua"] {
   --frame: #dae5f4; --chrome: #f7f9fe; --edge: #8e9fb3; --trim: #dce9f7; --title-ink: #1d3045;
   --badge: #315879; --chrome-font: system-ui, sans-serif;
