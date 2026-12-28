@@ -113,7 +113,19 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	if err != nil {
 		return nil, fmt.Errorf("haiku: build base vfs: %w", err)
 	}
-	e.Base = base
+	e.Base = base.WithMountPermissions(map[string]bool{
+		"/boot/system":                   true,
+		"/boot/system/cache":             false,
+		"/boot/system/non-packaged":      false,
+		"/boot/system/packages":          false,
+		"/boot/system/settings":          false,
+		"/boot/system/var":               false,
+		"/boot/home/config":              true,
+		"/boot/home/config/non-packaged": false,
+		"/boot/home/config/packages":     false,
+		"/boot/home/config/settings":     false,
+		"/boot/home/config/var":          false,
+	})
 	return e, nil
 }
 

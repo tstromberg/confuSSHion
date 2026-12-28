@@ -794,30 +794,13 @@ func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.P
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
 		return e, nil
-	case "wolfi", "wolfi-base", "chainguard":
-		e, err := wolfi.New(nil, wolfi.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+	case "wolfi", "wolfi-base", "chainguard", "netlink-gpon", "netlink", "gpon", "hisilicon-dvr", "hisilicon", "hilinux", "hi3520d", "dvr":
+		p, err := buildTreePersona(canonicalPersona(dist), nil, onOutbound)
 		if err != nil {
-			return nil, fmt.Errorf("init wolfi persona: %w", err)
+			return nil, fmt.Errorf("init %s persona: %w", dist, err)
 		}
-		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
-		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
-		return e, nil
-	case "netlink-gpon", "netlink", "gpon":
-		e, err := netlinkgpon.New(nil, netlinkgpon.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
-		if err != nil {
-			return nil, fmt.Errorf("init netlink-gpon persona: %w", err)
-		}
-		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
-		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
-		return e, nil
-	case "hisilicon-dvr", "hisilicon", "hilinux", "hi3520d", "dvr":
-		e, err := hisilicon.New(nil, hisilicon.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
-		if err != nil {
-			return nil, fmt.Errorf("init hisilicon-dvr persona: %w", err)
-		}
-		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
-		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
-		return e, nil
+		log.Printf("Loaded %s synthetic persona", p.Info().OSDisplayName)
+		return p, nil
 	case "astra-linux", "astra", "astralinux", "smolensk", "russia", "ru":
 		e, err := astralinux.New(nil, astralinux.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
 		if err != nil {
@@ -875,8 +858,12 @@ func loadPersona(dist, baseMountsPath string) (env.Persona, func() error, error)
 	onOutbound := func(tool string, args []string) {
 		klog.Infof("blocked outbound %s %q", tool, args)
 	}
-	if p, err := loadSyntheticPersona(dist, onOutbound); p != nil || err != nil {
-		return p, nil, err
+	// These personas also accept an operator-supplied image.
+	useImage := baseMountsPath != "" && (dist == "netlink-gpon" || dist == "hisilicon-dvr" || dist == "wolfi")
+	if !useImage {
+		if p, err := loadSyntheticPersona(dist, onOutbound); p != nil || err != nil {
+			return p, nil, err
+		}
 	}
 	if baseMountsPath == "" {
 		return nil, nil, nil
@@ -898,6 +885,27 @@ func buildTreePersona(dist string, nodes map[string]*vfs.Node, onOutbound func(s
 	scpClient := xfer.NewClient(vfs.MaxBytes, 30*time.Second)
 	host, role := *hostnameFlag, *promptFlag
 	switch dist {
+	case "netlink-gpon":
+		e, err := netlinkgpon.New(nodes, netlinkgpon.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
+	case "hisilicon-dvr":
+		e, err := hisilicon.New(nodes, hisilicon.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
+	case "wolfi":
+		e, err := wolfi.New(nodes, wolfi.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
 	case "ubuntu-amd64", "ubuntu-gpu", "ubuntu":
 		e, err := ubuntuamd64.New(nodes, ubuntuamd64.Config{Hostname: host, RoleDescription: role})
 		if err != nil {

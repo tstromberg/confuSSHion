@@ -179,11 +179,12 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e.addRedis(nodes)
 	e.Users = parseUsers(nodes)
 
+	mountPermissions := e.seedReadOnlyReferenceMounts(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
 		return nil, fmt.Errorf("freebsdamd64: build base vfs: %w", err)
 	}
-	e.Base = base
+	e.Base = base.WithMountPermissions(mountPermissions)
 	return e, nil
 }
 

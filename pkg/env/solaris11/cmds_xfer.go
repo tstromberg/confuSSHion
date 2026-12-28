@@ -40,6 +40,8 @@ type TransferConfig struct {
 	LocalHosts []string
 	// BusyBoxWget formats wget diagnostics in BusyBox style rather than GNU wget.
 	BusyBoxWget bool
+	// WgetUsageBanner selects the classic BusyBox usage and transfer messages.
+	WgetUsageBanner string
 }
 
 // NewWgetCommand returns a shared wget command handler using cfg.
@@ -179,7 +181,9 @@ func runWget(ctx context.Context, proc *shell.Proc, cfg TransferConfig) int {
 	}
 	opts := parseWgetArgs(proc.Args[1:], cfg.WgetUA)
 	if len(opts.urls) == 0 {
-		if cfg.BusyBoxWget {
+		if cfg.WgetUsageBanner != "" {
+			proc.Errorf("%s\n\nUsage: wget [-csq] [-O FILE] [-Y on/off] [-P DIR] [-U AGENT] [-T SEC] URL...\n\nRetrieve files via HTTP or FTP\n", cfg.WgetUsageBanner)
+		} else if cfg.BusyBoxWget {
 			proc.Errorf("wget: missing URL\nUsage: wget [OPTION]... [URL]...")
 		} else {
 			proc.Errorf("wget: missing URL\nUsage: wget [OPTION]... [URL]...\n\nTry `wget --help' for more options.")
@@ -268,7 +272,7 @@ func wgetOne(ctx context.Context, proc *shell.Proc, cfg TransferConfig, opts wge
 		proc.Errorf("%s: %s", destName, vfsErrMsg(err))
 		return 3
 	}
-	if !opts.quiet {
+	if !opts.quiet && cfg.WgetUsageBanner == "" {
 		if cfg.BusyBoxWget {
 			proc.Errorf("saving to '%s'", destName)
 			proc.Errorf("'%s' saved", destName)

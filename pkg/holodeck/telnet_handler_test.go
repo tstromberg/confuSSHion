@@ -604,6 +604,86 @@ func TestTelnetHiSiliconDVRProbe(t *testing.T) {
 	}
 }
 
+func TestTelnetNetlinkBusyBoxPresentation(t *testing.T) {
+	persona, err := netlinkgpon.New(nil, netlinkgpon.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan *store.Session, 1)
+	h := New(Config{
+		Env: persona, AuthBehavior: AuthFirst,
+		OnSessionEnd: func(sess *store.Session) { ended <- sess },
+	})
+	srvConn, cliConn := newTelnetPipe("192.0.2.123")
+	mustCloseCloser(t, cliConn)
+	if err := cliConn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- h.HandleTelnetConn(t.Context(), srvConn) }()
+
+	readUntil(t, cliConn, "GPON-ONU login: ")
+	mustWriteStr(t, cliConn, "root\r\n")
+	readUntil(t, cliConn, "Password: ")
+	mustWriteStr(t, cliConn, "test\r\n")
+	const banner = "BusyBox v1.22.1 (2020-03-19 14:18:02 CST) built-in shell (ash)"
+	if got := readUntil(t, cliConn, "/root # "); !strings.Contains(got, banner) {
+		t.Errorf("login output = %q", got)
+	}
+	mustWriteStr(t, cliConn, "grep PPid /proc/$$/status\r\n")
+	if got := readUntil(t, cliConn, "/root # "); !strings.Contains(got, "PPid:\t265") {
+		t.Errorf("login shell parent = %q", got)
+	}
+	mustWriteStr(t, cliConn, "netstat -tlnp\r\n")
+	if got := readUntil(t, cliConn, "/root # "); !strings.Contains(got, "0.0.0.0:23") || !strings.Contains(got, "265/telnetd") {
+		t.Errorf("listeners = %q", got)
+	}
+	mustWriteStr(t, cliConn, "sh\r\n")
+	if got := readUntil(t, cliConn, "# "); !strings.Contains(got, banner) {
+		t.Errorf("interactive child output = %q", got)
+	}
+	mustWriteStr(t, cliConn, "top -b -n 1\r\n")
+	top := readUntil(t, cliConn, "# ")
+	var loginPID, childParent string
+	for line := range strings.SplitSeq(top, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 8 {
+			continue
+		}
+		switch fields[7] {
+		case "-sh":
+			if fields[1] == "265" {
+				loginPID = fields[0]
+			}
+		case "sh":
+			childParent = fields[1]
+		}
+	}
+	if loginPID == "" || childParent != loginPID {
+		t.Errorf("login and nested shells have inconsistent parents in top:\n%s", top)
+	}
+	mustWriteStr(t, cliConn, "busybox wget\r\n")
+	if got := readUntil(t, cliConn, "# "); !strings.Contains(got, "BusyBox v1.22.1") || !strings.Contains(got, "Usage: wget [-csq]") {
+		t.Errorf("wget usage = %q", got)
+	}
+	mustWriteStr(t, cliConn, "exit\r\n")
+	readUntil(t, cliConn, "/root # ")
+	mustWriteStr(t, cliConn, "exit\r\n")
+	if _, err := io.ReadAll(cliConn); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	sess := <-ended
+	for _, ev := range sess.Events {
+		if ev.Kind == "cmd" && ev.Input == "sh" && strings.Contains(ev.Output, banner) {
+			return
+		}
+	}
+	t.Error("interactive ash banner missing from recorded command output")
+}
+
 func TestTelnetRecordsBannerRequestRecord(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, "")

@@ -21,7 +21,7 @@ import (
 // CshSh is tcsh, /bin/csh and /bin/tcsh on FreeBSD and DragonFly, as a
 // program.
 func CshSh(ctx context.Context, p *Proc) int {
-	return runSubShell(ctx, p, DialectCsh)
+	return runSubShell(ctx, p, DialectCsh, "")
 }
 
 // cshNotBuiltin are Bourne words tcsh has no command for.

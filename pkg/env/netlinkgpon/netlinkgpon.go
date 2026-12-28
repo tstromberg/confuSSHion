@@ -29,6 +29,12 @@ const (
 	// DefaultSSHBanner is the stock Dropbear SSH banner on Realtek/V-SOL GPON firmware.
 	DefaultSSHBanner = "SSH-2.0-dropbear_2016.74"
 
+	busyboxBuildDate = "2020-03-19 14:18:02 CST"
+	ashBanner        = "\n\nBusyBox v" + busyboxVersion + " (" + busyboxBuildDate + ") built-in shell (ash)\n" +
+		"Enter 'help' for a list of built-in commands.\n\n"
+	dropbearPID = 248
+	telnetdPID  = 265
+
 	defaultHostname = "GPON-ONU"
 	defaultIPv4     = "192.168.1.1"
 	defaultWANIPv4  = "10.64.12.8"
@@ -59,7 +65,7 @@ var (
 	}
 
 	netlinkSbinApplets = []string{
-		"init", "syslogd", "ifconfig", "route", "iptables", "reboot", "halt", "poweroff", "sysctl",
+		"init", "syslogd", "ifconfig", "route", "iptables", "reboot", "halt", "poweroff", "sysctl", "telnetd",
 	}
 )
 
@@ -115,7 +121,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	if err != nil {
 		return nil, fmt.Errorf("netlink-gpon: build base vfs: %w", err)
 	}
-	e.Base = base
+	e.Base = base.WithMountPermissions(linuxfs.MountPermissions(mounts))
 	return e, nil
 }
 
@@ -129,12 +135,13 @@ func (e *Env) Info() env.Info {
 		IPv4:          e.Config.IPv4,
 		Arch:          "mips",
 		SSHBanner:     DefaultSSHBanner,
-		MOTD:          "\nBusyBox v1.22.1 (2020-03-19 14:18:02 CST) built-in shell (ash)\nEnter 'help' for a list of built-in commands.\n\n",
+		MOTD:          strings.TrimPrefix(ashBanner, "\n"),
 		Telnet: &env.TelnetConfig{
 			Banner:         "\r\n",
 			LoginPrompt:    e.Config.Hostname + " login: ",
 			PasswordPrompt: "Password: ",
 			FailMessage:    "Login incorrect\r\n",
+			ShellParentPID: telnetdPID,
 		},
 	}
 }
@@ -210,6 +217,12 @@ func (e *Env) LLMPromptHeader(user, cwd string) string {
 		hardwareModel, kernelRelease, e.Config.Hostname, e.Config.IPv4, user, cwd,
 	)
 }
+
+const mounts = "rootfs / rootfs rw 0 0\n" +
+	"/dev/root / squashfs ro,relatime 0 0\n" +
+	"proc /proc proc rw,relatime 0 0\n" +
+	"tmpfs /tmp tmpfs rw,nosuid,nodev 0 0\n" +
+	"/dev/mtdblock4 /var/config jffs2 rw,relatime 0 0\n"
 
 func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	bootNow := e.BootTime.Add(3 * time.Minute)
@@ -293,17 +306,15 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"mtd2: 00200000 00010000 \"linux\"\n"+
 			"mtd3: 005a0000 00010000 \"rootfs\"\n"+
 			"mtd4: 00040000 00010000 \"config\"\n", 0o444, bootNow)
-	putFile("/proc/mounts",
-		"rootfs / rootfs rw 0 0\n"+
-			"/dev/root / squashfs ro,relatime 0 0\n"+
-			"proc /proc proc rw,relatime 0 0\n"+
-			"tmpfs /tmp tmpfs rw,nosuid,nodev 0 0\n"+
-			"/dev/mtdblock4 /var/config jffs2 rw,relatime 0 0\n", 0o444, bootNow)
+	putFile("/proc/mounts", mounts, 0o444, bootNow)
 
-	// Authentic 32-bit big-endian MIPS ELF stub for BusyBox & router binaries.
+	// Use image files when supplied and provide ELF metadata in synthetic mode.
 	mipsELF := busybox.ELFHeader(elf.ELFCLASS32, elf.ELFDATA2MSB, elf.EM_MIPS)
 
 	putExec := func(p string, sz int64) {
+		if nodes[p] != nil {
+			return
+		}
 		nodes[p] = &vfs.Node{
 			Mode:   0o755,
 			Owner:  "root",
@@ -340,7 +351,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		SelfCmdline:   "-sh\x00",
 		SelfExe:       "/bin/busybox",
 		SelfPID:       1200,
-		SelfPPID:      248,
+		SelfPPID:      dropbearPID,
 		LibcPath:      "/lib/libuClibc-0.9.33.2.so",
 		Bits:          32,
 		DmesgRestrict: "0",
@@ -370,8 +381,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		},
 		ListenTCP: []linuxfs.ListenSocket{
 			{Port: 22, UID: 0},
+			{Port: 23, UID: 0},
 			{Port: 53, UID: 0},
 			{Port: 80, UID: 0},
+		},
+		Procs: []linuxfs.ProcEntry{
+			{PID: dropbearPID, PPID: 1, Comm: "dropbear", Cmdline: "/usr/sbin/dropbear\x00-p\x0022\x00", Exe: "/usr/sbin/dropbear"},
+			{PID: telnetdPID, PPID: 1, Comm: "telnetd", Cmdline: "/sbin/telnetd\x00", Exe: "/bin/busybox"},
 		},
 		BlockDevices: []linuxfs.BlockDevice{
 			{Name: "mtdblock0", Size: 512, Rotational: 0},
@@ -392,7 +408,7 @@ func (e *Env) busyboxConfig() *busybox.Config {
 	applets = append(applets, netlinkSbinApplets...)
 	return &busybox.Config{
 		Version:       busyboxVersion,
-		BuildDate:     "2020-03-19 14:18:02 CST",
+		BuildDate:     busyboxBuildDate,
 		Hostname:      e.Config.Hostname,
 		KernelRelease: kernelRelease,
 		KernelVersion: kernelVersion,
@@ -404,7 +420,8 @@ func (e *Env) busyboxConfig() *busybox.Config {
 		BootTime:      e.BootTime,
 		Load:          [3]float64{0.08, 0.05, 0.02},
 		ShellName:     "sh",
-		ShellPPID:     248,
+		AshBanner:     ashBanner,
+		ShellPPID:     dropbearPID,
 		TopAllProcs:   true,
 		Mem: busybox.Memory{
 			TotalKB:   memTotalKB,
@@ -419,7 +436,8 @@ func (e *Env) busyboxConfig() *busybox.Config {
 			{PID: 108, PPID: 1, User: "root", VSZ: 1384, Stat: "S", Cmd: "syslogd", Args: "/sbin/syslogd -n"},
 			{PID: 142, PPID: 1, User: "root", VSZ: 4812, Stat: "S", Cmd: "omci_app", Args: "/bin/omci_app"},
 			{PID: 214, PPID: 1, User: "root", VSZ: 3620, Stat: "S", Cmd: "boa", Args: "/bin/boa"},
-			{PID: 248, PPID: 1, User: "root", VSZ: 1520, Stat: "S", Cmd: "dropbear", Args: "/usr/sbin/dropbear -p 22"},
+			{PID: dropbearPID, PPID: 1, User: "root", VSZ: 1520, Stat: "S", Cmd: "dropbear", Args: "/usr/sbin/dropbear -p 22"},
+			{PID: telnetdPID, PPID: 1, User: "root", VSZ: 1440, Stat: "S", Cmd: "telnetd", Args: "/sbin/telnetd"},
 			{PID: 310, PPID: 1, User: "root", VSZ: 1368, Stat: "S", Cmd: "dnsmasq", Args: "/bin/dnsmasq"},
 		},
 		LookupUser:      e.LookupPersonaUser,
@@ -561,11 +579,10 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {
-	p.Printf("rootfs on / type rootfs (rw)\n")
-	p.Printf("/dev/root on / type squashfs (ro,relatime)\n")
-	p.Printf("proc on /proc type proc (rw,relatime)\n")
-	p.Printf("tmpfs on /tmp type tmpfs (rw,nosuid,nodev)\n")
-	p.Printf("/dev/mtdblock4 on /var/config type jffs2 (rw,relatime)\n")
+	for line := range strings.SplitSeq(strings.TrimSpace(mounts), "\n") {
+		fields := strings.Fields(line)
+		p.Printf("%s on %s type %s (%s)\n", fields[0], fields[1], fields[2], fields[3])
+	}
 	return 0
 }
 
@@ -595,7 +612,8 @@ func (*Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (servers and established)\n")
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
 	p.Printf("tcp        0      0 0.0.0.0:80              0.0.0.0:*               LISTEN      214/boa\n")
-	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      248/dropbear\n")
+	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      %d/dropbear\n", dropbearPID)
+	p.Printf("tcp        0      0 0.0.0.0:23              0.0.0.0:*               LISTEN      %d/telnetd\n", telnetdPID)
 	p.Printf("tcp        0      0 0.0.0.0:53              0.0.0.0:*               LISTEN      310/dnsmasq\n")
 	p.Printf("udp        0      0 0.0.0.0:53              0.0.0.0:*                           310/dnsmasq\n")
 	return 0

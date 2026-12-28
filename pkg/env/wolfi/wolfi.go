@@ -94,7 +94,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	if err != nil {
 		return nil, fmt.Errorf("wolfi: build base vfs: %w", err)
 	}
-	e.Base = base
+	e.Base = base.WithMountPermissions(linuxfs.MountPermissions(mounts()))
 	return e, nil
 }
 
@@ -238,7 +238,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: []byte(body), Size: int64(len(body))}
 	}
 	putLink := func(p, target string) {
-		nodes[p] = &vfs.Node{Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", MTime: now, Target: target, Size: int64(len(target))}
+		if nodes[p] == nil {
+			nodes[p] = &vfs.Node{Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", MTime: now, Target: target, Size: int64(len(target))}
+		}
 	}
 
 	for _, d := range []string{
@@ -381,6 +383,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 
 	x86 := busybox.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.EM_X86_64)
 	putExec := func(p string, size int64) {
+		if nodes[p] != nil {
+			return
+		}
 		nodes[p] = &vfs.Node{
 			Mode: 0o755, Owner: "root", Group: "root", MTime: now,
 			Source: &busybox.PaddedReader{Header: x86, Size: size}, Size: size,

@@ -1724,17 +1724,17 @@ func (s *Shell) file(p string) (string, error) {
 
 // Bash is /usr/bin/bash as a program.
 func Bash(ctx context.Context, p *Proc) int {
-	return runSubShell(ctx, p, DialectBash)
+	return runSubShell(ctx, p, DialectBash, "")
 }
 
 // Sh is /usr/bin/sh (ksh93 on Solaris 11.2) as a program.
 func Sh(ctx context.Context, p *Proc) int {
-	return runSubShell(ctx, p, DialectKsh)
+	return runSubShell(ctx, p, DialectKsh, "")
 }
 
 // POSIXSh is BSD /bin/sh (or OpenBSD /bin/ksh) as a program.
 func POSIXSh(ctx context.Context, p *Proc) int {
-	return runSubShell(ctx, p, DialectPOSIX)
+	return runSubShell(ctx, p, DialectPOSIX, "")
 }
 
 // isDirText is how the shell reports running a directory: bash before 5.3
@@ -1779,18 +1779,25 @@ func (s *Shell) programPath(name string) string {
 // DashSh is the Debian Almquist shell, /bin/sh on Debian and Ubuntu, as a
 // program.
 func DashSh(ctx context.Context, p *Proc) int {
-	return runSubShell(ctx, p, DialectDash)
+	return runSubShell(ctx, p, DialectDash, "")
 }
 
 // AshSh is the FreeBSD Almquist shell, /bin/sh on FreeBSD and DragonFly, as
 // a program.
 func AshSh(ctx context.Context, p *Proc) int {
-	return runSubShell(ctx, p, DialectAsh)
+	return runSubShell(ctx, p, DialectAsh, "")
 }
 
 // BusyBoxSh is BusyBox ash/sh as a program.
 func BusyBoxSh(ctx context.Context, p *Proc) int {
-	return runSubShell(ctx, p, DialectBusyBox)
+	return runSubShell(ctx, p, DialectBusyBox, "")
+}
+
+// BusyBoxShWithBanner starts ash from a build that announces interactive shells.
+func BusyBoxShWithBanner(banner string) Command {
+	return func(ctx context.Context, p *Proc) int {
+		return runSubShell(ctx, p, DialectBusyBox, banner)
+	}
 }
 
 func hasBusyBox(fsys *vfs.FS) bool {

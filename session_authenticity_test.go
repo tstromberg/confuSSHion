@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io/fs"
 	"strings"
 	"testing"
@@ -35,6 +36,56 @@ type stubTTY struct{}
 func (stubTTY) ReadLine() (string, error)             { return "", nil }
 func (stubTTY) ReadPassword(_ string) (string, error) { return "", nil }
 func (stubTTY) SetPrompt(_ string)                    {}
+
+func TestPersonaMountWritePermissions(t *testing.T) {
+	cases := []struct {
+		dist, user, path string
+		want             error
+	}{
+		{"netlink-gpon", "root", "/etc/.probe", vfs.ErrReadOnly},
+		{"netlink-gpon", "nobody", "/usr/.probe", vfs.ErrReadOnly},
+		{"netlink-gpon", "root", "/tmp/.probe", nil},
+		{"netlink-gpon", "nobody", "/tmp/.probe", nil},
+		{"netlink-gpon", "root", "/var/config/.probe", nil},
+		{"netlink-gpon", "nobody", "/var/config/.probe", vfs.ErrPerm},
+		{"netlink-gpon", "root", "/var/tmp/.probe", vfs.ErrNotExist},
+		{"netlink-gpon", "root", "/dev/null", nil},
+		{"hisilicon-dvr", "root", "/etc/.probe", vfs.ErrReadOnly},
+		{"hisilicon-dvr", "root", "/tmp/.probe", nil},
+		{"openwrt", "root", "/rom/.probe", vfs.ErrReadOnly},
+		{"openwrt", "root", "/etc/.probe", nil},
+		{"nixos", "root", "/nix/store/.probe", vfs.ErrReadOnly},
+		{"nixos", "root", "/nix/var/.probe", nil},
+		{"wolfi", "root", "/sys/.probe", vfs.ErrReadOnly},
+		{"wolfi", "root", "/run/secrets/kubernetes.io/serviceaccount/.probe", vfs.ErrReadOnly},
+		{"wolfi", "root", "/run/.probe", nil},
+		{"haiku", "root", "/bin/.probe", vfs.ErrReadOnly},
+		{"haiku", "root", "/boot/home/config/lib/.probe", vfs.ErrReadOnly},
+		{"haiku", "root", "/etc/.probe", nil},
+		{"haiku", "root", "/tmp/.probe", nil},
+		{"macos", "root", "/.probe", vfs.ErrReadOnly},
+		{"macos", "root", "/usr/bin/.probe", vfs.ErrReadOnly},
+		{"macos", "root", "/tmp/.probe", nil},
+		{"macos", "root", "/System/Volumes/Data/Users/Shared/.probe", nil},
+		{"freebsd-amd64", "root", "/usr/local/bastille/jails/bots/root/.bastille/.probe", vfs.ErrReadOnly},
+		{"freebsd-amd64", "root", "/usr/local/bastille/jails/bots/root/.probe", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.dist+"/"+tc.user+tc.path, func(t *testing.T) {
+			p, err := loadSyntheticPersona(tc.dist, nil)
+			if err == nil && p == nil {
+				p, err = buildTreePersona(tc.dist, nil, nil)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			fsys := &vfs.FS{Base: p.Info().Base, Over: vfs.NewOverlay(nil), User: tc.user, Group: tc.user}
+			if got := fsys.WriteFile(tc.path, []byte("probe"), 0o644, false); !errors.Is(got, tc.want) {
+				t.Errorf("write = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
 
 // TestSessionAuthenticityScenario replays the interactive inspection sequence
 // (w, ps x, ps aux, entry-aware shared-port daemon visibility, sleep infinity

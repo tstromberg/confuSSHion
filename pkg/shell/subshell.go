@@ -12,7 +12,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
-func runSubShell(ctx context.Context, proc *Proc, dialect Dialect) int {
+func runSubShell(ctx context.Context, proc *Proc, dialect Dialect, banner string) int {
 	if proc.Sh.depth >= maxDepth {
 		proc.Errorf("%s: maximum recursion depth exceeded", path.Base(proc.Args[0]))
 		return 1
@@ -107,6 +107,9 @@ func runSubShell(ctx context.Context, proc *Proc, dialect Dialect) int {
 		child.Params = slices.Clone(args)
 		child.script = true
 	case proc.Terminal() && proc.Stdin == proc.Sh.Stdin:
+		if banner != "" {
+			proc.Printf("%s", banner)
+		}
 		if proc.Sh.flushCommand != nil {
 			proc.Sh.flushCommand()
 		}

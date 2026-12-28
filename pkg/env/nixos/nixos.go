@@ -20,6 +20,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/redis"
@@ -254,7 +255,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	if err != nil {
 		return nil, fmt.Errorf("nixos: build base vfs: %w", err)
 	}
-	envInst.Base = base
+	envInst.Base = base.WithMountPermissions(linuxfs.MountPermissions(nixosProcMounts()))
 	return envInst, nil
 }
 

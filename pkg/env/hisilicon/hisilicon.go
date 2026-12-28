@@ -394,9 +394,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"  PoolId  PhysAddr    BlkSz    BlkCnt   Free   MinFree\n"+
 			"       0  0x84000000  1555200        16      5         3\n", 0o444, bootNow)
 
-	// Authentic 32-bit little-endian ARM ELF stubs for BusyBox and DVR daemons.
+	// Use image files when supplied and provide ELF metadata in synthetic mode.
 	armELF := busybox.ELFHeader(elf.ELFCLASS32, elf.ELFDATA2LSB, elf.EM_ARM)
 	putExec := func(p string, sz int64) {
+		if nodes[p] != nil {
+			return
+		}
 		nodes[p] = &vfs.Node{
 			Mode:   0o755,
 			Owner:  "root",

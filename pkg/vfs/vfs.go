@@ -216,6 +216,7 @@ type Overlay struct {
 	nodes            map[string]*Node // a nil node marks a deleted base path
 	sourceURLs       map[string]string
 	meta             map[string]string
+	stockExecutables []stockExecutable
 	onWrite          func(p string, data []byte, appended bool)
 	onRead           func(p string, data []byte)
 	onChange         func(p string, n *Node, removed bool)
@@ -415,6 +416,8 @@ type FS struct {
 	// ShellPID, when > 0, lets Linux /proc/self (outside an external command)
 	// and /proc/<ShellPID> resolve to the shell's own procfs identity.
 	ShellPID int
+	// ShellParentPID overrides the base image's procfs parent for a login shell.
+	ShellParentPID int
 	// ShellEnviron stores the shell's initial NUL-delimited environment.
 	ShellEnviron string
 	// SkipSampleHooks suppresses overlay onRead/onWrite sample capture hooks
@@ -434,7 +437,7 @@ func (f *FS) readOnly(rp string) bool {
 	var length int
 	var readOnly bool
 	for mount, ro := range f.Base.mounts {
-		if len(mount) > length && (rp == mount || strings.HasPrefix(rp, mount+"/")) {
+		if len(mount) > length && (mount == "/" || rp == mount || strings.HasPrefix(rp, mount+"/")) {
 			length, readOnly = len(mount), ro
 		}
 	}
@@ -618,6 +621,8 @@ type readResult struct {
 	data        []byte
 	fromOverlay bool
 	internal    bool
+	stock       bool
+	executable  bool
 }
 
 // ReadFile returns the content of the file at p. The caller must not modify it.
@@ -630,6 +635,9 @@ func (f *FS) ReadFile(p string) ([]byte, error) {
 // callers such as web handlers cannot trigger oversized allocations.
 func (f *FS) ReadFileLimit(p string, maxBytes int64) ([]byte, error) {
 	res, err := f.readFile(p, maxBytes)
+	if err == nil && res.stock && !f.SkipSampleHooks {
+		f.Over.rememberStockExecutable(res.data, res.executable)
+	}
 	hook := res.onRead
 	if f.OnSampleRead != nil {
 		hook = f.OnSampleRead
@@ -664,7 +672,11 @@ func (f *FS) readFile(p string, maxBytes int64) (readResult, error) {
 		return readResult{path: rp, data: data}, err
 	}
 	data, err := f.contentLimit(n, maxBytes)
-	return readResult{path: rp, data: data, fromOverlay: inOver, internal: n.Internal, onRead: f.Over.onRead}, nil
+	stock := !inOver && n.Mode.IsRegular() && n.Gen == nil && n.GenMeta == nil && int64(len(data)) == n.Size
+	return readResult{
+		path: rp, data: data, fromOverlay: inOver, internal: n.Internal, onRead: f.Over.onRead,
+		stock: stock, executable: n.Mode.Perm()&0o111 != 0,
+	}, err
 }
 
 // ReadDir returns the sorted names in the directory at p.

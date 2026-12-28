@@ -38,6 +38,7 @@ type TelnetConfig struct {
 	PasswordPrompt string // e.g. "Password: ", "%s's Password: " (formatted with user if %s present)
 	FailMessage    string // e.g. "Login incorrect\r\n", "User authorization failure\r\n"
 	MaxAttempts    int    // Max login attempts per TCP connection (0 defaults to 3)
+	ShellParentPID int    // Optional daemon PID used by the login shell's procfs view
 }
 
 // Info holds immutable identity metadata and base filesystem for an OS persona.

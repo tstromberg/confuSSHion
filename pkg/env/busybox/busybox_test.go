@@ -6,6 +6,7 @@ import (
 	"debug/elf"
 	"io"
 	"io/fs"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 type nopTTY struct{}
@@ -173,5 +175,37 @@ func TestTopVSZ(t *testing.T) {
 		if got := topVSZ(kb); got != want {
 			t.Errorf("topVSZ(%d) = %q, want %q", kb, got, want)
 		}
+	}
+}
+
+type textSite struct{}
+
+func (textSite) Respond(*http.Request, []byte, webapp.Runner) webapp.Response {
+	return webapp.Response{Status: http.StatusOK, Body: []byte("fixture\n")}
+}
+
+func TestBusyBox122WgetDownloadOutput(t *testing.T) {
+	base, err := vfs.NewBase(map[string]*vfs.Node{
+		"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	sh := shell.New(fsys, 500, "/", nil)
+	cfg := &Config{
+		Version: "1.22.1", BuildDate: "2020-03-19 14:18:02 CST",
+		Sites: []webapp.Site{{Port: 80, App: textSite{}}},
+	}
+	var out, stderr bytes.Buffer
+	wget := BaseCommands(cfg)["/bin/wget"]
+	code := wget(t.Context(), &shell.Proc{
+		Sh: sh, Stdout: &out, Stderr: &stderr, Args: []string{"wget", "http://localhost/readme.txt"},
+	})
+	if code != 0 || out.Len() != 0 || stderr.String() != "Connecting to localhost (127.0.0.1:80)\n" {
+		t.Errorf("wget => code=%d stdout=%q stderr=%q", code, out.String(), stderr.String())
+	}
+	if data, err := fsys.ReadFile("/readme.txt"); err != nil || string(data) != "fixture\n" {
+		t.Errorf("download = %q, %v", data, err)
 	}
 }

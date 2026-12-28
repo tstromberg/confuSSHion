@@ -1,13 +1,66 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
 	"maps"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	gossh "golang.org/x/crypto/ssh"
 )
+
+func TestRouterAndWolfiUseSuppliedBaseImages(t *testing.T) {
+	dir := t.TempDir()
+	var image bytes.Buffer
+	writer := tar.NewWriter(&image)
+	binary := []byte("\x7fELF firmware test marker")
+	for _, name := range []string{"bin/busybox", "usr/bin/busybox"} {
+		if err := writer.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(binary))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write(binary); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rootfs.tar"), image.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	table := filepath.Join(dir, "base.mounts")
+	if err := os.WriteFile(table, []byte("rootfs.tar / /\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ dist, path string }{
+		{"netlink-gpon", "/bin/busybox"},
+		{"hisilicon-dvr", "/bin/busybox"},
+		{"wolfi", "/usr/bin/busybox"},
+	} {
+		t.Run(tc.dist, func(t *testing.T) {
+			persona, closeImage, err := loadPersona(tc.dist, table)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if closeImage == nil {
+				t.Fatal("supplied base image was ignored")
+			}
+			t.Cleanup(func() {
+				if err := closeImage(); err != nil {
+					t.Error(err)
+				}
+			})
+			fsys := &vfs.FS{Base: persona.Info().Base, Over: vfs.NewOverlay(nil), User: "root"}
+			got, err := fsys.ReadFile(tc.path)
+			if err != nil || !bytes.Equal(got, binary) {
+				t.Fatalf("read %s = %d bytes, %v", tc.path, len(got), err)
+			}
+		})
+	}
+}
 
 func TestLoadOrCreateHostKey(t *testing.T) {
 	keyPath := filepath.Join(t.TempDir(), "ssh_host_rsa_key")

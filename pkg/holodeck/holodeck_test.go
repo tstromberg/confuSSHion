@@ -18,6 +18,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
 	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
+	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
@@ -45,6 +46,43 @@ func TestHostIP(t *testing.T) {
 		if got := hostIP(tt.in); got != tt.want {
 			t.Errorf("hostIP(%q) = %q, want %q", tt.in, got, tt.want)
 		}
+	}
+}
+
+func TestStockExecutableCopyIsNotCaptured(t *testing.T) {
+	persona, err := netlinkgpon.New(nil, netlinkgpon.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	var captures []string
+	h := New(Config{
+		Env: persona,
+		OnSample: func(p, _ string, _, _ []byte) {
+			captures = append(captures, p)
+		},
+	})
+	sess := &store.Session{SID: "stock-copy", RemoteIP: "192.0.2.123"}
+	fsys := &vfs.FS{Base: persona.Base, Over: h.overlayFor(ctx, sess.RemoteIP), User: "root", Group: "root"}
+	h.bindSessionSampleHooks(ctx, fsys, sess)
+	sh := shell.New(fsys, 1200, "/tmp", persona.InitialEnv("root"))
+	sh.Cmds = persona.Commands()
+	cmd := "cat /bin/busybox > /tmp/copy"
+	h.setActiveCmd(sess.SID, cmd)
+	if status := sh.RunCommand(ctx, cmd); status != 0 {
+		t.Fatalf("copy command status = %d", status)
+	}
+	stock, err := fsys.ReadFile("/tmp/copy")
+	if err != nil || len(stock) == 0 || len(captures) != 0 {
+		t.Fatalf("read copied data = %d bytes, error = %v, captures = %v", len(stock), err, captures)
+	}
+	changed := bytes.Clone(stock)
+	changed[len(changed)-1] ^= 1
+	if err := fsys.WriteFile("/tmp/changed", changed, 0o644, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(captures) != 1 || captures[0] != "/tmp/changed" {
+		t.Fatalf("captures = %v, want /tmp/changed", captures)
 	}
 }
 

@@ -407,10 +407,11 @@ func (h *Holodeck) runTelnetSession(
 	usr, known := curEnv.LookupPersonaUser(user)
 	usr, home := ensureSessionAccount(curBase, overlay, curEnv, usr, known)
 	fsys := &vfs.FS{
-		Base:  curBase,
-		Over:  overlay,
-		User:  usr.Name,
-		Group: usr.Group,
+		Base:           curBase,
+		Over:           overlay,
+		User:           usr.Name,
+		Group:          usr.Group,
+		ShellParentPID: curEnv.Info().Telnet.ShellParentPID,
 	}
 	h.bindSessionSampleHooks(ctx, fsys, sess)
 	transfers := newTransferCollector(fsys)

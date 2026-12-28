@@ -191,9 +191,9 @@ func (f *FS) shellProcNode(fullPath, seg string, pid int, rest string, hasRest b
 	case "environ":
 		return procEnvironFile(base, owner, group, f.ShellEnviron)
 	case "status":
-		return cloneProcFile(base, owner, group, patchProcStatus(base.Data, "", pid, 0))
+		return cloneProcFile(base, owner, group, patchProcStatus(base.Data, "", pid, f.ShellParentPID))
 	case "stat":
-		return cloneProcFile(base, owner, group, patchProcStat(base.Data, "", pid, 0))
+		return cloneProcFile(base, owner, group, patchProcStat(base.Data, "", pid, f.ShellParentPID))
 	default:
 		return base
 	}

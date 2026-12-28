@@ -596,7 +596,7 @@ func (ss *ServiceSession) ReadFile(ctx context.Context, vfsPath, cmd string) ([]
 	act := activeCmd{sid: ss.sess.SID, cmd: cmd}
 	bg := context.WithoutCancel(ctx)
 	fsys.OnSampleRead = func(p string, data []byte) {
-		ss.h.finishAppendRead(bg, ss.remoteIP, p, data, act)
+		ss.h.finishAppendRead(bg, ss.remoteIP, overlay, p, data, act)
 	}
 	return fsys.ReadFile(path.Clean("/" + vfsPath))
 }

@@ -96,7 +96,7 @@ func TestSessionAudit8faaa3ce32e1(t *testing.T) {
 	})
 
 	// Provision non-root user "marketing" the same way holodeck does.
-	rootFS := &vfs.FS{Base: e.Base, Over: ov, User: "root", Group: "root"}
+	rootFS := &vfs.FS{Base: e.Base, Over: ov, User: "root", Group: "root", System: true}
 	if err := rootFS.Mkdir("/home/marketing", 0o750); err != nil {
 		t.Fatalf("mkdir /home/marketing: %v", err)
 	}
@@ -142,9 +142,9 @@ func TestSessionAudit8faaa3ce32e1(t *testing.T) {
 		t.Errorf("cmd 1 => code=%d out=%q err=%q", code, out, errOut)
 	}
 
-	// 2. Plant authorized_keys.
+	// 2. The generated home directory is on the read-only root filesystem.
 	code, out, errOut = run(`cd ~ && rm -rf .ssh && mkdir .ssh && echo "ssh-rsa AAAAB3NzaC1yc2EAAAABJQAAAQEAtest mdrfckr">>.ssh/authorized_keys && chmod -R go= ~/.ssh && cd ~`)
-	if code != 0 || out != "" || errOut != "" {
+	if code != 2 || out != "" || !strings.Contains(errOut, "Read-only file system") {
 		t.Errorf("cmd 2 => code=%d out=%q err=%q", code, out, errOut)
 	}
 
@@ -163,19 +163,20 @@ func TestSessionAudit8faaa3ce32e1(t *testing.T) {
 		t.Errorf("cmd 6 => code=%d out=%q err=%q", code, out, errOut)
 	}
 
-	// 4. BusyBox passwd writes prompts & confirmation to stdout (consumed by
-	// broken/missing |bash), and updates the password with caller=marketing.
+	// 4. BusyBox passwd prints errors for the read-only password database.
+	// The missing bash command still determines the pipeline's exit status.
 	code, out, errOut = run(`echo -e "123456\nV7MrPRz5w4Vs\nV7MrPRz5w4Vs"|passwd|bash`)
-	if code != 127 || out != "" || errOut != "sh: bash: not found\n" {
-		t.Errorf("cmd 4 => code=%d out=%q err=%q, want 127 + only bash not found on stderr", code, out, errOut)
+	if code != 127 || out != "" || !strings.Contains(errOut, "sh: bash: not found\n") ||
+		!strings.Contains(errOut, "Read-only file system") {
+		t.Errorf("cmd 4 => code=%d out=%q err=%q, want 127 and errors for bash and read-only passwd", code, out, errOut)
 	}
-	if changedUser != "marketing" || changedPass != "V7MrPRz5w4Vs" {
-		t.Errorf("cmd 4 password hook = (%q, %q), want (marketing, V7MrPRz5w4Vs)", changedUser, changedPass)
+	if changedUser != "" || changedPass != "" {
+		t.Errorf("cmd 4 unexpectedly notified the password change hook")
 	}
-	// Direct piped passwd (without |bash) prints "changed by marketing", never "changed by root".
+	// Direct piped passwd exits with the password database write error.
 	code, out, errOut = run(`echo -e "123456\nNewPass2026\nNewPass2026"|passwd`)
-	if code != 0 || errOut != "" || !strings.Contains(out, "Changing password for marketing\n") ||
-		!strings.Contains(out, "Password for marketing changed by marketing\n") {
+	if code != 1 || !strings.Contains(errOut, "Read-only file system") ||
+		!strings.Contains(out, "Changing password for marketing\n") {
 		t.Errorf("direct passwd => code=%d out=%q err=%q", code, out, errOut)
 	}
 
@@ -245,12 +246,12 @@ func TestSessionAudit8faaa3ce32e1(t *testing.T) {
 		}
 	}
 
-	// 13. top must display all 8 processes (6 daemons + forked dropbear + exec-replaced top)
-	// with 8-char truncated USER column ("marketin") matching 1/8 1201.
+	// 13. top includes the running daemons, the login process, and itself.
+	// Its user column truncates the account name to eight characters.
 	code, out, errOut = run(`top`)
 	if code != 0 || errOut != "" ||
 		!strings.Contains(out, "Load average: ") ||
-		!strings.Contains(out, " 1/8 1201\n") ||
+		!strings.Contains(out, " 1/9 1201\n") ||
 		!strings.Contains(out, " 1199   248 root     S     1520   2%   0% /usr/sbin/dropbear -p 22\n") ||
 		!strings.Contains(out, " 1201  1199 marketin R     1380   2%   0% top\n") ||
 		strings.Contains(out, "-sh") {

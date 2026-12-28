@@ -88,14 +88,14 @@ func (h *Holodeck) dropAppend(remoteIP, p string) (pendingAppend, bool) {
 
 // finishAppendRead stores the assembled append, then records the read against
 // it. The write keeps the command that produced the bytes.
-func (h *Holodeck) finishAppendRead(ctx context.Context, remoteIP, p string, data []byte, act activeCmd) {
+func (h *Holodeck) finishAppendRead(ctx context.Context, remoteIP string, ov *vfs.Overlay, p string, data []byte, act activeCmd) {
 	if prev, ok := h.dropAppend(remoteIP, p); ok {
 		if len(data) > len(prev.data) && bytes.HasPrefix(data, prev.data) {
 			prev.data = data
 		}
 		h.recordFinished(ctx, prev)
 	}
-	if len(data) <= minSampleBytes {
+	if len(data) <= minSampleBytes || ov.IsStockExecutable(data) {
 		return
 	}
 	h.recordSampleRead(ctx, remoteIP, p, data, act)

@@ -83,3 +83,5 @@ make deploy HOST=my-box    # systemd or rc.d service on port 22
 ```
 
 Needs Go 1.27+. Decoys are off until enabled with `--pg-port`, `--web-ports`, `--telnet-port`, or `--styx-port`; `go run . -h` lists all flags.
+
+Netlink GPON, HiSilicon DVR, and Wolfi can use a matching filesystem archive supplied through `--base=/path/to/base.mounts`. For a tar archive named `rootfs.tar` next to the mount table, use the entry `rootfs.tar / /`. The supplied executables provide the bytes for file reads, while command execution stays simulated.

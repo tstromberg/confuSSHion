@@ -167,6 +167,14 @@ func NewWithSeed(nodes map[string]*vfs.Node, cfg Config, profile *Profile, extra
 		return nil, fmt.Errorf("%s base: %w", p.Name, err)
 	}
 	e.Base = base
+	if p.Name == "macos" {
+		// The sealed system volume is read-only. These device and Data volume
+		// paths still accept writes, including /tmp through /private/tmp.
+		e.Base = base.ReadOnly(
+			"/dev", "/System/Volumes/Data", "/Applications", "/Library",
+			"/Users", "/Volumes", "/cores", "/opt", "/private", "/usr/local",
+		)
+	}
 	return e, nil
 }
 

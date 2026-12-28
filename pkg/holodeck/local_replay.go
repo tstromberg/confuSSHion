@@ -91,6 +91,9 @@ func (h *Holodeck) replayLocal(ctx context.Context, user string, steps []LocalRe
 			var captureErr error
 			act := activeCmd{sid: sess.SID, cmd: step.Command}
 			fsys.OnSampleWrite = func(path string, data []byte, appended bool) {
+				if overlay.IsStockExecutable(data) {
+					return
+				}
 				// Large appends are one assembled file. Small writes stay immediate
 				// so a short redirect is still evidence when the replay ends.
 				if appended && len(data) > minSampleBytes {
@@ -108,7 +111,7 @@ func (h *Holodeck) replayLocal(ctx context.Context, user string, steps []LocalRe
 				captureErr = errors.Join(captureErr, err)
 			}
 			fsys.OnSampleRead = func(path string, data []byte) {
-				h.finishAppendRead(bg, sess.RemoteIP, path, data, act)
+				h.finishAppendRead(bg, sess.RemoteIP, overlay, path, data, act)
 			}
 			sess.RXBytes += int64(len(step.Command))
 			status := sh.RunCommand(ctx, step.Command)

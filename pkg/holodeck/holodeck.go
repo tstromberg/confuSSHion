@@ -438,7 +438,7 @@ func (h *Holodeck) bindSessionSampleHooks(ctx context.Context, fsys *vfs.FS, ses
 	fsys.OnSampleRead = func(p string, data []byte) {
 		act := h.getActiveCmd(sid)
 		act.sid = sid
-		h.finishAppendRead(ctx, remoteIP, p, data, act)
+		h.finishAppendRead(ctx, remoteIP, overlay, p, data, act)
 	}
 	fsys.OnSampleWrite = func(p string, data []byte, appended bool) {
 		act := h.getActiveCmd(sid)
@@ -490,7 +490,7 @@ func (h *Holodeck) overlayForEnv(ctx context.Context, remoteIP string, curEnv en
 	})
 	ov.Workload = env.ResidentWorkload(envName, time.Now())
 	ov.SetOnRead(func(p string, data []byte) {
-		h.finishAppendRead(bg, remoteIP, p, data, activeCmd{})
+		h.finishAppendRead(bg, remoteIP, ov, p, data, activeCmd{})
 	})
 
 	if h.store != nil {
@@ -546,6 +546,9 @@ func (h *Holodeck) restoreOverlay(ctx context.Context, ov *vfs.Overlay, envName,
 }
 
 func (h *Holodeck) recordSampleWrite(ctx context.Context, remoteIP string, ov *vfs.Overlay, p string, data []byte, act activeCmd) {
+	if ov.IsStockExecutable(data) {
+		return
+	}
 	sum := sha256.Sum256(data)
 	digest := sum[:]
 	hexHash := hex.EncodeToString(digest)

@@ -68,6 +68,7 @@ type Config struct {
 	IPv4              string
 	Gateway           string
 	ShellName         string // e.g. "sh" or "ash" (used in ps / top)
+	AshBanner         string // banner printed by a new interactive ash
 	WgetUA            string
 	CurlUA            string
 	DropbearVersion   string // e.g. "Dropbear v2016.74"
@@ -114,7 +115,11 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name)
 	}
 
-	reg(shell.BusyBoxSh, "/bin/sh", "/bin/ash", "/usr/bin/sh")
+	ash := shell.BusyBoxSh
+	if cfg.AshBanner != "" {
+		ash = shell.BusyBoxShWithBanner(cfg.AshBanner)
+	}
+	reg(ash, "/bin/sh", "/bin/ash", "/usr/bin/sh")
 	reg(debianriscv.CmdWhich, "/bin/which", "/usr/bin/which")
 	reg(debianriscv.CmdBusyBoxLs, "/bin/ls", "/usr/bin/ls")
 	reg(debianriscv.CmdStat, "/bin/stat", "/usr/bin/stat")
@@ -169,6 +174,9 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 		BusyBoxWget: true,
 		Sites:       cfg.Sites,
 		LocalHosts:  []string{cfg.Hostname, cfg.IPv4},
+	}
+	if cfg.Version == "1.22.1" {
+		xferCfg.WgetUsageBanner = fmt.Sprintf("BusyBox v%s (%s) multi-call binary.", cfg.Version, cfg.BuildDate)
 	}
 	reg(solaris11.NewWgetCommand(xferCfg), "/bin/wget", "/usr/bin/wget")
 	reg(solaris11.NewCurlCommand(xferCfg), "/bin/curl", "/usr/bin/curl")
@@ -485,12 +493,17 @@ func procRows(cfg *Config, p *shell.Proc) []Process {
 	if cfg.SSHPID != 0 && (p.Env["SSH_CLIENT"] != "" || p.Env["SSH_CONNECTION"] != "") {
 		shPPID = cfg.SSHPID
 	}
+	if parent := p.Sh.FS.ShellParentPID; parent > 0 {
+		shPPID = parent
+	}
+	chain := p.Lineage()
+	login := chain[0]
 	// Dropbear forks a per-connection child from the listening daemon to host
 	// each SSH session rather than spawning shells directly under the listener.
-	if p.Sh.PID-1 > shPPID {
+	if login.PID-1 > shPPID {
 		for _, r := range cfg.Processes {
 			if r.PID == shPPID && r.Cmd == "dropbear" {
-				sessPID := p.Sh.PID - 1
+				sessPID := login.PID - 1
 				rows = append(rows, Process{
 					PID: sessPID, PPID: shPPID, User: "root", VSZ: r.VSZ, Stat: "S", Cmd: "dropbear", Args: r.Args,
 				})
@@ -508,15 +521,16 @@ func procRows(cfg *Config, p *shell.Proc) []Process {
 		return append(rows, cmdRow)
 	}
 	shArgs := "-" + shName
-	if p.Sh.TTY == nil {
+	if p.Sh.TTY == nil && len(chain) == 1 {
 		if raw := p.CommandString(); raw != "" {
 			shArgs = shName + " -c " + raw
 		}
 	}
-	return append(rows,
-		Process{PID: p.Sh.PID, PPID: shPPID, User: p.Sh.FS.User, VSZ: 1412, Stat: "S", Cmd: shName, Args: shArgs},
-		cmdRow,
-	)
+	rows = append(rows, Process{PID: login.PID, PPID: shPPID, User: login.User, VSZ: 1412, Stat: "S", Cmd: shName, Args: shArgs})
+	for _, proc := range chain[1:] {
+		rows = append(rows, Process{PID: proc.PID, PPID: proc.PPID, User: proc.User, VSZ: 1412, Stat: "S", Cmd: proc.Cmd, Args: proc.Args})
+	}
+	return append(rows, cmdRow)
 }
 
 // Ps returns BusyBox ps(1).

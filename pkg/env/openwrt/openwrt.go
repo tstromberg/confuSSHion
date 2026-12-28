@@ -17,6 +17,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/luci"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -123,7 +124,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	if err != nil {
 		return nil, fmt.Errorf("openwrt: build base vfs: %w", err)
 	}
-	e.Base = base
+	e.Base = base.WithMountPermissions(linuxfs.MountPermissions(string(nodes["/proc/mounts"].Data)))
 	return e, nil
 }
 

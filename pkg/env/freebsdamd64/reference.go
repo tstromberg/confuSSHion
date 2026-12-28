@@ -3,9 +3,11 @@ package freebsdamd64
 import (
 	"context"
 	"embed"
+	"path"
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
 // Reference output is a point-in-time capture; counters and pool usage will
@@ -13,6 +15,35 @@ import (
 //
 //go:embed reference/*/*.txt
 var referenceOutput embed.FS
+
+func (e *Env) seedReadOnlyReferenceMounts(nodes map[string]*vfs.Node) map[string]bool {
+	if e.Config.ReferenceHost == "" {
+		return nil
+	}
+	data, err := referenceOutput.ReadFile("reference/" + e.Config.ReferenceHost + "/mount.txt")
+	if err != nil {
+		return nil
+	}
+	permissions := make(map[string]bool)
+	for line := range strings.SplitSeq(string(data), "\n") {
+		paths, opts, ok := strings.Cut(strings.TrimSuffix(line, ")"), " (")
+		if !ok || !strings.Contains(opts, "read-only") {
+			continue
+		}
+		source, target, ok := strings.Cut(paths, " on ")
+		if !ok || !path.IsAbs(target) {
+			continue
+		}
+		permissions[target] = true
+		for _, dir := range []string{source, target} {
+			for path.IsAbs(dir) && nodes[dir] == nil {
+				ensureDir(nodes, dir, 0o755, "root", "wheel", e.BootTime)
+				dir = path.Dir(dir)
+			}
+		}
+	}
+	return permissions
+}
 
 func (e *Env) registerReferenceCommands(reg func(shell.Command, ...string)) {
 	register := func(path string, cases map[string]string, fallback shell.Command) {
