@@ -214,6 +214,7 @@ func (b *pgBackend) RunStdin(stmt, cmd, stdin string) (stdout string, code int) 
 }
 
 func (b *pgBackend) Note(stmt, outcome string) {
+	b.h.WaitForCPU(b.ctx, b.remote)
 	stmt = pgsql.RedactRolePasswords(stmt)
 	ss := b.ensureSession(stmt)
 	var entry strings.Builder

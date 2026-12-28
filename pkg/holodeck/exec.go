@@ -343,6 +343,7 @@ func (h *Holodeck) runCmd(
 		User:  usr.Name,
 		Group: usr.Group,
 	}
+	fsys.Workload().WaitForCPU(ctx, 210*time.Millisecond)
 	var view *env.ContainerView
 	if provider, ok := curEnv.(env.ContainerProvider); ok && container != nil {
 		view = provider.ContainerView(fsys, container)

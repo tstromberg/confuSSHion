@@ -130,7 +130,10 @@ func (s *rcSession) execPipeline(ctx context.Context, raw string, stdin io.Reade
 		if i < len(stages)-1 {
 			outW = &buf
 		}
-		code = s.execSingle(ctx, strings.TrimSpace(st), curIn, outW, stderr)
+		// rc considers the status of every pipeline component.
+		if stageCode := s.execSingle(ctx, strings.TrimSpace(st), curIn, outW, stderr); stageCode != 0 {
+			code = stageCode
+		}
 		if i < len(stages)-1 {
 			curIn = bytes.NewReader(buf.Bytes())
 		}
@@ -192,6 +195,13 @@ func (s *rcSession) execSingle(ctx context.Context, raw string, stdin io.Reader,
 	code := s.dispatch(ctx, args, stdin, outW, errW)
 	if redirPath != "" && redirPath != "/dev/null" {
 		target := resolvePath(s.cwd, redirPath)
+		if handled, failure := s.workloadControl(target, fileBuf.String()); handled {
+			if failure != "" {
+				wprintf(errW, "rc: can't write %s: %s\n", redirPath, failure)
+				return 1
+			}
+			return code
+		}
 		if err := s.fsys.WriteFile(target, fileBuf.Bytes(), 0o644, redirAppend); err != nil {
 			wprintf(errW, "rc: can't open %s: %v\n", redirPath, err)
 		}
@@ -254,8 +264,8 @@ func (s *rcSession) dispatch(ctx context.Context, args []string, stdin io.Reader
 		return s.cmdGrep(args[1:], stdin, stdout, stderr)
 	case "sed":
 		return s.cmdSed(args[1:], stdin, stdout, stderr)
-	case "awk":
-		return s.cmdAwk(ctx, args, stdin, stdout, stderr)
+	case "awk", "tr":
+		return s.runPortableCommand(ctx, cmd, args, stdin, stdout, stderr)
 	case "wc":
 		return s.cmdWC(args[1:], stdin, stdout)
 	case "tail":
@@ -269,6 +279,18 @@ func (s *rcSession) dispatch(ctx context.Context, args []string, stdin io.Reader
 		return 0
 	case "ps":
 		return s.cmdPS(stdout)
+	case "slay", "kill":
+		workers, _, _ := s.fsys.Workload().Snapshot()
+		control := "ctl"
+		if cmd == "kill" {
+			control = "note"
+		}
+		for _, worker := range workers {
+			if worker.User == s.fsys.User && slices.Contains(args[1:], worker.Cmd) {
+				wprintf(stdout, "echo kill>/proc/%d/%s # %s\n", worker.PID, control, worker.Cmd)
+			}
+		}
+		return 0
 	case "sysinfo":
 		wprintf(stdout, "sysname: %s\ncputype: amd64\nos: Plan 9 (9front)\n"+
 			"kernel: /amd64/9pc64\nmemory: 4096M\nip: %s\n", s.env.Config.Hostname, s.env.Config.IPv4)
@@ -585,22 +607,21 @@ func (s *rcSession) cmdSed(args []string, stdin io.Reader, stdout, stderr io.Wri
 	return 0
 }
 
-func (s *rcSession) cmdAwk(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	fn := solaris11.PortableCommands()["awk"]
-	if fn == nil {
-		return 1
+func (s *rcSession) runPortableCommand(ctx context.Context, cmd string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if stdin == nil {
+		stdin = strings.NewReader("")
 	}
 	sh := shell.New(s.fsys, 142, s.cwd, s.envVars)
 	proc := &shell.Proc{
 		Sh:     sh,
 		PID:    143,
-		Path:   "/amd64/bin/awk",
+		Path:   "/amd64/bin/" + cmd,
 		Args:   args,
 		Stdin:  stdin,
 		Stdout: stdout,
 		Stderr: stderr,
 	}
-	return fn(ctx, proc)
+	return solaris11.PortableCommands()[cmd](ctx, proc)
 }
 
 func (s *rcSession) cmdWC(args []string, stdin io.Reader, stdout io.Writer) int {
@@ -819,7 +840,15 @@ func (s *rcSession) cmdPS(stdout io.Writer) int {
 	wprintf(stdout, "%-10s %5d    0:02   0:00   0:00     6144K Sleep    factotum\n", "glenda", 28)
 	wprintf(stdout, "%-10s %5d    0:01   0:00   0:00     5120K Sleep    sshserve\n", "glenda", 84)
 	for _, vp := range shell.ListProcs(s.fsys) {
-		wprintf(stdout, "%-10s %5d    0:00   0:00   0:00     4096K Sleep    %s\n", vp.User, vp.PID, vp.Cmd)
+		state := "Sleep"
+		switch vp.State {
+		case "R":
+			state = "Running"
+		case "T":
+			state = "Stopped"
+		}
+		wprintf(stdout, "%-10s %5d %4d:%02d   0:00   0:00 %8dK %-8s %s\n", vp.User, vp.PID,
+			int(vp.CPU.Minutes()), int(vp.CPU.Seconds())%60, max(vp.RSSKB, 4096), state, vp.Cmd)
 	}
 	wprintf(stdout, "%-10s %5d    0:00   0:00   0:00     2048K Running  rc\n", s.fsys.User, 142)
 	return 0
@@ -1021,4 +1050,29 @@ func mkdirAll(fsys *vfs.FS, target string) error {
 		return nil
 	}
 	return err
+}
+
+// workloadControl handles writes to the resident job's process control files.
+func (s *rcSession) workloadControl(target, data string) (bool, string) {
+	proc, ok := strings.CutPrefix(target, "/proc/")
+	pidText, file, _ := strings.Cut(proc, "/")
+	if !ok || (file != "ctl" && file != "note") {
+		return false, ""
+	}
+	pid, err := strconv.Atoi(pidText)
+	if err != nil {
+		return false, ""
+	}
+	var signal string
+	switch strings.TrimSpace(data) {
+	case "kill":
+		signal = "KILL"
+	case "stop":
+		signal = "STOP"
+	case "start":
+		signal = "CONT"
+	default:
+		return false, ""
+	}
+	return s.fsys.Workload().Signal(pid, signal, s.fsys.User, s.fsys.Superuser())
 }

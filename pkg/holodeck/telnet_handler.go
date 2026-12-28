@@ -418,6 +418,7 @@ func (h *Holodeck) runTelnetSession(
 	fsys.SetMeta(env.MetaService, "telnet")
 
 	onStart := func(cmd string) {
+		fsys.Workload().WaitForCPU(ctx, 210*time.Millisecond)
 		transfers.Drain()
 		h.setActiveCmd(sess.SID, cmd)
 		klog.V(2).Infof("session[%s] cmd start persona=%q host=%q user=%q from=%s cmd=%q",

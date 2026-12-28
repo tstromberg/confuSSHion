@@ -488,6 +488,7 @@ func (h *Holodeck) overlayForEnv(ctx context.Context, remoteIP string, curEnv en
 	ov = vfs.NewOverlay(func(p string, data []byte, appended bool) {
 		h.noteSampleWrite(bg, remoteIP, ov, p, data, activeCmd{}, appended)
 	})
+	ov.Workload = env.ResidentWorkload(envName, time.Now())
 	ov.SetOnRead(func(p string, data []byte) {
 		h.finishAppendRead(bg, remoteIP, p, data, activeCmd{})
 	})
@@ -786,4 +787,9 @@ func (h *Holodeck) fromStoreNode(sn *store.Node) *vfs.Node {
 		Data:   sn.Data,
 		Size:   size,
 	}
+}
+
+// WaitForCPU applies the active persona's scheduler delay to a service request.
+func (h *Holodeck) WaitForCPU(ctx context.Context, remoteAddr string) {
+	h.overlayFor(ctx, hostIP(remoteAddr)).Workload.WaitForCPU(ctx, 35*time.Millisecond)
 }

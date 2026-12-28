@@ -221,7 +221,7 @@ func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
 		"hw.pagesize":              "4096",
 		"hw.disknames":             "sd0:c4b81a92e0d412f1",
 		"hw.diskcount":             "1",
-		"vm.loadavg":               formatOpenBSDLoadavg(e.host().CurrentLoad()),
+		"vm.loadavg":               formatOpenBSDLoadavg(e.host().LoadFor(proc.Sh.FS)),
 		"net.inet.ip.forwarding":   "0",
 		"net.inet6.ip6.forwarding": "0",
 	}
@@ -599,10 +599,12 @@ func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) s
 	act := 214 + rss/1024
 	up := max(int(time.Since(e.BootTime)/time.Second), 0)
 	uDelta, sDelta := unixcmd.MonitorCPUJitter(st.Tick)
-	loads := e.host().CurrentLoad()
+	loads := e.host().LoadFor(p.Sh.FS)
 	load0 := max(loads[0]+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
 	us := max(0.2+uDelta, 0.0)
 	sy := max(0.3+sDelta, 0.0)
+	_, _, busy := p.Sh.FS.Workload().Snapshot()
+	us = min(max(us, busy*98), 100-sy)
 	id := max(100.0-us-sy, 0.0)
 	states := fmt.Sprintf("%4.1f%% user,  0.0%% nice, %4.1f%% sys,  0.0%% spin,  0.0%% intr, %4.1f%% idle", us, sy, id)
 
@@ -653,8 +655,16 @@ func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) s
 	}
 	rows = append(rows, unixcmd.TopRow{Line: "  456 root       2    0  840K 1140K idle      nanoslp   0:01  0.00% cron"})
 	for _, vp := range vprocs {
-		rows = append(rows, unixcmd.TopRow{Line: fmt.Sprintf("%5d %-8s   2    0 8192K 4096K sleep/0   poll      0:00  0.00%% %s",
-			vp.PID, vp.User, path.Base(vp.Cmd))})
+		state := "sleep/0"
+		if vp.CPUPct > 0 {
+			state = "onproc/0"
+		}
+		if vp.State == "T" {
+			state = "stop"
+		}
+		rows = append(rows, unixcmd.TopRow{Key: vp.CPUPct, Line: fmt.Sprintf("%5d %-8s   2    0 %5s %5s %-9s poll    %d:%02d %5.2f%% %s",
+			vp.PID, vp.User, topSize(max(vp.RSSKB*2, 8192)), topSize(max(vp.RSSKB, 4096)),
+			state, int(vp.CPU.Minutes()), int(vp.CPU.Seconds())%60, vp.CPUPct, path.Base(vp.Cmd))})
 	}
 	topPct := max(0.05+uDelta*0.1, 0.0)
 	rows = append(rows,

@@ -395,9 +395,11 @@ func cmdMpstat(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdRtpm(_ context.Context, p *shell.Proc) int {
-	l := e.host().CurrentLoad()
+	l := e.host().LoadFor(p.Sh.FS)
 	p.Printf("SCO UnixWare 7.1.4 Real-Time Performance Monitor (%s)\n", e.Config.Hostname)
-	p.Printf("CPUs: 2 (Pentium III-S 1400MHz)  %%usr: 2  %%sys: 3  %%wio: 1  %%idle: 94\n")
+	_, _, busy := p.Sh.FS.Workload().Snapshot()
+	usr := max(2, int(busy*96))
+	p.Printf("CPUs: 2 (Pentium III-S 1400MHz)  %%usr: %d  %%sys: 3  %%wio: 1  %%idle: %d\n", usr, 96-usr)
 	p.Printf("Memory: 2048 MB total, 1379 MB free  Swap: 2048 MB total, 1680 MB free\n")
 	p.Printf("Procs: 14 total, 1 running, 13 sleeping  Load avg: %.2f, %.2f, %.2f\n", l[0], l[1], l[2])
 	return 0
@@ -449,9 +451,10 @@ func (e *Env) renderUnixWareTopFrame(p *shell.Proc, topn int, st unixcmd.Monitor
 	// sched, pageout, fsflush, and kmdaemon count but are not shown.
 	total := len(procs) + 5
 	uDelta, sDelta := unixcmd.MonitorCPUJitter(st.Tick)
-	loads := e.host().CurrentLoad()
+	loads := e.host().LoadFor(p.Sh.FS)
 	load0 := max(loads[0]+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
-	usr := max(2.0+uDelta, 0.0)
+	_, _, busy := p.Sh.FS.Workload().Snapshot()
+	usr := max(2.0+uDelta, busy*95)
 	kern := max(3.0+sDelta, 0.0)
 	wait := 1.0
 	idle := max(100.0-usr-kern-wait, 0.0)
@@ -517,7 +520,7 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 		{"root", bootDate, "?", "0:14", "/usr/local/sbin/sshd", 248, 1, 4216, 2140},
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		all = append(all, procRow{vp.User, nowHHMM, "?", "0:00", vp.Args, vp.PID, 1, 2048, 1024})
+		all = append(all, procRow{vp.User, nowHHMM, "?", "0:00", vp.Args, vp.PID, vp.PPID, max(vp.RSSKB*2, 2048), max(vp.RSSKB, 1024)})
 	}
 	all = append(all,
 		procRow{curUser, nowHHMM, "?", "0:00", fmt.Sprintf("sshd: %s@pts/0", curUser), sshdSessPID, 248, 4320, 2240},
@@ -568,7 +571,7 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 func cmdW(h *unixcmd.Host) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
 		users := unixcmd.Users(p)
-		p.Printf("%s\n", unixcmd.UptimeLine(h, users))
+		p.Printf("%s\n", unixcmd.UptimeLineFor(h, p, users))
 		p.Printf("User     tty           login@  idle   JCPU   PCPU  what\n")
 		if users > 0 {
 			p.Printf("%-8s pts/0        %s         0      0      0  w\n", p.Sh.FS.User, h.Login(p).Format("3:04pm"))

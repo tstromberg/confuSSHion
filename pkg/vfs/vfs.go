@@ -212,6 +212,7 @@ func (b *Base) WithNodes(extra map[string]*Node) (*Base, error) {
 
 // Overlay holds one tenant's changes to a base tree.
 type Overlay struct {
+	Workload         *Workload        // set before the overlay is shared
 	nodes            map[string]*Node // a nil node marks a deleted base path
 	sourceURLs       map[string]string
 	meta             map[string]string
@@ -649,11 +650,18 @@ func (f *FS) readFile(p string, maxBytes int64) (readResult, error) {
 	case !f.can(n, 4):
 		return readResult{}, ErrPerm
 	}
-	data, err := f.contentLimit(n, maxBytes)
-	if err != nil {
-		return readResult{}, err
-	}
 	_, inOver := f.Over.nodes[rp]
+	if rp == "/proc/loadavg" && !inOver && f.Over.Workload != nil {
+		data, err := f.contentLimit(n, 0)
+		if err == nil {
+			data = f.Over.Workload.procLoadavg(data)
+			if maxBytes > 0 && maxBytes < int64(len(data)) {
+				data = data[:maxBytes]
+			}
+		}
+		return readResult{path: rp, data: data}, err
+	}
+	data, err := f.contentLimit(n, maxBytes)
 	return readResult{path: rp, data: data, fromOverlay: inOver, internal: n.Internal, onRead: f.Over.onRead}, nil
 }
 
@@ -1138,8 +1146,12 @@ func (f *FS) list(p string) []string {
 
 // tree returns p and every path beneath it.
 func (f *FS) tree(p string) []string {
+	n := f.node(p)
+	if n == nil {
+		return nil // synthetic process entries have no stored subtree
+	}
 	paths := []string{p}
-	if f.node(p).Mode.IsDir() {
+	if n.Mode.IsDir() {
 		for _, name := range f.list(p) {
 			paths = append(paths, f.tree(path.Join(p, name))...)
 		}

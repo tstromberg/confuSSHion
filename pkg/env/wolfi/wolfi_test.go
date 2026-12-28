@@ -3,6 +3,7 @@ package wolfi
 import (
 	"bytes"
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -213,9 +214,22 @@ func TestContainerProcAndRootfsAccuracy(t *testing.T) {
 		return strings.TrimSpace(out.String())
 	}
 
-	// Container PID namespace: init sshd, DinD stack (containerd, dockerd, shim, buildkitd), sshd-session monitor/session, and ash.
-	if got := run(`ls /proc 2>/dev/null | grep -E '^[0-9]+$' | wc -l`); got != "8" {
-		t.Errorf("container /proc PID count = %q, want 8", got)
+	// The container's processes appear alongside the shell and its first child, ls.
+	lsPID := sh.PID + 1
+	wantPIDs := []int{1, containerdPID, dockerdPID, dockerShimPID, dockerAppPID, sshdMonitorPID, sshdSessionPID, 58, sh.PID, lsPID}
+	var gotPIDs []int
+	for _, entry := range strings.Fields(run(`ls /proc 2>/dev/null | grep -E '^[0-9]+$'`)) {
+		if pid, err := strconv.Atoi(entry); err == nil {
+			gotPIDs = append(gotPIDs, pid)
+		}
+	}
+	slices.Sort(wantPIDs)
+	slices.Sort(gotPIDs)
+	if !slices.Equal(gotPIDs, wantPIDs) {
+		t.Errorf("container /proc PIDs = %v, want %v", gotPIDs, wantPIDs)
+	}
+	if _, err := sh.FS.Stat("/proc/" + strconv.Itoa(lsPID)); err == nil {
+		t.Errorf("/proc/%d still exists after ls exited", lsPID)
 	}
 	if _, err := sh.FS.Stat("/proc/2"); err == nil {
 		t.Errorf("container /proc should not expose host kthreadd (/proc/2)")
@@ -270,6 +284,40 @@ func TestContainerProcAndRootfsAccuracy(t *testing.T) {
 		if _, statErr := sh.FS.Stat(p); statErr != nil {
 			t.Errorf("missing expected Wolfi file %s: %v", p, statErr)
 		}
+	}
+}
+
+func TestContainerPID1Environ(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	const file = "/proc/1/environ"
+	outerEnv, err := host.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		hostPID bool
+		want    string
+	}{
+		{"private", false, "PATH=" + containerPath + "\x00HOSTNAME=child\x00HOME=/root\x00"},
+		{"host", true, string(outerEnv)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view := e.ContainerView(host, &env.ContainerConfig{
+				Image: "alpine:latest", Hostname: "child", Argv: []string{"/bin/sh"}, HostPID: tc.hostPID,
+			})
+			if view == nil {
+				t.Fatal("missing container view")
+			}
+			got, err := view.FS.ReadFile(file)
+			if err != nil || string(got) != tc.want {
+				t.Errorf("read %s = %q, %v, want %q", file, got, err, tc.want)
+			}
+		})
 	}
 }
 

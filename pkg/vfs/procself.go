@@ -2,6 +2,7 @@ package vfs
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"path"
 	"slices"
@@ -20,10 +21,6 @@ type ProcSelf struct {
 	Exe     string // resolved executable path, e.g. "/bin/busybox" or "/usr/bin/cat"
 	PID     int
 	PPID    int
-}
-
-func (f *FS) hasProcSelf() bool {
-	return (f.ProcSelf != nil || f.ShellPID > 0) && f.Base != nil && f.Base.nodes["/proc/self"] != nil
 }
 
 func (f *FS) activeProcPID() int {
@@ -77,7 +74,7 @@ func (f *FS) baseSelfExe() string {
 // active process (and shell PID) when f.ProcSelf or f.ShellPID is set.
 // Caller must hold f.Over.mu.
 func (f *FS) procNode(p string) *Node {
-	if !strings.HasPrefix(p, "/proc/") || !f.hasProcSelf() {
+	if !strings.HasPrefix(p, "/proc/") || f.Base.nodes["/proc/self"] == nil {
 		return nil
 	}
 	baseSelf := f.Base.nodes["/proc/self"]
@@ -107,10 +104,16 @@ func (f *FS) procNode(p string) *Node {
 	if ps, ok := f.findProcSelf(pid); ok {
 		return f.procSelfNode(ps, rest, hasRest)
 	}
-	if !f.isShellProcPID(pid) {
+	if f.isShellProcPID(pid) {
+		return f.shellProcNode(p, seg, pid, rest, hasRest)
+	}
+	if f.Base.nodes["/proc/"+seg] != nil {
 		return nil
 	}
-	return f.shellProcNode(p, seg, pid, rest, hasRest)
+	if w, ok := f.workloadProc(pid); ok {
+		return f.workloadProcNode(w, rest, hasRest)
+	}
+	return nil
 }
 
 func (f *FS) procSelfNode(ps *ProcSelf, rest string, hasRest bool) *Node {
@@ -205,7 +208,7 @@ func cloneProcFile(base *Node, owner, group string, data []byte) *Node {
 // procExtraKids returns synthetic directory entries for /proc or /proc/<PID>.
 // Caller must hold f.Over.mu.
 func (f *FS) procExtraKids(p string) []string {
-	if !f.hasProcSelf() {
+	if f.Base.nodes["/proc/self"] == nil {
 		return nil
 	}
 	if p == "/proc" {
@@ -217,6 +220,10 @@ func (f *FS) procExtraKids(p string) []string {
 		}
 		if f.ShellPID > 1 {
 			extra = append(extra, strconv.Itoa(f.ShellPID))
+		}
+		workers, _, _ := f.Workload().Snapshot()
+		for _, worker := range workers {
+			extra = append(extra, strconv.Itoa(worker.PID))
 		}
 		return extra
 	}
@@ -230,6 +237,9 @@ func (f *FS) procExtraKids(p string) []string {
 		return nil
 	}
 	if _, active := f.findProcSelf(pid); !active && !f.isShellProcPID(pid) {
+		if _, ok := f.workloadProc(pid); ok && !hasRest && f.Base.nodes["/proc/"+seg] == nil {
+			return []string{"cmdline", "comm", "stat", "status"}
+		}
 		return nil
 	}
 	if !hasRest {
@@ -306,4 +316,53 @@ func patchProcMaps(raw []byte, oldExe, newExe string) []byte {
 		return raw
 	}
 	return bytes.ReplaceAll(raw, []byte(oldExe), []byte(newExe))
+}
+
+func (f *FS) workloadProc(pid int) (WorkloadProcess, bool) {
+	workers, _, _ := f.Workload().Snapshot()
+	for _, w := range workers {
+		if w.PID == pid {
+			return w, true
+		}
+	}
+	return WorkloadProcess{}, false
+}
+
+func (f *FS) workloadProcNode(w WorkloadProcess, name string, hasName bool) *Node {
+	n := &Node{Owner: w.User, Group: w.User, MTime: w.Started, Mode: 0o444, Internal: true}
+	if !hasName {
+		n.Mode = fs.ModeDir | 0o555
+		return n
+	}
+	comm := w.Cmd[:min(len(w.Cmd), 15)]
+	state, stateText := "S", "sleeping"
+	switch {
+	case w.Stopped:
+		state, stateText = "T", "stopped"
+	case w.CPUPct > 0:
+		state, stateText = "R", "running"
+	}
+	switch name {
+	case "cmdline":
+		n.Data = []byte(strings.Join(strings.Fields(w.Args), "\x00") + "\x00")
+	case "comm":
+		n.Data = []byte(comm + "\n")
+	case "status":
+		n.Data = fmt.Appendf(nil, "Name:\t%s\nState:\t%s (%s)\nTgid:\t%d\nPid:\t%d\nPPid:\t%d\nVmSize:\t%d kB\nVmRSS:\t%d kB\nThreads:\t%d\n",
+			comm, state, stateText, w.PID, w.PID, w.PPID, w.RSSKB*2, w.RSSKB, w.Threads)
+	case "stat":
+		fields := make([]string, 50)
+		for i := range fields {
+			fields[i] = "0"
+		}
+		fields[0], fields[1] = state, strconv.Itoa(w.PPID)
+		fields[2], fields[3], fields[5] = strconv.Itoa(w.PID), strconv.Itoa(w.PID), "-1"
+		fields[11], fields[15], fields[17] = strconv.FormatInt(w.CPU.Milliseconds()/10, 10), "20", strconv.Itoa(w.Threads)
+		fields[20], fields[21] = strconv.Itoa(w.RSSKB*2048), strconv.Itoa(w.RSSKB/4)
+		n.Data = fmt.Appendf(nil, "%d (%s) %s\n", w.PID, comm, strings.Join(fields, " "))
+	default:
+		return nil
+	}
+	n.Size = int64(len(n.Data))
+	return n
 }

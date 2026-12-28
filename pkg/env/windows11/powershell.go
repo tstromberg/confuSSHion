@@ -164,6 +164,19 @@ func (s *cmdSession) evalPowerShellStmt(ctx context.Context, stmt string, stdout
 	case "get-process", "gps", "ps":
 		return s.cmdTasklist(nil, stdout)
 	case "stop-process", "spps", "kill":
+		if len(args) >= 3 && strings.EqualFold(args[1], "-Id") {
+			return s.cmdTaskkill([]string{"/pid", args[2]}, stdout, stderr)
+		}
+		if len(args) >= 3 && strings.EqualFold(args[1], "-Name") {
+			name := args[2]
+			if !strings.HasSuffix(strings.ToLower(name), ".exe") {
+				name += ".exe"
+			}
+			return s.cmdTaskkill([]string{"/im", name}, stdout, stderr)
+		}
+		if len(args) == 2 {
+			return s.cmdTaskkill([]string{"/pid", args[1]}, stdout, stderr)
+		}
 		return s.cmdTaskkill(args[1:], stdout, stderr)
 	case "get-service", "gsv":
 		return s.cmdSC(append([]string{"query"}, args[1:]...), stdout, stderr)

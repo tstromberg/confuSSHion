@@ -63,7 +63,7 @@ func (e *Env) native(ctx context.Context, proc *shell.Proc, name string) int {
 	case "hostinfo":
 		out := e.Profile.Hardware
 		if strings.Contains(out, "Load average: 0.08, Mach factor: 0.92") {
-			l := e.host().CurrentLoad()
+			l := e.host().LoadFor(proc.Sh.FS)
 			mach := max(1.0-l[0], 0.01)
 			out = strings.Replace(out, "Load average: 0.08, Mach factor: 0.92",
 				fmt.Sprintf("Load average: %.2f, Mach factor: %.2f", l[0], mach), 1)
@@ -275,7 +275,7 @@ func (e *Env) sysctl(p *shell.Proc) int {
 			e.BootTime.Unix(),
 			e.BootTime.Format("Mon Jan _2 15:04:05 2006")),
 		"vm.loadavg": func() string {
-			l := e.host().CurrentLoad()
+			l := e.host().LoadFor(p.Sh.FS)
 			return fmt.Sprintf("{ %.2f %.2f %.2f }", l[0], l[1], l[2])
 		}(),
 	}

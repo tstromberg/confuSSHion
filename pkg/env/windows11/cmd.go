@@ -404,7 +404,7 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 	case "winipcfg":
 		return s.cmdIpconfig([]string{"/all"}, stdout)
 	case "tlist":
-		return s.cmdTlist(stdout)
+		return s.cmdTlist(args[1:], stdout)
 	case "srvinfo":
 		return s.cmdSrvinfo(stdout)
 	case "at":
@@ -1129,6 +1129,8 @@ func extractCmdExecString(rawLine string, args []string) (string, bool) {
 }
 
 type winProc struct {
+	ppid    int
+	args    string
 	name    string
 	session string
 	mem     string
@@ -1147,11 +1149,12 @@ func (s *cmdSession) winProcs() []winProc {
 	rows := []winProc{
 		{name: "System Idle Process", pid: 0, session: "Services", mem: "8 K", user: sysUser},
 		{name: "System", pid: 4, session: "Services", mem: "144 K", user: sysUser},
-		{name: "smss.exe", pid: 520, session: "Services", mem: "1,180 K", user: sysUser},
-		{name: "csrss.exe", pid: 716, session: "Services", mem: "5,412 K", user: sysUser},
-		{name: "services.exe", pid: 880, session: "Services", mem: "11,420 K", user: sysUser},
-		{name: "lsass.exe", pid: 904, session: "Services", mem: "24,812 K", user: sysUser},
-		{name: "svchost.exe", pid: 1024, session: "Services", mem: "34,120 K", user: sysUser},
+		{name: "smss.exe", pid: 520, ppid: 4, session: "Services", mem: "1,180 K", user: sysUser},
+		{name: "csrss.exe", pid: 716, ppid: 520, session: "Services", mem: "5,412 K", user: sysUser},
+		{name: "wininit.exe", pid: 824, ppid: 520, session: "Services", mem: "5,120 K", user: sysUser},
+		{name: "services.exe", pid: 880, ppid: 824, session: "Services", mem: "11,420 K", user: sysUser},
+		{name: "lsass.exe", pid: 904, ppid: 824, session: "Services", mem: "24,812 K", user: sysUser},
+		{name: "svchost.exe", pid: 1024, ppid: 880, session: "Services", mem: "34,120 K", user: sysUser},
 	}
 	if s.env.flavor.GPU != nil {
 		rows = append(rows, winProc{name: "NVDisplay.Container.exe", pid: 1620, session: "Services", mem: "42,880 K", user: sysUser})
@@ -1177,11 +1180,17 @@ func (s *cmdSession) winProcs() []winProc {
 		if procUser == "" {
 			procUser = user
 		}
+		mem, session := "18,432 K", "Console"
+		if vp.State != "" {
+			mem, session = memK(vp.RSSKB), "Services"
+		}
 		rows = append(rows, winProc{
 			name:    vp.Cmd,
 			pid:     vp.PID,
-			session: "Console",
-			mem:     "18,432 K",
+			ppid:    vp.PPID,
+			args:    vp.Args,
+			session: session,
+			mem:     mem,
 			user:    host + `\` + procUser,
 		})
 	}
@@ -1249,10 +1258,28 @@ func (s *cmdSession) cmdTaskkill(args []string, stdout, stderr io.Writer) int {
 		wprint(stderr, "ERROR: Invalid syntax.\r\n")
 		return 1
 	}
+	workers, _, _ := s.fsys.Workload().Snapshot()
+	_, _, admin := s.currentUserToken()
+	killedWorkload := false
+	for _, p := range workers {
+		if !strings.EqualFold(p.Cmd, target) && strconv.Itoa(p.PID) != target {
+			continue
+		}
+		user := s.fsys.User
+		if strings.EqualFold(user, p.User) {
+			user = p.User
+		}
+		found, failure := s.fsys.Workload().Signal(p.PID, "KILL", user, admin)
+		if failure != "" {
+			wprintf(stderr, "ERROR: The process with PID %d could not be terminated.\r\nReason: Access is denied.\r\n", p.PID)
+			return 1
+		}
+		killedWorkload = killedWorkload || found
+	}
 	killed := shell.KillProcs(s.fsys, func(vp shell.VirtualProc) bool {
 		return strings.EqualFold(vp.Cmd, target) || strconv.Itoa(vp.PID) == target
 	})
-	if len(killed) == 0 {
+	if len(killed) == 0 && !killedWorkload {
 		wprintf(stderr, "ERROR: The process %q not found.\r\n", target)
 		return 128
 	}

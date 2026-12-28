@@ -653,6 +653,7 @@ DirectMap1G:    24117248 kB
 		ELFHeader:     linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_X86_64),
 		InitComm:      "systemd",
 		InitCmdline:   "/usr/lib/systemd/systemd\x00--switched-root\x00--system\x00",
+		InitEnviron:   "TERM=vt220\x00",
 		InitExe:       "/usr/lib/systemd/systemd",
 		InitCgroup:    "0::/init.scope",
 		SelfComm:      "bash",

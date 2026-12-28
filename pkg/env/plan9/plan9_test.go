@@ -50,6 +50,7 @@ func TestPlan9RCShell(t *testing.T) {
 		{`echo "quoted"`, `"quoted"`},
 		// Plan 9 idiom for head + awk + variable assignment.
 		{"ps | sed 2q | awk 'FNR == 2 {print $2}'", "14"},
+		{"echo abc | tr a-z A-Z", "ABC"},
 		{"HISTFILE=/dev/null echo ok", "ok"},
 		{"cat /proc/1/status", "init"},
 		{"grep -i bell /lib/fortunes", "Bell Labs"},
@@ -86,6 +87,8 @@ func TestPlan9RCShell(t *testing.T) {
 		{"cd ~ && rm -rf .ssh && mkdir .ssh", "rc: syntax error"},
 		{"(uname; uname -m)", "rc: syntax error"},
 		{"cat /proc/cpuinfo", "file does not exist"},
+		{`cat /proc/1/environ 2>/dev/null | tr '\0' '\n'`, "cat: can't open 2"},
+		{"cat ~/.bash_history ~/.zsh_history ~/.history ~/.sh_history 2>/dev/null", "cat: can't open ~/.bash_history"},
 		{"ls -lh /dev", "usage: ls"},
 	}
 	for _, tc := range errCases {

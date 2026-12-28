@@ -152,6 +152,9 @@ func (s *cmdSession) wmiClassRows(joined string) ([]string, []wmicRow, bool) {
 		return s.wmiBaseBoardRows()
 	case strings.Contains(joined, "bios"):
 		return s.wmiBIOSRows()
+	case hasWordToken(joined, "process") || strings.Contains(joined, "win32_process"):
+		return s.wmiProcessRows()
+
 	case strings.Contains(joined, "cpu") || strings.Contains(joined, "processor"):
 		return s.wmiCPURows()
 	case strings.Contains(joined, "networkadapter") || strings.Contains(joined, "nicconfig") ||
@@ -273,6 +276,19 @@ func (s *cmdSession) wmiMonitorRows(joined string) ([]string, []wmicRow, bool) {
 	return []string{"DeviceID", "Name", "ScreenWidth", "ScreenHeight", "Status"}, rows, true
 }
 
+func (s *cmdSession) wmiProcessRows() ([]string, []wmicRow, bool) {
+	procs := s.winProcs()
+	rows := make([]wmicRow, 0, len(procs))
+	for _, p := range procs {
+		pid := strconv.Itoa(p.pid)
+		rows = append(rows, wmicRow{fields: map[string]string{
+			"Name": p.name, "ProcessId": pid, "Handle": pid,
+			"ParentProcessId": strconv.Itoa(p.ppid), "CommandLine": p.args,
+		}})
+	}
+	return []string{"Name", "ProcessId", "ParentProcessId"}, rows, true
+}
+
 func (s *cmdSession) wmiCPURows() ([]string, []wmicRow, bool) {
 	fl := s.env.flavor
 	hw := fl.hw()
@@ -284,6 +300,7 @@ func (s *cmdSession) wmiCPURows() ([]string, []wmicRow, bool) {
 	coresPerSocket := max(fl.CPUCores/sockets, 1)
 	logicalPerSocket := max(hw.LogicalProcs/sockets, coresPerSocket)
 	rows := make([]wmicRow, 0, sockets)
+	_, _, busy := s.fsys.Workload().Snapshot()
 	for i := range sockets {
 		rows = append(rows, wmicRow{fields: map[string]string{
 			"AddressWidth": func() string {
@@ -298,7 +315,7 @@ func (s *cmdSession) wmiCPURows() ([]string, []wmicRow, bool) {
 			"DeviceID":                  fmt.Sprintf("CPU%d", i),
 			"L2CacheSize":               strconv.Itoa(hw.L2CacheKB),
 			"L3CacheSize":               strconv.Itoa(hw.L3CacheKB),
-			"LoadPercentage":            "4",
+			"LoadPercentage":            strconv.Itoa(max(4, int(busy*100))),
 			"Manufacturer":              "GenuineIntel",
 			"MaxClockSpeed":             strconv.Itoa(hw.ClockMHz),
 			"Name":                      fl.CPUName,

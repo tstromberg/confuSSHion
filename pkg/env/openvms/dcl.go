@@ -166,6 +166,19 @@ func (s *dclSession) execLine(ctx context.Context, raw string, stdin io.Reader, 
 		return 0
 	case matchVerb(verb, "SHOW") || verb == "SH":
 		return s.cmdShow(tokens[1:], stdout, stderr)
+	case matchVerb(verb, "STOP") && strings.HasPrefix(strings.ToUpper(verbQual), "/IDENTIFICATION="):
+		pid, err := strconv.ParseUint(verbQual[len("/IDENTIFICATION="):], 16, 32)
+		if err == nil && pid >= 0x20200000 {
+			if found, failure := s.fsys.Workload().Signal(int(pid-0x20200000), "TERM", s.fsys.User, s.fsys.Superuser()); found {
+				if failure == "" {
+					return 0
+				}
+				wprint(stderr, "%SYSTEM-F-NOPRIV, insufficient privilege or object protection violation\r\n")
+				return 1
+			}
+		}
+		wprint(stderr, "%SYSTEM-F-NONEXPR, nonexistent process\r\n")
+		return 1
 	case matchVerb(verb, "MONITOR"):
 		return s.cmdMonitor(tokens[1:], stdout)
 	case matchVerb(verb, "SET"):
@@ -605,6 +618,16 @@ func (s *dclSession) cmdShow(args []string, stdout, stderr io.Writer) int {
 				int(cpu/time.Minute)%60, int(cpu/time.Second)%60, int(cpu/(10*time.Millisecond))%100, p.d.RSSKB*3/4, min(p.d.RSSKB/4, 262144))
 		}
 		for _, vp := range shell.ListProcs(s.fsys) {
+			if vp.State != "" {
+				state := "HIB"
+				if vp.State == "R" {
+					state = "COM"
+				}
+				wprintf(stdout, "2020%04X %-15s %-3s      4       12   %d %02d:%02d:%02d.00       120 %6d\r\n",
+					vp.PID, strings.ToUpper(vp.Cmd), state, int(vp.CPU/(24*time.Hour)), int(vp.CPU.Hours())%24,
+					int(vp.CPU.Minutes())%60, int(vp.CPU.Seconds())%60, vp.RSSKB/8)
+				continue
+			}
 			wprintf(stdout, "2020%04X %-15s LEF      4       12   0 00:00:00.10       120    512\r\n", vp.PID, strings.ToUpper(vp.Cmd))
 		}
 		wprintf(stdout, "20200410 %-15s CUR      4      184   0 00:00:00.42       312    640\r\n", strings.ToUpper(s.fsys.User))

@@ -22,13 +22,17 @@ const (
 // detached launcher, or started service) persisted per-IP in the VFS overlay
 // so it stays visible across SSH exec channels and reconnects.
 type VirtualProc struct {
-	User    string `json:"user"`
-	Cmd     string `json:"cmd"`
-	Args    string `json:"args"`
-	Unit    string `json:"unit,omitempty"`
-	Started int64  `json:"started"`
-	PID     int    `json:"pid"`
-	PPID    int    `json:"ppid"`
+	CPU     time.Duration `json:"-"`
+	CPUPct  float64       `json:"-"`
+	RSSKB   int           `json:"-"`
+	State   string        `json:"-"`
+	User    string        `json:"user"`
+	Cmd     string        `json:"cmd"`
+	Args    string        `json:"args"`
+	Unit    string        `json:"unit,omitempty"`
+	Started int64         `json:"started"`
+	PID     int           `json:"pid"`
+	PPID    int           `json:"ppid"`
 }
 
 var instantOneShotCmds = map[string]bool{
@@ -95,6 +99,29 @@ func trailingCommandClause(cmdline string) string {
 
 // ListProcs returns all active simulated processes recorded in fsys's overlay.
 func ListProcs(fsys *vfs.FS) []VirtualProc {
+	procs := listOverlayProcs(fsys)
+	workers, _, _ := fsys.Workload().Snapshot()
+	for _, p := range workers {
+		procs = append(procs, workloadProc(p))
+	}
+	return procs
+}
+
+func workloadProc(p vfs.WorkloadProcess) VirtualProc {
+	state := "S"
+	switch {
+	case p.Stopped:
+		state = "T"
+	case p.CPUPct > 0:
+		state = "R"
+	}
+	return VirtualProc{
+		PID: p.PID, PPID: p.PPID, User: p.User, Cmd: p.Cmd, Args: p.Args,
+		Started: p.Started.Unix(), CPU: p.CPU, CPUPct: p.CPUPct, RSSKB: p.RSSKB, State: state,
+	}
+}
+
+func listOverlayProcs(fsys *vfs.FS) []VirtualProc {
 	if fsys == nil {
 		return nil
 	}
@@ -115,7 +142,7 @@ func RegisterProc(fsys *vfs.FS, vp VirtualProc) VirtualProc {
 	if fsys == nil {
 		return vp
 	}
-	procs := ListProcs(fsys)
+	procs := listOverlayProcs(fsys)
 	if vp.PID <= 0 {
 		vp.PID = nextVirtPID(fsys, procs)
 	}
@@ -165,10 +192,7 @@ func KillProcs(fsys *vfs.FS, match func(VirtualProc) bool) []VirtualProc {
 	if fsys == nil || match == nil {
 		return nil
 	}
-	procs := ListProcs(fsys)
-	if len(procs) == 0 {
-		return nil
-	}
+	procs := listOverlayProcs(fsys)
 	kept := make([]VirtualProc, 0, len(procs))
 	var killed []VirtualProc
 	for _, vp := range procs {
@@ -182,6 +206,16 @@ func KillProcs(fsys *vfs.FS, match func(VirtualProc) bool) []VirtualProc {
 	}
 	if len(killed) > 0 {
 		saveProcs(fsys, kept)
+	}
+	workers, _, _ := fsys.Workload().Snapshot()
+	for _, p := range workers {
+		vp := workloadProc(p)
+		if !match(vp) {
+			continue
+		}
+		if found, failure := fsys.Workload().Signal(vp.PID, "TERM", fsys.User, fsys.Superuser()); found && failure == "" {
+			killed = append(killed, vp)
+		}
 	}
 	return killed
 }

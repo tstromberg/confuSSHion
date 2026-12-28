@@ -3,6 +3,7 @@ package fedora
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -11,6 +12,31 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
+
+func TestPID1Environ(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	const file = "/proc/1/environ"
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "opsportal", Group: "opsportal"}
+	node, err := fsys.Stat(file)
+	if err != nil {
+		t.Fatalf("stat %s as opsportal: %v", file, err)
+	}
+	if node.Mode != 0o400 || node.Owner != "root" || node.Group != "root" || node.Size != 0 {
+		t.Errorf("stat %s: mode=%v owner=%s group=%s size=%d, want 0400 root root 0", file, node.Mode, node.Owner, node.Group, node.Size)
+	}
+	if _, err := fsys.ReadFile(file); !errors.Is(err, vfs.ErrPerm) {
+		t.Errorf("read %s as opsportal: %v, want permission denied", file, err)
+	}
+
+	fsys.User, fsys.Group = "root", "root"
+	data, err := fsys.ReadFile(file)
+	if err != nil || !bytes.Contains(data, []byte("=")) || !bytes.HasSuffix(data, []byte{0}) {
+		t.Errorf("read %s as root: %q, %v, want a NUL-terminated environment", file, data, err)
+	}
+}
 
 func TestFedoraCommandsLLMFree(t *testing.T) {
 	e, err := New(nil, Config{})

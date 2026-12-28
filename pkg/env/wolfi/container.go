@@ -19,6 +19,8 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
+const containerPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
 const alpineRelease = "3.25.1"
 
 // ContainerView builds the images advertised by this persona's Docker daemon.
@@ -133,7 +135,7 @@ func (e *Env) ContainerView(host *vfs.FS, cfg *env.ContainerConfig) *env.Contain
 		Commands: cmds, PID: pid,
 		Env: map[string]string{
 			"HOME": "/root", "HOSTNAME": cfg.Hostname, "USER": host.User, "SHELL": "/bin/sh",
-			"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+			"PATH": containerPath,
 		},
 	}
 }
@@ -163,7 +165,8 @@ func containerProc(nodes, daemon map[string]*vfs.Node, cfg *env.ContainerConfig,
 		KernelRelease: kernelRelease, KernelVersion: kernelVersion, CPUCores: cpuCount,
 		ELFHeader: busybox.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.EM_X86_64), Bits: 64,
 		InitComm: path.Base(init), InitCmdline: strings.Join(cfg.Argv, "\x00") + "\x00",
-		SelfComm: "ash", SelfExe: busyboxPath, SelfPID: 1,
+		InitEnviron: "PATH=" + containerPath + "\x00HOSTNAME=" + cfg.Hostname + "\x00HOME=/root\x00",
+		SelfComm:    "ash", SelfExe: busyboxPath, SelfPID: 1,
 		Procs: []linuxfs.ProcEntry{},
 	})
 	nodes["/proc/sys/kernel/hostname"] = containerFile(boot, cfg.Hostname+"\n", 0o644)

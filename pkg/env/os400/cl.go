@@ -266,7 +266,7 @@ var clSilent = map[string]bool{
 	"OVRDBF": true, "DLTOVR": true, "DLYJOB": true, "CHGCURLIB": true, "ADDENVVAR": true, "CHGENVVAR": true,
 	"CPYF": true, "CPYTOSTMF": true, "CPYFRMSTMF": true, "CRTSAVF": true, "CLRSAVF": true, "SAVLIB": true,
 	"SAVOBJ": true, "RSTOBJ": true, "RSTLIB": true, "GRTOBJAUT": true, "RVKOBJAUT": true, "CHGOBJOWN": true,
-	"STRJRNPF": true, "CHGAUD": true, "CHGOBJAUD": true, "ENDJOB": true, "HLDJOB": true, "RLSJOB": true,
+	"STRJRNPF": true, "CHGAUD": true, "CHGOBJAUD": true, "HLDJOB": true, "RLSJOB": true,
 	"CHGPRF": true, "RUNSQLSTM": true, "SAVSYS": true, "CPYSPLF": true, "DLTSPLF": true, "STRHOSTSVR": true,
 	"ENDHOSTSVR": true, "CHGTCPSVR": true, "ADDTCPPORT": true, "CHGFTPA": true, "CHGSSHA": true, "CRTDTAARA": true,
 	"CHGDTAARA": true, "RUNSQL": true, "ENDSBS": true, "PWRDWNSYS": true,
@@ -294,6 +294,7 @@ var clProgramOnly = map[string]bool{
 // clHandlers implement the commands the persona simulates.
 var clHandlers = map[string]func(*clJob, *clCommand) clResult{
 	"DSPLIBL":   (*clJob).dsplibl,
+	"ENDJOB":    (*clJob).endWorkloadJob,
 	"WRKACTJOB": (*clJob).wrkactjob,
 	"WRKSYSSTS": (*clJob).wrksyssts,
 	"DSPSYSSTS": (*clJob).wrksyssts,
@@ -562,4 +563,22 @@ func (*clJob) strsbs(c *clCommand) clResult {
 		return escape("CPF1010", "Subsystem %s active.", sbs)
 	}
 	return escape("CPF1012", "Subsystem description %s not found.", sbs)
+}
+
+func (j *clJob) endWorkloadJob(c *clCommand) clResult {
+	job := strings.ToUpper(c.get("JOB"))
+	workers, _, _ := j.p.Sh.FS.Workload().Snapshot()
+	for _, w := range workers {
+		if job != fmt.Sprintf("%06d/%s/%s", jobNumber(w.PID), w.User, w.Cmd) {
+			continue
+		}
+		found, failure := j.p.Sh.FS.Workload().Signal(w.PID, "TERM", j.user, j.p.Sh.FS.Superuser())
+		if failure != "" {
+			return escape("CPF1336", "Not authorized to job %s.", job)
+		}
+		if found {
+			return completion("CPC1125", "Job %s ended.", job)
+		}
+	}
+	return clResult{}
 }

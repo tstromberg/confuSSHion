@@ -147,6 +147,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		state := tc.ConnectionState()
 		r.TLS = &state
 	}
+	if host, ok := s.Runner.(interface{ WaitForCPU(context.Context, string) }); ok {
+		host.WaitForCPU(r.Context(), r.RemoteAddr)
+	}
 	body, readErr := readRequest(w, r)
 	authBody, protectedRoute := openwebui.AuditRoute(r.URL.Path)
 	auditBody := body

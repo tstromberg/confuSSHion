@@ -381,7 +381,7 @@ func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
 		"hw.usermem":               "32914210816",
 		"hw.pagesize":              "4096",
 		"hw.hv_vendor":             "",
-		"vm.loadavg":               formatBSDLoadavg(e.host().CurrentLoad()),
+		"vm.loadavg":               formatBSDLoadavg(e.host().LoadFor(proc.Sh.FS)),
 		"vm.swap_total":            "17179869184",
 		"security.jail.jailed":     "0",
 		"vfs.zfs.arc.max":          "25769803776",
@@ -969,8 +969,17 @@ func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) s
 			d.PID, truncate(d.User, 11), thr, memSize(d.VSZKB), memSize(d.RSSKB), state, (d.PID+st.Tick)%4, topTime(d.CPU), pct, truncate(d.Comm, 16))})
 	}
 	for _, vp := range vprocs {
-		rows = append(rows, unixcmd.TopRow{Line: fmt.Sprintf("%5d %-11s   1  20    0    24M  8192K select   1   0:00   0.00%% %s",
-			vp.PID, vp.User, path.Base(vp.Cmd))})
+		state := "select"
+		if vp.CPUPct > 0 {
+			state = "CPU0"
+			running++
+		}
+		if vp.State == "T" {
+			state = "stop"
+		}
+		rows = append(rows, unixcmd.TopRow{Key: vp.CPUPct, Line: fmt.Sprintf("%5d %-11s   1  20    0 %6s %6s %-8s 0 %6s %6.2f%% %s",
+			vp.PID, vp.User, memSize(max(vp.RSSKB*2, 24576)), memSize(max(vp.RSSKB, 8192)),
+			state, topTime(vp.CPU), vp.CPUPct, path.Base(vp.Cmd))})
 	}
 	topPct := 0.10
 	if st.Interactive {
@@ -982,12 +991,14 @@ func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) s
 		unixcmd.TopRow{Line: fmt.Sprintf("%5d %-11s   1  20    0    14M  3420K wait     0   0:00   0.00%% sh", p.Sh.PID, p.Sh.FS.User)},
 		unixcmd.TopRow{Key: topPct, Line: fmt.Sprintf("%5d %-11s   1  20    0    15M  3820K CPU0     0   0:00 %6.2f%% top", p.PID, p.Sh.FS.User, topPct)})
 
-	loads := h.CurrentLoad()
+	loads := h.LoadFor(p.Sh.FS)
 	us, sy := 0.4, 0.2
 	if st.Interactive {
 		us = min(max(totalCPU*0.30, 0.2), 65.0)
 		sy = min(max(totalCPU*0.12, 0.1), 25.0)
 	}
+	_, _, busy := p.Sh.FS.Workload().Snapshot()
+	us = min(max(us, busy*98), 100-sy)
 	id := max(100.0-us-sy, 0.0)
 
 	var sb strings.Builder

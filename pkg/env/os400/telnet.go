@@ -395,11 +395,12 @@ func titleLine(title, sys string) string {
 // wrkactjob is the interactive Work with Active Jobs display.
 func (tj *telnetJob) wrkactjob(sbs string) {
 	jobs := tj.job.activeJobs()
+	_, _, busy := tj.job.p.Sh.FS.Workload().Snapshot()
 	now := time.Now().In(shopZone)
 	heading := []string{
 		titleLine("Work with Active Jobs", tj.e.systemName()),
 		fmt.Sprintf("%79s", now.Format("01/02/06  15:04:05")),
-		fmt.Sprintf(" CPU %%:     3.8     Elapsed time:   00:00:00     Active jobs:   %d", len(jobs)),
+		fmt.Sprintf(" CPU %%:   %5.1f     Elapsed time:   00:00:00     Active jobs:   %d", min(3.8+busy*100, 100), len(jobs)),
 		"",
 		" Type options, press Enter.",
 		"   2=Change   3=Hold   4=End   5=Work with   6=Release   7=Display message",
@@ -417,7 +418,7 @@ func (tj *telnetJob) wrkactjob(sbs string) {
 		if jb.Type == "SBS" {
 			name = jb.Name
 		}
-		lines = append(lines, fmt.Sprintf("  _   %-14s %-10s  %-4s %6.1f  %-15s %s", name, jb.User, jb.Type, jb.CPU/9000, jb.Fn, jb.Status))
+		lines = append(lines, fmt.Sprintf("  _   %-14s %-10s  %-4s %6.1f  %-15s %s", name, jb.User, jb.Type, jb.cpuPercent(), jb.Fn, jb.Status))
 	}
 	footer := []string{" Parameters or command", " F3=Exit   F5=Refresh   F7=Find   F10=Restart statistics   F12=Cancel"}
 	_ = tj.v.pager(heading, lines, footer) //nolint:errcheck // a lost connection ends the menu loop too

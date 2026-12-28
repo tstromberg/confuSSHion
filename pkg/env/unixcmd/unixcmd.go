@@ -15,6 +15,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
 // Style is the userland lineage a command imitates.
@@ -129,6 +130,11 @@ func (h *Host) Up() time.Duration {
 // smooth time-varying drift around h.Load, consistent with /proc/loadavg.
 func (h *Host) CurrentLoad() [3]float64 {
 	return env.LoadAverages(h.Load, h.Boot, time.Now())
+}
+
+// LoadFor includes the resident jobs visible to this client.
+func (h *Host) LoadFor(fsys *vfs.FS) [3]float64 {
+	return fsys.Workload().AddLoad(h.CurrentLoad())
 }
 
 // From returns the address the session logged in from: the real peer when

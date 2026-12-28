@@ -235,7 +235,7 @@ func (e *Env) cmdSysctl(_ context.Context, p *shell.Proc) int {
 		"hw.usermem":               "31842107392",
 		"hw.pagesize":              "4096",
 		"hw.sensors.cpu0.temp0":    "38.00 degC",
-		"vm.loadavg":               formatBSDLoadavg(e.host().CurrentLoad()),
+		"vm.loadavg":               formatBSDLoadavg(e.host().LoadFor(p.Sh.FS)),
 		"vm.swap_size":             "2097152",
 		"vfs.hammer2.version":      "1",
 		"vfs.hammer2.dedup_enable": "1",
@@ -721,7 +721,7 @@ func (e *Env) cmdTop(ctx context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) string {
-	rows := e.procList(p)
+	rows := unixcmd.WithWorkload(p.Sh.FS, e.procList(p))
 	h := e.host()
 	userW := 8
 	for i := range rows {
@@ -738,7 +738,10 @@ func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) s
 			pct = 0.05
 		}
 		state := dflyTopState(&r, p.PID)
-		if st.Interactive {
+		if r.CPUPct > 0 {
+			pct = r.CPUPct
+			state = "CPU" + strconv.Itoa(r.PID%cpuCores)
+		} else if st.Interactive {
 			act := unixcmd.LiveProcSample(st, r.PID, r.Cmd, r.RSSKB, isSelf)
 			pct = act.CPUPct
 			r.CPU += act.ExtraTime
@@ -785,12 +788,14 @@ func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) s
 		running = 1
 	}
 
-	loads := h.CurrentLoad()
+	loads := h.LoadFor(p.Sh.FS)
 	us, sy := 0.4, 0.2
 	if st.Interactive {
 		us = min(max(totalCPU*0.30, 0.2), 65.0)
 		sy = min(max(totalCPU*0.12, 0.1), 25.0)
 	}
+	_, _, busy := p.Sh.FS.Workload().Snapshot()
+	us = min(max(us, busy*98), 100-sy)
 	id := max(100.0-us-sy, 0.0)
 
 	var sb strings.Builder

@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/tstromberg/confuSSHion/pkg/canary"
@@ -545,5 +547,36 @@ func TestWindows11InteractiveCRLFEchoAndBackspace(t *testing.T) {
 	}
 	if !strings.Contains(outBuf.String(), "WORKSTATION-01") {
 		t.Errorf("missing hostname output in:\n%s", outBuf.String())
+	}
+}
+
+func TestWindowsResidentWorkloadParentIDs(t *testing.T) {
+	e, fsys := newTestFS(t)
+	fsys.Over.Workload = env.ResidentWorkload(e.Info().Name, time.Now())
+	procs, _, _ := fsys.Workload().Snapshot()
+	worker := procs[len(procs)-1]
+	code, stdout, stderr := runWin(e, fsys, "wmic process get Name,ProcessId,ParentProcessId", nil)
+	want := fmt.Sprintf("%s %d %d", worker.Cmd, worker.PID, worker.PPID)
+	if code != 0 || !strings.Contains(strings.Join(strings.Fields(stdout), " "), want) {
+		t.Fatalf("WMI did not show %q in the process table: status=%d %q %q", want, code, stdout, stderr)
+	}
+	code, stdout, stderr = runWin(e, fsys, "wmic cpu get LoadPercentage", nil)
+	if code != 0 || !strings.Contains(stdout, "98") {
+		t.Fatalf("WMI CPU load: status=%d %q %q", code, stdout, stderr)
+	}
+}
+
+func TestVintageTlistResidentWorkloadTree(t *testing.T) {
+	e, err := NewNT351(nil, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "Administrator", Group: "Administrators"}
+	fsys.Over.Workload = env.ResidentWorkload(e.Info().Name, time.Now())
+	ps, _, _ := fsys.Workload().Snapshot()
+	code, stdout, stderr := runWin(e, fsys, "tlist -t", nil)
+	branch := fmt.Sprintf("        CMD.EXE (%d)\r\n          NTBACKUP.EXE (%d)", ps[0].PID, ps[1].PID)
+	if code != 0 || !strings.Contains(stdout, "      services.exe (48)\r\n") || !strings.Contains(stdout, branch) {
+		t.Fatalf("TList did not show the service, command interpreter, and backup job as a tree: status=%d %q %q", code, stdout, stderr)
 	}
 }

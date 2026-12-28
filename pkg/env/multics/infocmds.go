@@ -38,6 +38,14 @@ func (e *Env) whoTable(now time.Time, _ bool) []whoEntry {
 // sessionWho is whotab as seen from inside a session, including itself.
 func (s *session) sessionWho() []whoEntry {
 	t := s.env.whoTable(time.Now(), true)
+	workers, _, _ := s.fsys.Workload().Snapshot()
+	for _, w := range workers {
+		for i := range t {
+			if t[i].person == w.User && t[i].daemon {
+				t[i].on = w.Started
+			}
+		}
+	}
 	return append(t, whoEntry{s.person, s.project, s.login, s.termID, s.channel, false})
 }
 

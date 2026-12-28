@@ -108,6 +108,15 @@ func procs(self int) []proc {
 }
 
 func cmdPs(_ context.Context, s *session, _ []string, sio stdio) string {
+	workers, _, _ := s.fsys.Workload().Snapshot()
+	for _, w := range workers {
+		state := "ready"
+		if w.Stopped {
+			state = "stopped"
+		}
+		p := proc{pid: w.PID, group: w.PPID, module: strings.TrimSuffix(w.Cmd, ".dis"), state: state, sizeK: w.RSSKB, ms: int(w.CPU.Milliseconds())}
+		wprint(sio.out, p.status(w.User, s.env.BootTime)+"\n")
+	}
 	for _, p := range procs(s.nextPID - 1) {
 		wprint(sio.out, p.status(s.user, s.env.BootTime)+"\n")
 	}
@@ -844,6 +853,13 @@ func cmdKill(_ context.Context, s *session, args []string, sio stdio) string {
 	for _, t := range targets {
 		pid, err := strconv.Atoi(t)
 		if err != nil { // a module name: kill every process running it
+			continue
+		}
+		if found, failure := s.fsys.Workload().Signal(pid, "KILL", s.user, s.fsys.Superuser()); found {
+			if failure != "" {
+				wprintf(sio.err, "kill: %s\n", failure)
+				status = "errors"
+			}
 			continue
 		}
 		known := slices.ContainsFunc(procs(0), func(p proc) bool { return p.pid == pid })

@@ -1,7 +1,9 @@
 package ultrix
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"path"
 	"slices"
 	"strconv"
@@ -381,14 +383,16 @@ func cmdUmount(_ context.Context, p *shell.Proc) int {
 func cmdVmstat(_ context.Context, p *shell.Proc) int {
 	p.Printf(" procs     memory              page            disk       faults      cpu\n")
 	p.Printf(" r b w   avm   fre  re at  pi  po  fr  de  sr r0 r1 r2   in   sy  cs us sy id\n")
-	p.Printf(" 0 0 0 14210 38420   0  0   0   0   0   0   0  1  0  0   64  112  38  1  2 97\n")
+	_, _, busy := p.Sh.FS.Workload().Snapshot()
+	us := 1 + int(busy*96)
+	p.Printf(" %d 0 0 14210 38420   0  0   0   0   0   0   0  1  0  0   64  112  38 %2d  2 %2d\n", int(busy+0.5), us, 98-us)
 	return 0
 }
 
 func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 	h := e.host()
 	users := unixcmd.Users(p)
-	p.Printf("%s\n", unixcmd.UptimeLine(h, users))
+	p.Printf("%s\n", unixcmd.UptimeLineFor(h, p, users))
 	p.Printf("User     tty       login@  idle   JCPU   PCPU  what\n")
 	if users == 0 {
 		return 0
@@ -405,7 +409,7 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdPs(_ context.Context, p *shell.Proc) int {
-	allProcs, allUsers, noTTY, userFmt := false, false, false, false
+	allProcs, allUsers, noTTY, userFmt, long := false, false, false, false, false
 	for _, arg := range p.Args[1:] {
 		clean := strings.TrimPrefix(arg, "-")
 		for i := range len(clean) {
@@ -418,6 +422,8 @@ func cmdPs(_ context.Context, p *shell.Proc) int {
 				noTTY = true
 			case 'u':
 				userFmt = true
+			case 'l':
+				long = true
 			default:
 			}
 		}
@@ -427,6 +433,8 @@ func cmdPs(_ context.Context, p *shell.Proc) int {
 		pid, sz, rss             int
 		mem                      float64
 	}
+	cpu := map[int]float64{}
+	parents := map[int]int{42: 1, 84: 1, 112: 1, 140: 1, p.Sh.PID: p.Sh.PID - 1, p.PID: p.Sh.PID}
 	curUser := p.Sh.FS.User
 	sshdSessPID := max(p.Sh.PID-1, 141)
 	all := []uRow{
@@ -437,7 +445,10 @@ func cmdPs(_ context.Context, p *shell.Proc) int {
 		{"root", "?", "I", "0:06", "/usr/local/sbin/sshd", 140, 1420, 840, 1.2},
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		all = append(all, uRow{vp.User, "?", "S", "0:00", vp.Args, vp.PID, 1024, 512, 0.8})
+		state, elapsed := cmp.Or(vp.State, "S"), fmt.Sprintf("%d:%02d", int(vp.CPU.Minutes()), int(vp.CPU.Seconds())%60)
+		rss := cmp.Or(vp.RSSKB, 512)
+		all = append(all, uRow{vp.User, "?", state, elapsed, vp.Args, vp.PID, rss * 2, rss, float64(rss) * 100 / 65536})
+		cpu[vp.PID], parents[vp.PID] = vp.CPUPct, vp.PPID
 	}
 	all = append(all,
 		uRow{curUser, "?", "S", "0:00", "sshd: " + curUser + "@ttyp0", sshdSessPID, 1480, 880, 1.2},
@@ -462,10 +473,17 @@ func cmdPs(_ context.Context, p *shell.Proc) int {
 			rows = append(rows, r)
 		}
 	}
+	if long {
+		p.Printf("  PID  PPID   SZ  RSS TT STAT  TIME COMMAND\n")
+		for _, r := range rows {
+			p.Printf("%5d %5d %4d %4d %-2s %-4s %5s %s\n", r.pid, parents[r.pid], r.sz, r.rss, r.tty, r.stat, r.tm, r.cmd)
+		}
+		return 0
+	}
 	if userFmt {
 		p.Printf("USER       PID %%CPU %%MEM   SZ  RSS TT STAT  TIME COMMAND\n")
 		for _, r := range rows {
-			p.Printf("%-8s %5d  0.0  %3.1f %4d %4d %-2s %-4s %5s %s\n", r.user, r.pid, r.mem, r.sz, r.rss, r.tty, r.stat, r.tm, r.cmd)
+			p.Printf("%-8s %5d %4.1f  %3.1f %4d %4d %-2s %-4s %5s %s\n", r.user, r.pid, cpu[r.pid], r.mem, r.sz, r.rss, r.tty, r.stat, r.tm, r.cmd)
 		}
 		return 0
 	}

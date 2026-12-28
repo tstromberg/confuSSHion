@@ -1,6 +1,7 @@
 package workstation
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -309,7 +310,7 @@ func (e *Env) host() *unixcmd.Host {
 func (*Env) w(h *unixcmd.Host) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
 		users := unixcmd.Users(p)
-		p.Printf("%s\n", unixcmd.UptimeLine(h, users))
+		p.Printf("%s\n", unixcmd.UptimeLineFor(h, p, users))
 		switch h.Style {
 		case unixcmd.BSD43:
 			p.Printf("User     tty       login@  idle   JCPU   PCPU  what\n")
@@ -676,7 +677,12 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	}
 	add(Process{PID: p.Sh.PID, PPID: 1, User: p.Sh.FS.User, TTY: tty, Command: "-" + path.Base(e.Profile.Shell)}, "Ss", p.Sh.Login)
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		add(Process{PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "??", Command: vp.Args}, "S", time.Now())
+		add(Process{PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "??", Command: vp.Args}, cmp.Or(vp.State, "S"), time.Unix(vp.Started, 0))
+		row := &rows[len(rows)-1]
+		row.CPU, row.CPUPct = vp.CPU, vp.CPUPct
+		if vp.RSSKB > 0 {
+			row.VSZKB, row.RSSKB = vp.RSSKB*2, vp.RSSKB
+		}
 	}
 	add(Process{PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: tty, Command: strings.Join(p.Args, " ")}, "R+", time.Now())
 	return rows

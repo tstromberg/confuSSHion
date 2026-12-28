@@ -376,13 +376,15 @@ func (e *Env) cmdTop(ctx context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) string {
-	rows := e.procList(p)
+	rows := unixcmd.WithWorkload(p.Sh.FS, e.procList(p))
 	h := e.host()
 	uDelta, sDelta := unixcmd.MonitorCPUJitter(st.Tick)
-	loads := h.CurrentLoad()
+	loads := h.LoadFor(p.Sh.FS)
 	load0 := max(loads[0]+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
 	us := max(0.0+uDelta, 0.0)
 	sy := max(0.3+sDelta, 0.0)
+	_, _, busy := p.Sh.FS.Workload().Snapshot()
+	us = min(max(us, busy*98), 100-sy)
 	id := max(100.0-us-sy, 0.0)
 
 	var sb strings.Builder
@@ -391,7 +393,13 @@ func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) s
 	head = fmt.Sprintf("%-48s  %s", head, unixcmd.TopUptime(time.Since(e.BootTime)+30*time.Second))
 	fmt.Fprintf(&sb, "%-71s%s\n", head, h.Now().Format("15:04:05"))
 	totalProcs := max(len(rows)+unixcmd.LiveProcCountDelta(st), 2)
-	fmt.Fprintf(&sb, "%d processes: %d sleeping, 1 on CPU\n", totalProcs, totalProcs-1)
+	running := 1
+	for _, row := range rows {
+		if row.CPUPct > 0 {
+			running++
+		}
+	}
+	fmt.Fprintf(&sb, "%d processes: %d sleeping, %d on CPU\n", totalProcs, max(totalProcs-running, 0), running)
 	fmt.Fprintf(&sb, "CPU states: %4.1f%% user,  0.0%% nice, %4.1f%% system,  0.0%% interrupt, %4.1f%% idle\n", us, sy, id)
 	sb.WriteString("Memory: 18M Act, 4200K Inact, 6800K Wired, 2412K Exec, 9816K File, 34M Free\n")
 	sb.WriteString("Swap: 89M Total, 89M Free / Pools: 3108K Used / Network: 1K In, 1K Out\n\n")
@@ -400,6 +408,9 @@ func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) s
 	for i := range rows {
 		r := &rows[i]
 		pri, state, pct := 85, "wait", 0.0
+		if r.CPUPct > 0 {
+			pri, state, pct = 43, "CPU", r.CPUPct
+		}
 		if r.PID == p.PID {
 			pri, state, pct = 43, "CPU", max(0.05+uDelta*0.1, 0.0)
 		}

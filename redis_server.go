@@ -143,6 +143,10 @@ func (b *redisBackend) session(first string) *holodeck.ServiceSession {
 
 // Note adds a command and its reply to the transcript, in the "-- " outcome
 // form the PostgreSQL decoy uses.
+func (b *redisBackend) WaitForCPU(ctx context.Context) {
+	b.h.WaitForCPU(ctx, b.remote)
+}
+
 func (b *redisBackend) Note(cmd, reply string) {
 	// Quote a command name that could be mistaken for a reply prefix.
 	if strings.HasPrefix(cmd, "-- ") {

@@ -40,21 +40,22 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) error {
 	ensureParentDirs(nodes, "/etc/ipf/ipf.conf", 0o755, "root", "sys", e.BootTime)
 	setFile(nodes, "/etc/ipf/ipf.conf", "# Solaris IP Filter rules\n"+defaultSolarisIPFRules, 0o644, "root", "sys", e.BootTime)
 	ensureManBinary(nodes)
-	ensureDiskCommandStubs(nodes)
+	ensureCommandStubs(nodes)
 	return nil
 }
 
-// ensureDiskCommandStubs installs SPARC ELF executable stubs for standard
-// Solaris 11.2 disk and device administration commands when absent from the
-// base image.
-func ensureDiskCommandStubs(nodes map[string]*vfs.Node) {
+// ensureCommandStubs installs SPARC ELF executable stubs for standard
+// Solaris 11.2 commands when absent from the base image.
+func ensureCommandStubs(nodes map[string]*vfs.Node) {
 	stub := make([]byte, 64)
 	copy(stub, "\x7fELF\x01\x02\x01") // 32-bit big-endian ELF
 	stub[17] = 2                      // ET_EXEC
 	stub[19] = 18                     // EM_SPARC32PLUS
 	mtime := time.Date(2014, 6, 24, 18, 0, 0, 0, time.UTC)
 	for _, p := range []string{
+		"/usr/bin/cat",
 		"/usr/bin/iostat",
+		"/usr/bin/tr",
 		"/usr/sbin/format",
 		"/usr/sbin/prtvtoc",
 		"/usr/sbin/cfgadm",

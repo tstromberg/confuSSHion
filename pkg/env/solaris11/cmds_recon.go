@@ -1,6 +1,7 @@
 package solaris11
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -310,7 +311,7 @@ func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
 
 func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 	users := unixcmd.Users(p)
-	p.Printf("%s\n", unixcmd.UptimeLine(e.host(), users))
+	p.Printf("%s\n", unixcmd.UptimeLineFor(e.host(), p, users))
 	p.Printf("User     tty           login@  idle   JCPU   PCPU  what\n")
 	if users == 0 {
 		return 0
@@ -414,8 +415,8 @@ func (e *Env) cmdPs(ctx context.Context, proc *shell.Proc) int {
 		}
 		seenPID[vp.PID] = true
 		candidates = append(candidates, Process{
-			PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "pts/0", State: "S", Zone: "global",
-			Start: time.Unix(vp.Started, 0).UTC(), VSZKB: 8192, RSSKB: 4096, Cmd: vp.Cmd, Args: vp.Args,
+			PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "?", State: cmp.Or(vp.State, "S"), Zone: "global",
+			Start: time.Unix(vp.Started, 0).UTC(), VSZKB: max(vp.RSSKB*2, 8192), RSSKB: max(vp.RSSKB, 4096), Cmd: vp.Cmd, Args: vp.Args, CPUTime: vp.CPU,
 		})
 	}
 	for _, job := range proc.Sh.Jobs() {
@@ -611,6 +612,20 @@ func (e *Env) renderPrstatFrame(proc *shell.Proc, showUsers, showZones bool, lim
 			addProc(e.Processes[i], false)
 		}
 	}
+	workers, _, _ := proc.Sh.FS.Workload().Snapshot()
+	for _, w := range workers {
+		state := "sleep"
+		switch {
+		case w.Stopped:
+			state = "stop"
+		case w.CPUPct > 0:
+			state = fmt.Sprintf("cpu%d", w.PID%ncpus)
+		}
+		rows = append(rows, prRow{pr: Process{
+			PID: w.PID, PPID: w.PPID, User: w.User, Cmd: w.Cmd, Args: w.Args,
+			Zone: "global", VSZKB: w.RSSKB * 2, RSSKB: w.RSSKB, CPUTime: w.CPU,
+		}, cpuPct: w.CPUPct / float64(ncpus), state: state, pri: 59, nlwp: max(int(w.CPUPct/100+0.99), 1)})
+	}
 	addProc(Process{PID: proc.Sh.PID, User: proc.Sh.FS.User, State: "sleep", Zone: "global", VSZKB: 6144, RSSKB: 3840, Cmd: "bash"}, false)
 	addProc(Process{PID: proc.PID, User: proc.Sh.FS.User, State: "cpu0", Zone: "global", VSZKB: 4608, RSSKB: 2944, Cmd: "prstat"}, true)
 
@@ -677,7 +692,7 @@ func (e *Env) renderPrstatFrame(proc *shell.Proc, showUsers, showZones bool, lim
 		}
 		fmt.Fprintf(&sb, "     1        8   48M   34M   0.1%%   0:00:%02d %3.1f%% app01\n", 18+(st.Tick/5)%40, appCPU)
 	}
-	loads := e.host().CurrentLoad()
+	loads := e.host().LoadFor(proc.Sh.FS)
 	totalProcs := max(len(e.Processes)+2+procDelta, len(rows))
 	fmt.Fprintf(&sb, "Total: %d processes, %d lwps, load averages: %.2f, %.2f, %.2f\n",
 		totalProcs, max(totalLWPs+procDelta, 148), loads[0], loads[1], loads[2])

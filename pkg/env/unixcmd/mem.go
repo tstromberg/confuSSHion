@@ -213,8 +213,16 @@ func humanKB(kb int) string {
 func Vmstat(h *Host, mem Memory) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
 		swpd := mem.SwapTotalKB - mem.SwapFreeKB
-		mid := fmt.Sprintf("%6d %6d %6d %6d    0    0     1     2   44  118  0  0 99  0  0",
-			swpd, mem.FreeKB, mem.BuffersKB, mem.CachedKB)
+		procs, _, busy := p.Sh.FS.Workload().Snapshot()
+		running := 1
+		for _, job := range procs {
+			if job.CPUPct > 0 {
+				running++
+			}
+		}
+		userCPU := int(busy * 98)
+		mid := fmt.Sprintf("%6d %6d %6d %6d    0    0     1     2   44  118 %2d  0 %2d  0  0",
+			swpd, mem.FreeKB, mem.BuffersKB, mem.CachedKB, userCPU, 99-userCPU)
 		cpu, cols := "-----cpu-----", " us sy id wa st"
 		sys := "--system--"
 		if h.Style == Linux {
@@ -228,7 +236,7 @@ func Vmstat(h *Host, mem Memory) shell.Command {
 		}
 		p.Printf("procs -----------memory---------- ---swap-- -----io---- %s %s\n", sys, cpu)
 		p.Printf(" r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs%s\n", cols)
-		p.Printf(" 1  0 %s\n", mid)
+		p.Printf("%2d  0 %s\n", running, mid)
 		return 0
 	}
 }

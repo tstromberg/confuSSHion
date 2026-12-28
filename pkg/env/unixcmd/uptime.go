@@ -47,7 +47,7 @@ func Uptime(h *Host) shell.Command {
 				}
 			}
 		}
-		p.Printf("%s\n", UptimeLine(h, Users(p)))
+		p.Printf("%s\n", UptimeLineFor(h, p, Users(p)))
 		return 0
 	}
 }
@@ -92,12 +92,17 @@ func procpsNGUptime(h *Host, p *shell.Proc) int {
 			return 1
 		}
 	}
-	p.Printf("%s\n", UptimeLine(h, Users(p)))
+	p.Printf("%s\n", UptimeLineFor(h, p, Users(p)))
 	return 0
 }
 
 // UptimeLine returns the first line of uptime(1) and w(1) in h's lineage,
 // with users sessions logged in.
+// UptimeLineFor reports the load visible to the caller.
+func UptimeLineFor(h *Host, p *shell.Proc, users int) string {
+	return uptimeLineWithLoad(h, users, h.LoadFor(p.Sh.FS))
+}
+
 func UptimeLine(h *Host, users int) string {
 	return uptimeLineWithLoad(h, users, h.CurrentLoad())
 }
@@ -234,7 +239,7 @@ func W(h *Host) shell.Command {
 		}
 		users := Users(p)
 		if header {
-			p.Printf("%s\n", UptimeLine(h, users))
+			p.Printf("%s\n", UptimeLineFor(h, p, users))
 			cols := "USER     TTY      "
 			if showFrom {
 				cols += "FROM             "

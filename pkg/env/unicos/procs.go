@@ -138,8 +138,13 @@ func (e *Env) processes(p *shell.Proc) []proc {
 		proc{pid: p.Sh.PID, ppid: p.Sh.PID - 1, jid: jid, user: user, tty: tty, cmd: sh, sz: 46, state: 'S'},
 	)
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		vt, vjid, state, sz := tty, jid, byte('S'), 52
+		if vp.State != "" {
+			vt, vjid, state, sz = "?", 2100, vp.State[0], max(vp.RSSKB/4, 1)
+		}
 		out = append(out, proc{
-			pid: vp.PID, ppid: vp.PPID, jid: jid, user: vp.User, tty: tty, cmd: baseCmd(vp.Cmd), sz: 52, state: 'S',
+			pid: vp.PID, ppid: vp.PPID, jid: vjid, user: vp.User, tty: vt, cmd: baseCmd(vp.Cmd),
+			sz: sz, state: state, cpu: vp.CPU,
 		})
 	}
 	return out

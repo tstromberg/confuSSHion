@@ -55,6 +55,11 @@ func (e *Env) processes(p *shell.Proc) []process {
 	}
 	out = append(out, process{user: me, job: job + "2", tty: "ttyp0000", args: "-sh", start: p.Sh.Login, pid: shPID, ppid: parent})
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		if vp.State != "" {
+			out = append(out, process{user: strings.ToUpper(vp.User), job: vp.Cmd, tty: "?", args: vp.Args,
+				pid: vp.PID, ppid: vp.PPID, start: time.Unix(vp.Started, 0), cpu: vp.CPU})
+			continue
+		}
 		out = append(out, process{
 			user: strings.ToUpper(vp.User), job: job + "4", tty: "ttyp0000", args: vp.Args,
 			start: time.Unix(vp.Started, 0), pid: zosPID(40 + vp.PID%20), ppid: shPID,

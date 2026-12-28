@@ -425,6 +425,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		ELFHeader:     x86,
 		InitComm:      "sshd",
 		InitCmdline:   "/usr/bin/sshd\x00-D\x00-e\x00",
+		InitEnviron:   "PATH=" + containerPath + "\x00HOSTNAME=" + host + "\x00HOME=/root\x00",
 		InitExe:       "/usr/bin/sshd",
 		InitCgroup:    "0::/",
 		SelfComm:      "ash",

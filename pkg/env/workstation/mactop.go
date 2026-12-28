@@ -475,7 +475,7 @@ func (e *Env) macTop(ctx context.Context, p *shell.Proc) int {
 				procs[i].sample = sample
 			}
 			rows := e.macTopRows(procs, opts)
-			globals := e.macGlobals(procs, sample, sample*opts.sleep, true)
+			globals := e.macGlobals(p, procs, sample, sample*opts.sleep, true)
 			for _, g := range globals {
 				p.Printf("%s\n", g)
 			}
@@ -496,7 +496,7 @@ func (e *Env) macTop(ctx context.Context, p *shell.Proc) int {
 				procs[i].sample = sample
 			}
 			rows := e.macTopRows(procs, opts)
-			globals := e.macGlobals(procs, sample, sample*sleepSec, false)
+			globals := e.macGlobals(p, procs, sample, sample*sleepSec, false)
 			screen := macScreenGlobals(globals, st.Cols)
 			table := macScreenTable(rows, cols, st.Cols, max(st.Rows-len(screen)-1, 4))
 			return strings.Join(screen, "\n") + "\n\n" + table + "\n"
@@ -648,7 +648,7 @@ func macScreenGlobals(globals []string, width int) []string {
 
 // macGlobals returns the global statistic lines in display order, with the
 // time second. Sample n comes elapsed seconds after the first.
-func (e *Env) macGlobals(procs []macProc, n, elapsed int, logging bool) []string {
+func (e *Env) macGlobals(p *shell.Proc, procs []macProc, n, elapsed int, logging bool) []string {
 	h := e.host()
 	states := map[string]int{}
 	threads := 0
@@ -673,7 +673,9 @@ func (e *Env) macGlobals(procs []macProc, n, elapsed int, logging bool) []string
 		user, sys = 294, 405
 	}
 	physMB := e.Profile.MemoryMB
-	loads := h.CurrentLoad()
+	loads := h.LoadFor(p.Sh.FS)
+	_, _, busy := p.Sh.FS.Workload().Snapshot()
+	user = min(max(user, int(busy*10000)), 10000-sys)
 	return []string{
 		b.String(),
 		clock,
@@ -699,7 +701,7 @@ func (e *Env) macProcs(p *shell.Proc) []macProc {
 		stats:       macStats{61213, 1170, 2846911, 2146402, 0, 0, int(uptime / (2 * time.Millisecond)), 0, 3487211},
 		statsGrowth: macStats{msgsent: 7, msgrecv: 5, csw: 1611, idlew: 412},
 	}}
-	list := e.procList(p)
+	list := unixcmd.WithWorkload(p.Sh.FS, e.procList(p))
 	for i := range list {
 		r := &list[i]
 		comm := r.Cmd

@@ -165,6 +165,7 @@ type Spec struct {
 	// PID 1 (init) metadata.
 	InitComm    string // e.g. "systemd", "procd", "init", "sshd"
 	InitCmdline string // NUL-separated, e.g. "/sbin/procd\x00"
+	InitEnviron string // NUL-terminated environment, defaults to Linux kernel init variables
 	InitExe     string // symlink target for /proc/1/exe, e.g. "/sbin/procd"
 	InitCgroup  string // optional /proc/1/cgroup (empty omits)
 
@@ -345,6 +346,13 @@ func (b *builder) applyProcPIDs(spec *Spec) {
 	initCmd := defaultStr(spec.InitCmdline, "/sbin/init\x00")
 	b.putIfMissing("/proc/1/cmdline", initCmd, 0o444)
 	b.putIfMissing("/proc/1/comm", initComm+"\n", 0o444)
+	if b.nodes["/proc/1/environ"] == nil {
+		// Procfs reports zero size even when the environment has contents.
+		b.nodes["/proc/1/environ"] = &vfs.Node{
+			Mode: 0o400, Owner: "root", Group: "root", MTime: b.now,
+			Data: []byte(defaultStr(spec.InitEnviron, "HOME=/\x00TERM=linux\x00")),
+		}
+	}
 	b.putIfMissing("/proc/1/status", formatProcStatus(initComm, 1, 0, spec.Bits), 0o444)
 	if spec.InitCgroup != "" {
 		b.putIfMissing("/proc/1/cgroup", ensureNL(spec.InitCgroup), 0o444)

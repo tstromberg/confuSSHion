@@ -124,6 +124,9 @@ func (i *Instance) ServeConn(ctx context.Context, nc net.Conn, b Backend) {
 			b.Note(strings.Join(args, " "), "(connection closed: possible security attack)")
 			return
 		}
+		if host, ok := b.(interface{ WaitForCPU(context.Context) }); ok {
+			host.WaitForCPU(ctx)
+		}
 		rep, quit := c.dispatch(ctx, args)
 		if httpPending {
 			b.Note(quoteArgs(args), "(reply discarded before write) "+rep.String())

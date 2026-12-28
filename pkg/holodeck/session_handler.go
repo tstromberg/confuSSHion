@@ -367,6 +367,7 @@ func (h *Holodeck) handlePersona(
 
 	// Legacy `scp -t` / `scp -f` over SSH exec shares the exact same per-IP VFS.
 	if scpArgs, isSCP := xfer.IsServerSCP(session.Command()); isSCP {
+		fsys.Workload().WaitForCPU(ctx, 210*time.Millisecond)
 		h.setActiveCmd(sess.SID, sess.LoginCommand)
 		h.notifyCommand(sess, sess.LoginCommand)
 		status := xfer.ServeSCP(fsys, home, scpArgs, session)
@@ -378,6 +379,7 @@ func (h *Holodeck) handlePersona(
 	}
 
 	onStart := func(cmd string) {
+		fsys.Workload().WaitForCPU(ctx, 210*time.Millisecond)
 		transfers.Drain()
 		h.setActiveCmd(sess.SID, cmd)
 		klog.V(2).Infof("session[%s] cmd start persona=%q host=%q user=%q from=%s cmd=%q",
@@ -635,6 +637,7 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 	transfers := newTransferCollector(fsys)
 	fsys.SetMeta(env.MetaPeer, sess.RemoteAddr)
 	fsys.SetMeta(env.MetaService, "ssh")
+	fsys.Workload().WaitForCPU(ctx, 210*time.Millisecond)
 	if err := xfer.ServeSFTP(fsys, home, cs); err != nil {
 		klog.Errorf("session[%s] sftp error from=%s: %v", sid, remoteIP, err)
 		h.recordEvent(ctx, sess, "sftp", "sftp", err.Error(), 1)

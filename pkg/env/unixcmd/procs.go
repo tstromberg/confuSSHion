@@ -11,25 +11,27 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
 // Proc is one row of a Linux process table.
 type Proc struct {
-	Start  time.Time // zero means at boot
-	User   string
-	TTY    string // "?" for daemons
-	Stat   string // "Ss", "R+", ...
-	PR     string // top priority ("20", "rt", "15", "0"); empty defaults to "20"
-	Cmd    string // comm, as top shows it
-	Args   string // full command line
-	CPU    time.Duration
-	CPUPct float64 // instantaneous %CPU for top; 0 defaults to a small value for R-state procs
-	PID    int
-	PPID   int
-	NI     int
-	VSZKB  int
-	RSSKB  int
-	SHRKB  int // shared memory in KiB; 0 falls back to a bounded default
+	Start    time.Time // zero means at boot
+	User     string
+	TTY      string // "?" for daemons
+	Stat     string // "Ss", "R+", ...
+	PR       string // top priority ("20", "rt", "15", "0"); empty defaults to "20"
+	Cmd      string // comm, as top shows it
+	Args     string // full command line
+	CPU      time.Duration
+	CPUPct   float64 // instantaneous %CPU for top; 0 defaults to a small value for R-state procs
+	PID      int
+	PPID     int
+	NI       int
+	VSZKB    int
+	RSSKB    int
+	resident bool // CPU time is provided by the scheduler model
+	SHRKB    int  // shared memory in KiB; 0 falls back to a bounded default
 }
 
 // Procs lists the processes a session sees, its own shell included.
@@ -78,6 +80,7 @@ type psOpts struct {
 	noTTY         bool // x: include processes without a controlling terminal
 	user, full    bool
 	noHeader      bool
+	forest        bool
 	wide          int // how many times w was given
 }
 
@@ -140,7 +143,9 @@ func parsePS(args []string) *psOpts {
 				default:
 					o.addList(set, val)
 				}
-			case name == "forest" || name == "headers":
+			case name == "forest":
+				o.forest = true
+			case name == "headers":
 			default:
 				o.bad = "unknown gnu long option"
 			}
@@ -173,6 +178,8 @@ func parsePS(args []string) *psOpts {
 				o.user = true
 			case c == 'u' || c == 'U':
 				o.addList("u", rest())
+			case c == 'f' && bsd || c == 'H' && !bsd:
+				o.forest = true
 			case c == 'f' && !bsd:
 				o.full = true
 			case c == 'o':
@@ -237,6 +244,9 @@ func PS(h *Host, mem Memory, procs Procs) shell.Command {
 			}
 		}
 		slices.SortStableFunc(rows, func(a, b Proc) int { return cmp.Compare(a.PID, b.PID) })
+		if o.forest {
+			rows = processForest(rows)
+		}
 		if cols == nil {
 			// procps's own formats, as its format names define them.
 			var specs []string
@@ -267,6 +277,40 @@ func PS(h *Host, mem Memory, procs Procs) shell.Command {
 	}
 }
 
+// processForest orders each sibling list by PID and indents its descendants.
+func processForest(rows []Proc) []Proc {
+	children := make(map[int][]Proc)
+	present := make(map[int]bool)
+	for _, row := range rows {
+		present[row.PID] = true
+		children[row.PPID] = append(children[row.PPID], row)
+	}
+	ordered := make([]Proc, 0, len(rows))
+	var visit func(Proc, int)
+	visit = func(row Proc, depth int) {
+		if !present[row.PID] {
+			return
+		}
+		present[row.PID] = false
+		if depth > 0 {
+			row.Args = strings.Repeat(" ", depth*4-4) + `\_ ` + cmp.Or(row.Args, row.Cmd)
+		}
+		ordered = append(ordered, row)
+		for _, child := range children[row.PID] {
+			visit(child, depth+1)
+		}
+	}
+	for _, row := range rows {
+		if _, hasParent := present[row.PPID]; !hasParent || row.PPID == row.PID {
+			visit(row, 0)
+		}
+	}
+	for _, row := range rows {
+		visit(row, 0)
+	}
+	return ordered
+}
+
 const metaCPUTime = "proc:cputime"
 
 // shownCPU returns the CPU time, beyond what Procs reports, that top has
@@ -285,9 +329,36 @@ func shownCPU(p *shell.Proc) map[int]time.Duration {
 // currentProcs returns procs with the CPU time top has shown them to have
 // used.
 func currentProcs(p *shell.Proc, procs Procs) []Proc {
-	rows, shown := procs(p), shownCPU(p)
+	rows, shown := WithWorkload(p.Sh.FS, procs(p)), shownCPU(p)
 	for i := range rows {
-		rows[i].CPU += shown[rows[i].PID]
+		if !rows[i].resident {
+			rows[i].CPU += shown[rows[i].PID]
+		}
+	}
+	return rows
+}
+
+// WithWorkload fills in the resource counters of resident processes already
+// present in rows and adds them where the native process table omitted them.
+func WithWorkload(fsys *vfs.FS, rows []Proc) []Proc {
+	workers, _, _ := fsys.Workload().Snapshot()
+	for _, worker := range workers {
+		stat := "S"
+		switch {
+		case worker.Stopped:
+			stat = "T"
+		case worker.CPUPct > 0:
+			stat = "R"
+		}
+		row := Proc{PID: worker.PID, PPID: worker.PPID, User: worker.User, Cmd: worker.Cmd,
+			Args: worker.Args, TTY: "?", Stat: stat, Start: worker.Started, CPU: worker.CPU,
+			CPUPct: worker.CPUPct, RSSKB: worker.RSSKB, VSZKB: worker.RSSKB * 2, resident: true}
+		index := slices.IndexFunc(rows, func(p Proc) bool { return p.PID == worker.PID })
+		if index == -1 {
+			rows = append(rows, row)
+		} else {
+			rows[index] = row
+		}
 	}
 	return rows
 }
@@ -423,7 +494,7 @@ func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st Mo
 		isSelf := r.PID == p.PID
 		pct := topCPUPct(h, &r)
 		onCPU := strings.HasPrefix(r.Stat, "R")
-		if st.Interactive && r.CPUPct == 0 {
+		if st.Interactive && r.CPUPct == 0 && !r.resident {
 			act := LiveProcSample(st, r.PID, r.Cmd, r.RSSKB, isSelf)
 			var gained time.Duration
 			pct, gained = topUsage(h, &r, st, isSelf)
@@ -480,7 +551,7 @@ func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st Mo
 	})
 
 	var sb strings.Builder
-	loads := h.CurrentLoad()
+	loads := h.LoadFor(p.Sh.FS)
 	cache := mem.BuffersKB + mem.CachedKB + mem.SReclaimableKB
 	freeKB := mem.FreeKB
 	availKB := mem.AvailableKB
@@ -522,6 +593,8 @@ func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st Mo
 			us = min(max(totalCPU*0.45, 0.2), 65.0)
 			sy = min(max(totalCPU*0.18, 0.1), 25.0)
 		}
+		_, _, busy := p.Sh.FS.Workload().Snapshot()
+		us = min(max(us, busy*98), 100-sy)
 		id := max(100.0-us-sy, 0.0)
 		fmt.Fprintf(&sb, "Cpu(s): %4.1f%%us, %4.1f%%sy,  0.0%%ni, %4.1f%%id,  0.0%%wa,  0.0%%hi,  0.0%%si,  0.0%%st\n", us, sy, id)
 		fmt.Fprintf(&sb, "Mem:  %8dk total, %8dk used, %8dk free, %8dk buffers\n",
@@ -554,7 +627,11 @@ func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st Mo
 	if h.CPUs > 0 {
 		// %Cpu(s) averages every CPU; a process's %CPU is of one.
 		busy := totalCPU / float64(h.CPUs)
+		busy = min(busy, 98)
 		us, sy = busy*0.7+max(uDelta, 0)*0.3, busy*0.3+max(sDelta, 0)*0.5
+	} else {
+		_, _, busy := p.Sh.FS.Workload().Snapshot()
+		us = min(max(us, busy*98), 100-sy)
 	}
 	id := max(100.0-us-sy, 0.0)
 	if st.PerCPU {

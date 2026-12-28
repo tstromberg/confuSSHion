@@ -244,7 +244,7 @@ func BSDPS(h *Host, memKB int, tt BSDTTY, procs Procs) shell.Command {
 		c := &bsdCtx{h: h, now: h.Now(), tt: tt, users: psUsers(p), memKB: memKB}
 		selected := len(o.pids) > 0 || len(o.users) > 0
 		var rows [][]string
-		for _, r := range procs(p) { //nolint:gocritic // each row is read once
+		for _, r := range currentProcs(p, procs) { //nolint:gocritic // each row is read once
 			switch {
 			case selected && !o.pids[r.PID] && !o.users[r.User]:
 				continue
@@ -324,7 +324,7 @@ func bsdStarted(t, now time.Time) string {
 func BSDW(h *Host, tty string, fromWidth int, idle string) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
 		users := Users(p)
-		p.Printf("%s\n", UptimeLine(h, users))
+		p.Printf("%s\n", UptimeLineFor(h, p, users))
 		p.Printf("USER    TTY %-*s LOGIN@  IDLE WHAT\n", fromWidth, "FROM")
 		if users > 0 {
 			p.Printf("%-7s %-3s %-*s %s %5s w\n", p.Sh.FS.User, tty, fromWidth, h.From(p), h.Login(p).Format("3:04PM"), idle)

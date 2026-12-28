@@ -84,18 +84,19 @@ var subsystems = []string{"ERPSBS", "QBATCH", "QCMN", "QCTL", "QHTTPSVR", "QINTE
 
 // activeJob is a job WRKACTJOB lists.
 type activeJob struct {
-	Sbs     string
-	Name    string
-	User    string
-	Type    string
-	Fn      string
-	Status  string
-	Port    []int
-	Number  int
-	Pool    int
-	Pty     int
-	CPU     float64
-	Threads int
+	Sbs        string
+	Name       string
+	User       string
+	Type       string
+	Fn         string
+	Status     string
+	Port       []int
+	Number     int
+	Pool       int
+	Pty        int
+	CPU        float64
+	CPUPercent float64
+	Threads    int
 }
 
 // jobTable lists the jobs that are always active, the way WRKACTJOB shows
@@ -214,6 +215,12 @@ func (j *clJob) activeJobs() []activeJob {
 			jobs[i].Number = base + i*37 + int(fnvHash(jobs[i].Name+jobs[i].User)%31)
 		}
 	}
+	workers, _, _ := j.p.Sh.FS.Workload().Snapshot()
+	for _, w := range workers {
+		jobs = append(jobs, activeJob{Sbs: "QBATCH", Name: w.Cmd, User: w.User, Number: jobNumber(w.PID),
+			Type: "BCH", Fn: "CMD-" + w.Cmd, Status: "RUN", Pool: 2, Pty: 50, CPU: w.CPU.Seconds(), Threads: 1,
+			CPUPercent: w.CPUPct / 4})
+	}
 	return jobs
 }
 
@@ -228,7 +235,8 @@ func (j *clJob) wrkactjob(c *clCommand) clResult {
 	b.WriteString(field(1, "Response Time Limit", 40, "*NONE"))
 	b.WriteString(field(1, "Sequence", 40, "*SBS"))
 	b.WriteString(field(1, "Job name", 40, "*ALL"))
-	b.WriteString(field(1, "CPU %", 40, "      3.8"))
+	_, _, busy := j.p.Sh.FS.Workload().Snapshot()
+	b.WriteString(field(1, "CPU %", 40, fmt.Sprintf("%9.1f", min(3.8+busy*100, 100))))
 	b.WriteString(field(1, "Elapsed time", 40, "00:00:00"))
 	b.WriteString(field(1, "Active jobs", 40, strconv.Itoa(len(jobs))))
 	b.WriteString("                                                          --------Elapsed---------\n")
@@ -246,7 +254,7 @@ func (j *clJob) wrkactjob(c *clCommand) clResult {
 			continue
 		}
 		thr := max(jb.Threads, 1)
-		cpuPct := jb.CPU / 9000
+		cpuPct := jb.cpuPercent()
 		fmt.Fprintf(&b, " %-14s %-10s  %06d   %-4s  %4d  %3d %8.1f                %d  %5.1f  %-15s %-6s  %5d\n",
 			name, jb.User, jb.Number, jb.Type, jb.Pool, jb.Pty, jb.CPU, int(jb.CPU*3)%97, cpuPct, jb.Fn, jb.Status, thr)
 	}
@@ -994,4 +1002,11 @@ func (j *clJob) dspptf(c *clCommand) clResult {
 	}
 	b.WriteString(endOfListing)
 	return clResult{Spool: b.String()}
+}
+
+func (job *activeJob) cpuPercent() float64 {
+	if job.CPUPercent > 0 {
+		return job.CPUPercent
+	}
+	return job.CPU / 9000
 }

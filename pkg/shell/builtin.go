@@ -944,6 +944,12 @@ func killBuiltin(_ context.Context, p *Proc) int {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
+	if number, err := strconv.Atoi(sig); err == nil && number > 0 {
+		names := p.Sh.signalNames()
+		if number < len(names) && names[number] != "" {
+			sig = names[number]
+		}
+	}
 	svc, _ := p.Sh.FS.Meta("session:service") // matches env.MetaService
 	status := 0
 	for _, arg := range args {
@@ -951,6 +957,13 @@ func killBuiltin(_ context.Context, p *Proc) int {
 		if err != nil {
 			p.Warnf("kill: %s: arguments must be process or job IDs", arg)
 			status = 1
+			continue
+		}
+		if found, failure := p.Sh.FS.Workload().Signal(pid, sig, p.Sh.FS.User, p.Sh.FS.Superuser()); found {
+			if failure != "" {
+				p.Sh.killFailed(p, pid, failure)
+				status = 1
+			}
 			continue
 		}
 		switch {

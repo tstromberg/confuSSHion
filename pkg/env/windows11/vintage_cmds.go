@@ -2,6 +2,7 @@ package windows11
 
 import (
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -87,26 +88,58 @@ func (s *cmdSession) cmdMem(stdout io.Writer) int {
 	return 0
 }
 
-func (s *cmdSession) cmdTlist(stdout io.Writer) int {
-	wprint(stdout, "   0 System Process\r\n"+
-		"   2 System\r\n"+
-		"  20 smss.exe\r\n"+
-		"  28 csrss.exe\r\n"+
-		"  34 winlogon.exe\r\n"+
-		"  48 services.exe\r\n"+
-		"  52 lsass.exe\r\n"+
-		"  76 spoolss.exe\r\n"+
-		"  98 rpcss.exe\r\n"+
-		" 132 tlntsvr.exe\r\n")
-	wprintf(stdout, " 148 %s\r\n", s.env.flavor.SSHProcName)
+func (s *cmdSession) cmdTlist(args []string, stdout io.Writer) int {
+	type proc struct {
+		name      string
+		pid, ppid int
+	}
+	procs := []proc{
+		{"System Process", 0, -1}, {"System", 2, -1}, {"smss.exe", 20, 2},
+		{"csrss.exe", 28, 20}, {"winlogon.exe", 34, 20}, {"services.exe", 48, 34},
+		{"lsass.exe", 52, 34}, {"spoolss.exe", 76, 48}, {"rpcss.exe", 98, 48},
+		{"tlntsvr.exe", 132, 48}, {s.env.flavor.SSHProcName, 148, 48},
+	}
 	ds := webapp.SelectDaemons(s.env.webDaemons(), s.fsys)
 	for i := range ds {
-		wprintf(stdout, "%4d %s\r\n", ds[i].PID, imageName(ds[i].Comm))
+		procs = append(procs, proc{imageName(ds[i].Comm), ds[i].PID, ds[i].PPID})
 	}
 	for _, vp := range shell.ListProcs(s.fsys) {
-		wprintf(stdout, "%4d %s\r\n", vp.PID, vp.Cmd)
+		procs = append(procs, proc{vp.Cmd, vp.PID, vp.PPID})
 	}
-	wprint(stdout, " 244 cmd.exe\r\n 260 tlist.exe\r\n")
+	procs = append(procs, proc{"cmd.exe", 244, 148}, proc{"tlist.exe", 260, 244})
+	if !slices.ContainsFunc(args, func(arg string) bool { return strings.EqualFold(arg, "-t") || strings.EqualFold(arg, "/t") }) {
+		for _, p := range procs {
+			wprintf(stdout, "%4d %s\r\n", p.pid, p.name)
+		}
+		return 0
+	}
+
+	children := make(map[int][]proc)
+	present := make(map[int]bool)
+	for _, p := range procs {
+		present[p.pid] = true
+		children[p.ppid] = append(children[p.ppid], p)
+	}
+	seen := make(map[int]bool)
+	var show func(proc, int)
+	show = func(p proc, depth int) {
+		if seen[p.pid] {
+			return
+		}
+		seen[p.pid] = true
+		wprintf(stdout, "%s%s (%d)\r\n", strings.Repeat("  ", depth), p.name, p.pid)
+		for _, child := range children[p.pid] {
+			show(child, depth+1)
+		}
+	}
+	for _, p := range procs {
+		if !present[p.ppid] {
+			show(p, 0)
+		}
+	}
+	for _, p := range procs {
+		show(p, 0)
+	}
 	return 0
 }
 

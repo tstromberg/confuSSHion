@@ -81,7 +81,7 @@ func (e *Env) irixTop(ctx context.Context, proc *shell.Proc) int {
 func (e *Env) renderIrixTopFrame(proc *shell.Proc, system bool, user string, topn int, st unixcmd.MonitorState) string {
 	h := e.host()
 	uDelta, sDelta := unixcmd.MonitorCPUJitter(st.Tick)
-	loads := h.CurrentLoad()
+	loads := h.LoadFor(proc.Sh.FS)
 	load0 := max(loads[0]+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
 	var rows []unixcmd.TopRow
 	total, running := 0, 0
@@ -95,10 +95,13 @@ func (e *Env) renderIrixTopFrame(proc *shell.Proc, system bool, user string, top
 		state, size, res, pct := "sleep", r.VSZKB, r.RSSKB, 0.0
 		if strings.HasPrefix(r.Stat, "R") {
 			running++
-			state, pct = "run/0", max(0.10+uDelta*0.1, 0.0)
+			state, pct = "run/0", max(r.CPUPct, 0.10+uDelta*0.1, 0.0)
 			if r.PID == proc.PID {
 				size, res = 2912, 1456 // top itself, an n32 binary
 			}
+		}
+		if strings.HasPrefix(r.Stat, "T") {
+			state = "stop"
 		}
 		if st.IdleHidden && pct == 0 || user != "" && r.User != user {
 			continue
@@ -124,7 +127,8 @@ func (e *Env) renderIrixTopFrame(proc *shell.Proc, system bool, user string, top
 		states = append(states, fmt.Sprintf("%d running", running))
 	}
 	fmt.Fprintf(&sb, "%s\n", strings.Join(states, ", "))
-	usr := max(0.3+uDelta, 0.0)
+	_, _, busy := proc.Sh.FS.Workload().Snapshot()
+	usr := max(0.3+uDelta, busy*98)
 	ker := max(0.2+sDelta, 0.0)
 	wait := 0.1
 	idlePct := max(100.0-usr-ker-wait, 0.0)
@@ -181,7 +185,7 @@ func (e *Env) irixPS(p *shell.Proc, all, full bool) int {
 	login := Process{PID: p.Sh.PID, PPID: 1, User: p.Sh.FS.User, TTY: h.TTY, Command: "-" + path.Base(e.Profile.Shell)}
 	rows = append(rows, row{pr: login, start: p.Sh.Login})
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		rows = append(rows, row{pr: Process{PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "?", Command: vp.Args}, start: now})
+		rows = append(rows, row{pr: Process{PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "?", Command: vp.Args}, start: time.Unix(vp.Started, 0), cpu: vp.CPU})
 	}
 	rows = append(rows, row{pr: Process{PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: h.TTY, Command: strings.Join(p.Args, " ")}, start: now})
 
