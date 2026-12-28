@@ -339,7 +339,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, d := range []string{
 		"/", "/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin", "/usr/local", "/usr/local/bin", "/usr/local/sbin",
 		"/usr/lib", "/etc", "/etc/products.d", "/etc/zypp", "/etc/zypp/repos.d", "/etc/snapper", "/etc/snapper/configs",
-		"/etc/ssh", "/etc/systemd", "/etc/systemd/system", "/etc/firewalld", "/etc/apparmor.d", "/etc/sysconfig",
+		"/etc/ssh", "/etc/systemd", "/etc/systemd/system", "/etc/firewalld", "/etc/apparmor.d", "/etc/sysconfig", "/etc/sysconfig/network",
 		"/etc/cron.d", "/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly", "/etc/cron.monthly",
 		"/home", "/home/suse", "/home/ops", "/home/mweber", "/home/krichter", "/root", "/root/.ssh",
 		"/tmp", "/var", "/var/log", "/var/log/zypp", "/var/tmp", "/var/spool", "/var/spool/cron", "/var/spool/cron/tabs", "/run", "/run/systemd",
@@ -391,6 +391,17 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/hosts", fmt.Sprintf("127.0.0.1 localhost\n::1 localhost ipv6-localhost ipv6-loopback\n%s %s.%s %s\n",
 		e.Config.IPv4, e.Config.Hostname, e.Config.Domain, e.Config.Hostname))
 	putFile("/etc/resolv.conf", "nameserver "+e.Config.Gateway+"\nsearch "+e.Config.Domain+"\n")
+	putFile("/etc/fstab",
+		"UUID=b4f91a2c-5e8d-41b3-90e1-7c3d2a6f8b10  /                       btrfs  defaults                      0  0\n"+
+			"UUID=b4f91a2c-5e8d-41b3-90e1-7c3d2a6f8b10  /var                    btrfs  subvol=/@/var                 0  0\n"+
+			"UUID=b4f91a2c-5e8d-41b3-90e1-7c3d2a6f8b10  /home                   btrfs  subvol=/@/home                0  0\n"+
+			"UUID=b4f91a2c-5e8d-41b3-90e1-7c3d2a6f8b10  /.snapshots             btrfs  subvol=/@/.snapshots          0  0\n"+
+			"UUID=7A2E-1C4B                             /boot/efi               vfat   utf8                          0  2\n"+
+			"UUID=e2c84d19-3a6b-4f0c-8d12-9a5e1b7c3f44  swap                    swap   defaults                      0  0\n")
+	putFile("/etc/sysconfig/network/ifcfg-eth0",
+		fmt.Sprintf("BOOTPROTO='static'\nSTARTMODE='auto'\nIPADDR='%s/24'\n", e.Config.IPv4))
+	putFile("/etc/sysconfig/network/routes",
+		fmt.Sprintf("default %s - -\n", e.Config.Gateway))
 	putFile("/etc/issue", "Welcome to openSUSE Leap 15.6 - Kernel \\r (\\l).\n\n")
 	putFile("/etc/issue.net", "Nur fuer autorisierte Benutzer. Alle Zugriffe werden protokolliert.\n"+
 		"Rechenzentrum Nuernberg RZ2 -- Rack B08-U14 (openSUSE Leap 15.6)\n")
@@ -413,27 +424,28 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"ln", "touch", "echo", "printf", "pwd", "uname", "arch", "hostname", "hostid", "nproc", "getconf", "lscpu",
 		"lsblk", "lspci", "lsusb", "free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof", "vi", "vim", "view",
 		"w", "who", "last", "lastlog", "id", "whoami", "logname", "groups", "getent",
-		"df", "du", "mount", "findmnt", "stat", "dd", "tar", "gzip", "gunzip",
+		"df", "du", "mount", "umount", "findmnt", "stat", "dd", "tar", "gzip", "gunzip",
 		"grep", "egrep", "fgrep", "sed", "awk", "gawk", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
 		"readlink", "basename", "dirname", "seq", "file", "strings",
 		"true", "false", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum", "crontab", "nohup", "setsid",
 		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr",
 		"systemctl", "systemd-detect-virt", "journalctl", "hostnamectl", "timedatectl", "loginctl",
-		"zypper", "rpm", "snapper", "docker", "podman", "psql", "firewall-cmd", "python3", "python3.11",
+		"zypper", "rpm", "snapper", "docker", "podman", "psql", "firewall-cmd", "python3", "python3.11", "perl",
 		"ss", "netstat", "ping", "ping6", "traceroute", "traceroute6", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
 	} {
 		putExec("/usr/bin/" + name)
 	}
 	for _, name := range []string{
 		"bash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown", "ln", "touch",
-		"echo", "pwd", "uname", "hostname", "df", "mount", "ps", "grep", "egrep", "fgrep", "sed", "tar", "gzip", "date", "true", "false",
+		"echo", "pwd", "uname", "hostname", "df", "mount", "umount", "ps", "grep", "egrep", "fgrep", "sed", "tar", "gzip", "date", "true", "false",
 	} {
 		putExec("/bin/" + name)
 	}
 	for _, name := range []string{
 		"ip", "ifconfig", "sysctl", "lsmod", "modprobe", "dmidecode", "chpasswd",
 		"fdisk", "blkid", "swapon", "btrfs", "yast", "yast2", "aa-status", "wicked",
+		"nologin", "sshd", "chronyd", "cron",
 		"useradd", "adduser", "usermod", "userdel", "groupadd", "groupdel", "gpasswd",
 		"iptables", "ip6tables", "iptables-save", "iptables-restore", "nft",
 		"shutdown", "reboot", "halt", "poweroff",
@@ -515,7 +527,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/proc/1/comm", "systemd\n", 0o444)
 	putFile("/proc/self/cmdline", "bash\x00", 0o444)
 	putFile("/proc/self/status",
-		"Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t812\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n",
+		"Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t1199\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n",
 		0o444)
 	putFile("/proc/self/cgroup", "0::/user.slice/user-0.slice/session-22.scope\n", 0o444)
 	putFile("/sys/class/dmi/id/sys_vendor", "FUJITSU\n", 0o444)
@@ -592,7 +604,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 		SelfCmdline:   "bash\x00",
 		SelfExe:       "/bin/bash",
 		SelfPID:       1200,
-		SelfPPID:      905,
+		SelfPPID:      1199,
 		SelfCgroup:    "0::/user.slice/user-0.slice/session-22.scope",
 		LibcPath:      "/lib64/libc.so.6",
 		Bits:          64,

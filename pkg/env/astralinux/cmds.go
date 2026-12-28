@@ -46,7 +46,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdGNUWhich, "/usr/bin/which", "/bin/which")
 
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
-	reg(shell.DashSh, "/usr/bin/sh", "/bin/sh")
+	reg(shell.DashSh, "/usr/bin/sh", "/bin/sh", "/usr/bin/dash", "/bin/dash")
 	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
@@ -91,6 +91,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.ID(e.LookupPersonaUser, ""), "/usr/bin/id", "/bin/id")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
+	reg(cmdUmount, "/usr/bin/umount", "/bin/umount")
 
 	// Astra Linux / PARSEC / CryptoPro / Debian / container / DB tools.
 	reg(cmdApt, "/usr/bin/apt", "/bin/apt", "/usr/bin/apt-get", "/bin/apt-get")
@@ -109,6 +110,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/usr/bin/psql", "/bin/psql", "/usr/share/postgresql-common/pg_wrapper", e.pg.Bin+"/psql")
 	reg(e.pg.LsclustersCommand(), "/usr/bin/pg_lsclusters", "/bin/pg_lsclusters")
 	reg(debianriscv.NewPython3Cmd("3.9.2"), "/usr/bin/python3", "/usr/bin/python3.9", "/bin/python3")
+	reg(debianriscv.NewPerlCmd("5.28.1"), "/usr/bin/perl", "/bin/perl")
 
 	// Networking & firewall.
 	listeners := []solaris11.PortListener{
@@ -297,6 +299,39 @@ func cmdFindmnt(_ context.Context, p *shell.Proc) int {
 func cmdSwapon(_ context.Context, p *shell.Proc) int { return debianriscv.RunSwapon(p) }
 func cmdDf(_ context.Context, p *shell.Proc) int     { return debianriscv.RunDf(p, astraMounts()) }
 func cmdMount(_ context.Context, p *shell.Proc) int  { return debianriscv.RunMount(p, astraMounts()) }
+func cmdUmount(_ context.Context, p *shell.Proc) int {
+	var targets []string
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			targets = append(targets, a)
+		}
+	}
+	if len(targets) == 0 {
+		p.Errorf("umount: bad usage\nTry 'umount --help' for more information.")
+		return 1
+	}
+	if p.Sh.FS.User != "root" {
+		p.Errorf("umount: %s: must be superuser to unmount.", targets[0])
+		return 32
+	}
+	mounts := astraMounts()
+	for _, t := range targets {
+		abs := p.Abs(t)
+		mounted := false
+		for _, m := range mounts {
+			if m.Mountpoint == abs || m.Device == t {
+				mounted = true
+				break
+			}
+		}
+		if mounted {
+			p.Errorf("umount: %s: target is busy.", t)
+		} else {
+			p.Errorf("umount: %s: not mounted.", t)
+		}
+	}
+	return 32
+}
 
 func checkLVMRoot(p *shell.Proc) bool {
 	if p.Sh.FS.User != "root" {
@@ -461,26 +496,80 @@ func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+type astraPkg struct {
+	name, version, arch, desc string
+	local                     bool
+}
+
+var astraPackages = []astraPkg{
+	{"aldpro-client", "2.2.0-astra1", "amd64", "ALD Pro directory domain client", false},
+	{"apache2", "2.4.59-1+astra1", "amd64", "Apache HTTP Server", false},
+	{"astra-digsig-control", "1.7.5+se16", "amd64", "GOST digital signature enforcement control", false},
+	{"astra-safepolicy", "1.7.5+se16", "amd64", "Astra Linux Special Edition security policies", false},
+	{"chrony", "3.4-4+deb10u2+astra1", "amd64", "Versatile implementation of the Network Time Protocol", false},
+	{"cprocsp-base", "5.0.12900-7", "amd64", "CryptoPro CSP 5.0 R2 base package", true},
+	{"cprocsp-rdr-rutoken", "5.0.12900-7", "amd64", "CryptoPro CSP Aktiv Rutoken ECP reader module", true},
+	{"docker.io", "24.0.9-1+astra1", "amd64", "Linux container runtime", false},
+	{"libccid", "1.4.30-1", "amd64", "PC/SC driver for USB CCID smart card readers", false},
+	{"openssh-server", "1:8.4p1-5+astra2", "amd64", "secure shell (SSH) server", false},
+	{"parsec-tools", "1.6.4-astra1", "amd64", "PARSEC mandatory access control utilities", false},
+	{"pcscd", "1.8.24-1", "amd64", "Middleware to access a smart card using PC/SC", false},
+	{"postgresql-15", "15.7-0+astra1", "amd64", "The World's Most Advanced Open Source Relational Database", false},
+	{"redis-server", "5:5.0.3-4+deb10u3+astra1", "amd64", "Persistent key-value database with network interface", false},
+	{"ufw", "0.36-1+astra1", "all", "program for managing a Netfilter firewall", false},
+}
+
+func lookupAstraPkg(name string) (astraPkg, bool) {
+	for _, pkg := range astraPackages {
+		if pkg.name == name {
+			return pkg, true
+		}
+	}
+	return astraPkg{}, false
+}
+
 func cmdApt(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) >= 2 && p.Args[1] == "update" {
+	sub := ""
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			sub = a
+			break
+		}
+	}
+	if sub == "list" {
+		p.Printf("Listing... Done\n")
+		for _, pkg := range astraPackages {
+			if pkg.local {
+				p.Printf("%s/now %s %s [installed,local]\n", pkg.name, pkg.version, pkg.arch)
+			} else {
+				p.Printf("%s/1.7_x86-64,now %s %s [installed]\n", pkg.name, pkg.version, pkg.arch)
+			}
+		}
+		return 0
+	}
+	if sub == "show" {
+		if len(p.Args) < 3 {
+			p.Errorf("E: No packages found")
+			return 100
+		}
+		if pkg, ok := lookupAstraPkg(p.Args[2]); ok {
+			p.Printf("Package: %s\nVersion: %s\nArchitecture: %s\nStatus: install ok installed\nDescription: %s\n",
+				pkg.name, pkg.version, pkg.arch, pkg.desc)
+			return 0
+		}
+		p.Errorf("N: Unable to locate package %s", p.Args[2])
+		return 100
+	}
+	if p.Sh.FS.User != "root" {
+		p.Errorf("E: Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)\nE: Unable to lock directory /var/lib/apt/lists/")
+		return 100
+	}
+	if sub == "update" {
 		p.Printf("Hit:1 https://dl.astralinux.ru/astra/frozen/1.7_x86-64/1.7.5/repository-main 1.7_x86-64 InRelease\n" +
 			"Hit:2 https://dl.astralinux.ru/astra/frozen/1.7_x86-64/1.7.5/repository-update 1.7_x86-64 InRelease\n" +
 			"Hit:3 https://dl.astralinux.ru/astra/frozen/1.7_x86-64/1.7.5/repository-base 1.7_x86-64 InRelease\n" +
 			"Reading package lists... Done\nBuilding dependency tree\nReading state information... Done\n" +
 			"All packages are up to date.\n")
-		return 0
-	}
-	if len(p.Args) >= 2 && p.Args[1] == "list" {
-		p.Printf("Listing... Done\n" +
-			"aldpro-client/1.7_x86-64,now 2.2.0-astra1 amd64 [installed]\n" +
-			"apache2/1.7_x86-64,now 2.4.59-1+astra1 amd64 [installed]\n" +
-			"astra-digsig-control/1.7_x86-64,now 1.7.5+se16 amd64 [installed]\n" +
-			"astra-safepolicy/1.7_x86-64,now 1.7.5+se16 amd64 [installed]\n" +
-			"cprocsp-base/now 5.0.12900-7 amd64 [installed,local]\n" +
-			"docker.io/1.7_x86-64,now 24.0.9-1+astra1 amd64 [installed]\n" +
-			"openssh-server/1.7_x86-64,now 1:8.4p1-5+astra2 amd64 [installed]\n" +
-			"parsec-tools/1.7_x86-64,now 1.6.4-astra1 amd64 [installed]\n" +
-			"postgresql-15/1.7_x86-64,now 15.7-0+astra1 amd64 [installed]\n")
 		return 0
 	}
 	p.Printf("Reading package lists... Done\nBuilding dependency tree\nReading state information... Done\n" +
@@ -489,13 +578,26 @@ func cmdApt(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdAptCache(_ context.Context, p *shell.Proc) int {
-	pkg := "astra-safepolicy"
-	if len(p.Args) >= 3 && p.Args[1] == "policy" {
-		pkg = p.Args[2]
+	name := "astra-safepolicy"
+	if len(p.Args) >= 3 && (p.Args[1] == "policy" || p.Args[1] == "show") {
+		name = p.Args[2]
 	}
-	p.Printf("%s:\n  Installed: 1.7.5+se16\n  Candidate: 1.7.5+se16\n  Version table:\n"+
-		" *** 1.7.5+se16 500\n        500 https://dl.astralinux.ru/astra/frozen/1.7_x86-64/1.7.5/repository-update 1.7_x86-64/main amd64 Packages\n"+
-		"        100 /var/lib/dpkg/status\n", pkg)
+	pkg, ok := lookupAstraPkg(name)
+	if !ok {
+		if len(p.Args) >= 2 && p.Args[1] == "show" {
+			p.Errorf("N: Unable to locate package %s\nE: No packages found", name)
+			return 100
+		}
+		p.Printf("N: Unable to locate package %s\n", name)
+		return 0
+	}
+	if len(p.Args) >= 2 && p.Args[1] == "show" {
+		p.Printf("Package: %s\nVersion: %s\nArchitecture: %s\nDescription: %s\n", pkg.name, pkg.version, pkg.arch, pkg.desc)
+		return 0
+	}
+	p.Printf("%s:\n  Installed: %s\n  Candidate: %s\n  Version table:\n"+
+		" *** %s 500\n        500 https://dl.astralinux.ru/astra/frozen/1.7_x86-64/1.7.5/repository-update 1.7_x86-64/main amd64 Packages\n"+
+		"        100 /var/lib/dpkg/status\n", pkg.name, pkg.version, pkg.version, pkg.version)
 	return 0
 }
 
@@ -504,22 +606,20 @@ func cmdDpkg(_ context.Context, p *shell.Proc) int {
 		p.Printf("amd64\n")
 		return 0
 	}
+	if len(p.Args) >= 3 && (p.Args[1] == "-s" || p.Args[1] == "--status") {
+		if pkg, ok := lookupAstraPkg(p.Args[2]); ok {
+			p.Printf("Package: %s\nStatus: install ok installed\nArchitecture: %s\nVersion: %s\nDescription: %s\n",
+				pkg.name, pkg.arch, pkg.version, pkg.desc)
+			return 0
+		}
+		p.Errorf("dpkg-query: package '%s' is not installed and no information is available", p.Args[2])
+		return 1
+	}
 	p.Printf("Desired=Unknown/Install/Remove/Purge/Hold\n| Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend\n" +
-		"+++-===========================-==========================-============-==============================================\n" +
-		"ii  aldpro-client               2.2.0-astra1               amd64        ALD Pro directory domain client\n" +
-		"ii  apache2                     2.4.59-1+astra1            amd64        Apache HTTP Server\n" +
-		"ii  astra-digsig-control        1.7.5+se16                 amd64        GOST digital signature enforcement control\n" +
-		"ii  astra-safepolicy            1.7.5+se16                 amd64        Astra Linux Special Edition security policies\n" +
-		"ii  chrony                      3.4-4+deb10u2+astra1       amd64        Versatile implementation of the Network Time Protocol\n" +
-		"ii  cprocsp-base                5.0.12900-7                amd64        CryptoPro CSP 5.0 R2 base package\n" +
-		"ii  cprocsp-rdr-rutoken         5.0.12900-7                amd64        CryptoPro CSP Aktiv Rutoken ECP reader module\n" +
-		"ii  docker.io                   24.0.9-1+astra1            amd64        Linux container runtime\n" +
-		"ii  libccid                     1.4.30-1                   amd64        PC/SC driver for USB CCID smart card readers\n" +
-		"ii  openssh-server              1:8.4p1-5+astra2           amd64        secure shell (SSH) server\n" +
-		"ii  parsec-tools                1.6.4-astra1               amd64        PARSEC mandatory access control utilities\n" +
-		"ii  pcscd                       1.8.24-1                   amd64        Middleware to access a smart card using PC/SC\n" +
-		"ii  postgresql-15               15.7-0+astra1              amd64        The World's Most Advanced Open Source Relational Database\n" +
-		"ii  ufw                         0.36-1+astra1              all          program for managing a Netfilter firewall\n")
+		"+++-===========================-==========================-============-==============================================\n")
+	for _, pkg := range astraPackages {
+		p.Printf("ii  %-27s %-26s %-12s %s\n", pkg.name, pkg.version, pkg.arch, pkg.desc)
+	}
 	return 0
 }
 
@@ -571,6 +671,12 @@ func cmdAstraModeswitch(_ context.Context, p *shell.Proc) int {
 		case "list":
 			p.Printf("0: Базовый («Орёл»)\n1: Усиленный («Воронеж»)\n2: Максимальный («Смоленск»)\n")
 			return 0
+		case "set":
+			if p.Sh.FS.User != "root" {
+				p.Errorf("astra-modeswitch: must be run as root")
+				return 1
+			}
+			return 0
 		default:
 		}
 	}
@@ -608,6 +714,10 @@ func cmdCsptest(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdUfw(_ context.Context, p *shell.Proc) int {
+	if p.Sh.FS.User != "root" && !slices.Contains(p.Args[1:], "--version") {
+		p.Errorf("ERROR: You need to be root to run this script")
+		return 1
+	}
 	p.Printf("Status: active\n\nTo                         Action      From\n--                         ------      ----\n" +
 		"22/tcp                     ALLOW       10.62.22.0/24\n" +
 		"80/tcp                     ALLOW       Anywhere\n" +
@@ -658,8 +768,9 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 				backlog(&l.Daemon, l.Port), "[::]:"+strconv.Itoa(l.Port), "[::]:*", l.Daemon.Comm, l.Daemon.PID, 20+i)
 		}
 	}
-	p.Printf("tcp   ESTAB  0      0      %s:22       %s:51420   users:((\"sshd\",pid=1440,fd=4))\n",
-		e.Config.IPv4, env.SubnetJumpIP(e.Config.IPv4, "10.62.22.2"))
+	sessPID := max(p.Sh.PID-2, 1198)
+	p.Printf("tcp   ESTAB  0      0      %-18s %-17s users:((\"sshd\",pid=%d,fd=4))\n",
+		e.Config.IPv4+":22", e.host().From(p)+":51420", sessPID)
 	return 0
 }
 
@@ -684,8 +795,9 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 			p.Printf("tcp6       0      0 %-23s %-23s LISTEN      %d/%s\n", ":::"+strconv.Itoa(l.Port), ":::*", l.Daemon.PID, prog)
 		}
 	}
-	p.Printf("tcp        0      0 %-23s %-23s ESTABLISHED 1440/sshd\n",
-		e.Config.IPv4+":22", env.SubnetJumpIP(e.Config.IPv4, "10.62.22.2")+":51420")
+	sessPID := max(p.Sh.PID-2, 1198)
+	p.Printf("tcp        0      0 %-23s %-23s ESTABLISHED %d/sshd\n",
+		e.Config.IPv4+":22", e.host().From(p)+":51420", sessPID)
 	return 0
 }
 

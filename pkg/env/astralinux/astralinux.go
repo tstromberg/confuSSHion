@@ -340,7 +340,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 
 	for _, d := range []string{
-		"/", "/usr", "/usr/bin", "/usr/sbin", "/usr/local", "/usr/local/bin", "/usr/local/sbin", "/usr/lib",
+		"/", "/usr", "/usr/bin", "/usr/sbin", "/usr/local", "/usr/local/bin", "/usr/local/sbin", "/usr/lib", "/usr/lib/openssh",
 		"/etc", "/etc/apt", "/etc/apt/sources.list.d", "/etc/apt/preferences.d",
 		"/etc/ald", "/etc/cron.d", "/etc/default", "/etc/network", "/etc/parsec", "/etc/ssh", "/etc/ssl",
 		"/etc/sudoers.d", "/etc/systemd", "/etc/systemd/system", "/etc/chrony",
@@ -354,7 +354,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/proc", "/proc/1", "/proc/self", "/proc/net", "/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/net/ipv4",
 		"/sys", "/sys/block", "/sys/block/nvme0n1", "/sys/block/nvme0n1/device", "/sys/block/dm-0", "/sys/block/dm-1",
 		"/sys/bus", "/sys/bus/pci", "/sys/bus/pci/devices",
-		"/sys/bus/pci/devices/0000:00:00.0", "/sys/bus/pci/devices/0000:01:00.0", "/sys/bus/pci/devices/0000:03:00.0",
+		"/sys/bus/pci/devices/0000:00:00.0", "/sys/bus/pci/devices/0000:01:00.0", "/sys/bus/pci/devices/0000:02:00.0", "/sys/bus/pci/devices/0000:03:00.0",
 		"/sys/class", "/sys/class/dmi", "/sys/class/dmi/id", "/sys/class/net", "/sys/class/net/ens192",
 		"/sys/devices", "/sys/devices/system", "/sys/devices/system/cpu",
 		"/dev", "/dev/disk", "/dev/disk/by-uuid", "/dev/mapper", "/dev/pts", "/dev/shm",
@@ -403,11 +403,11 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	e.populateProcAndSys(nodes, now)
 
 	for _, name := range []string{
-		"bash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
+		"bash", "sh", "dash", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
 		"ln", "touch", "echo", "printf", "pwd", "uname", "arch", "hostname", "hostid", "nproc", "lscpu",
 		"lsblk", "lspci", "lsusb", "free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof", "vi", "vim", "view",
 		"w", "who", "last", "lastlog", "id", "whoami", "logname", "groups", "getent",
-		"df", "du", "mount", "findmnt", "stat", "dd", "tar", "gzip", "gunzip",
+		"df", "du", "mount", "umount", "findmnt", "stat", "dd", "tar", "gzip", "gunzip",
 		"grep", "egrep", "fgrep", "sed", "awk", "gawk", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
 		"readlink", "basename", "dirname", "seq", "file", "strings",
@@ -415,17 +415,18 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr",
 		"systemctl", "systemd-detect-virt", "journalctl", "hostnamectl", "timedatectl", "loginctl",
 		"apt", "apt-get", "apt-cache", "dpkg", "pdp-id", "pdp-ls", "csptest",
-		"docker", "psql", "pg_lsclusters", "python3", "python3.9",
+		"docker", "psql", "pg_lsclusters", "python3", "python3.9", "perl",
 		"ss", "netstat", "ping", "ping6", "traceroute", "traceroute6", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
 	} {
 		putExec("/usr/bin/" + name)
 	}
 	putExec("/opt/cprocsp/bin/amd64/csptest")
+	putExec("/usr/lib/openssh/sftp-server")
 	for _, name := range []string{
 		"ip", "ifconfig", "sysctl", "lsmod", "modprobe", "dmidecode", "chpasswd",
 		"fdisk", "blkid", "swapon", "pvs", "vgs", "lvs",
 		"astra-modeswitch", "astra-mic-control", "astra-mac-control", "astra-digsig-control",
-		"pcscd", "ufw",
+		"pcscd", "ufw", "nologin", "sshd", "cron", "parsec-audit", "chronyd",
 		"useradd", "adduser", "usermod", "userdel", "groupadd", "groupdel", "gpasswd",
 		"iptables", "ip6tables", "iptables-save", "iptables-restore", "nft",
 		"shutdown", "reboot", "halt", "poweroff",
@@ -601,7 +602,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/proc/1/comm", "systemd\n", 0o444)
 	putFile("/proc/self/cmdline", "bash\x00", 0o444)
 	putFile("/proc/self/status",
-		"Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t812\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n",
+		"Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t1199\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n",
 		0o444)
 	putFile("/proc/self/cgroup", "0::/user.slice/user-0.slice/session-14.scope\n", 0o444)
 	putFile("/sys/class/dmi/id/sys_vendor", "Aquarius\n", 0o444)
@@ -622,6 +623,9 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/sys/bus/pci/devices/0000:01:00.0/vendor", "0x144d\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:01:00.0/device", "0xa80a\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:01:00.0/class", "0x010802\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:02:00.0/vendor", "0x1a03\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:02:00.0/device", "0x2000\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:02:00.0/class", "0x030000\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:03:00.0/vendor", "0x8086\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:03:00.0/device", "0x1572\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:03:00.0/class", "0x020000\n", 0o444)
@@ -676,7 +680,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 		SelfCmdline:   "bash\x00",
 		SelfExe:       "/usr/bin/bash",
 		SelfPID:       1200,
-		SelfPPID:      905,
+		SelfPPID:      1199,
 		SelfCgroup:    "0::/user.slice/user-0.slice/session-14.scope",
 		LibcPath:      "/usr/lib/x86_64-linux-gnu/libc.so.6",
 		Bits:          64,

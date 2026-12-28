@@ -339,7 +339,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/proc", "/proc/1", "/proc/self", "/proc/net", "/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/net/ipv4",
 		"/sys", "/sys/block", "/sys/block/nvme0n1", "/sys/block/nvme0n1/device", "/sys/block/dm-0", "/sys/block/dm-1",
 		"/sys/bus", "/sys/bus/pci", "/sys/bus/pci/devices",
-		"/sys/bus/pci/devices/0000:00:00.0", "/sys/bus/pci/devices/0000:01:00.0", "/sys/bus/pci/devices/0000:04:00.0",
+		"/sys/bus/pci/devices/0000:00:00.0", "/sys/bus/pci/devices/0000:01:00.0", "/sys/bus/pci/devices/0000:03:00.0", "/sys/bus/pci/devices/0000:04:00.0",
 		"/sys/class", "/sys/class/dmi", "/sys/class/dmi/id", "/sys/class/net", "/sys/class/net/eno1",
 		"/sys/devices", "/sys/devices/system", "/sys/devices/system/cpu",
 		"/sys/fs", "/sys/fs/selinux",
@@ -388,6 +388,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/hosts", fmt.Sprintf("127.0.0.1 localhost localhost.localdomain\n::1 localhost\n%s %s.%s %s\n",
 		e.Config.IPv4, e.Config.Hostname, e.Config.Domain, e.Config.Hostname))
 	putFile("/etc/resolv.conf", "nameserver "+e.Config.Gateway+"\nsearch "+e.Config.Domain+"\n")
+	putFile("/etc/fstab",
+		"#\n# /etc/fstab\n#\n"+
+			"/dev/mapper/almalinux-root /                       xfs     defaults        0 0\n"+
+			"UUID=4a2c8e10-9f3b-4d72-8c11-2e5a9b4f1d30 /boot                   xfs     defaults        0 0\n"+
+			"UUID=5D9A-4E12          /boot/efi               vfat    umask=0077,shortname=winnt 0 2\n"+
+			"/dev/mapper/almalinux-swap none                    swap    defaults        0 0\n")
 	putFile("/etc/issue", "\\S\nKernel \\r on an \\m\n\n")
 	putFile("/etc/issue.net", "Доступ лише для авторизованих користувачів. Усі дії протоколюються.\n"+
 		"ДЦ Київ (Парковий) — Стійка UA-07-U16 (AlmaLinux 9.9)\n")
@@ -414,14 +420,14 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"ln", "touch", "echo", "printf", "pwd", "uname", "arch", "hostname", "hostid", "nproc", "lscpu",
 		"lsblk", "lspci", "lsusb", "free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof", "vi", "vim", "view",
 		"w", "who", "last", "lastlog", "id", "whoami", "logname", "groups", "getent",
-		"df", "du", "mount", "findmnt", "stat", "dd", "tar", "gzip", "gunzip",
+		"df", "du", "mount", "umount", "findmnt", "stat", "dd", "tar", "gzip", "gunzip",
 		"grep", "egrep", "fgrep", "sed", "awk", "gawk", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
 		"readlink", "basename", "dirname", "seq", "file", "strings",
 		"true", "false", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum", "crontab", "nohup", "setsid",
 		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr",
 		"systemctl", "systemd-detect-virt", "journalctl", "hostnamectl", "timedatectl", "loginctl",
-		"dnf", "dnf4", "yum", "rpm", "docker", "podman", "psql", "firewall-cmd", "upsc", "python3", "python3.9",
+		"dnf", "dnf4", "yum", "rpm", "docker", "podman", "psql", "firewall-cmd", "upsc", "python3", "python3.9", "perl",
 		"ss", "netstat", "ping", "ping6", "traceroute", "traceroute6", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
 	} {
 		putExec("/usr/bin/" + name)
@@ -429,6 +435,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, name := range []string{
 		"ip", "ifconfig", "sysctl", "lsmod", "modprobe", "dmidecode", "chpasswd",
 		"fdisk", "blkid", "swapon", "pvs", "vgs", "lvs",
+		"nologin", "sshd", "crond", "chronyd", "upsmon",
 		"useradd", "adduser", "usermod", "userdel", "groupadd", "groupdel", "gpasswd",
 		"iptables", "ip6tables", "iptables-save", "iptables-restore", "nft",
 		"getenforce", "setenforce", "sestatus", "shutdown", "reboot", "halt", "poweroff",
@@ -512,7 +519,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/proc/1/comm", "systemd\n", 0o444)
 	putFile("/proc/self/cmdline", "bash\x00", 0o444)
 	putFile("/proc/self/status",
-		"Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t812\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n",
+		"Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t1199\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n",
 		0o444)
 	putFile("/proc/self/cgroup", "0::/user.slice/user-0.slice/session-19.scope\n", 0o444)
 	putFile("/sys/class/dmi/id/sys_vendor", "Dell Inc.\n", 0o444)
@@ -533,6 +540,9 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/sys/bus/pci/devices/0000:01:00.0/vendor", "0x8086\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:01:00.0/device", "0x0b60\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:01:00.0/class", "0x010802\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:03:00.0/vendor", "0x102b\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:03:00.0/device", "0x0536\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:03:00.0/class", "0x030000\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:04:00.0/vendor", "0x14e4\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:04:00.0/device", "0x16d7\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:04:00.0/class", "0x020000\n", 0o444)
@@ -587,7 +597,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 		SelfCmdline:   "bash\x00",
 		SelfExe:       "/usr/bin/bash",
 		SelfPID:       1200,
-		SelfPPID:      905,
+		SelfPPID:      1199,
 		SelfCgroup:    "0::/user.slice/user-0.slice/session-19.scope",
 		LibcPath:      "/usr/lib64/libc.so.6",
 		Bits:          64,

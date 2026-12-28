@@ -23,7 +23,8 @@ func (e *Env) addRedis(nodes map[string]*vfs.Node) {
 	e.redis = redis.New(&redis.Install{
 		Started: e.BootTime.Add(26 * time.Second), Hostname: e.Config.Hostname, Version: "6.2.14", Platform: redis.Haiku,
 		User: "user", Group: "root", Bin: "/boot/system/bin/redis-server", Conf: conf,
-		Dir: "/boot/home/config/var/redis", Kernel: "Haiku 1 x86_64", GCC: "13.3.0", PID: redisPID, PPID: 1,
+		Dir: "/boot/home/config/var/redis", Kernel: "Haiku 1 x86_64", GCC: "13.3.0",
+		TotalSystemMemory: int64(e.MemoryMB) << 20, PID: redisPID, PPID: 1,
 		Keys: map[string]string{
 			"gallery:thumb:IMG_2041.jpg:320": "/boot/home/gallery/public/thumbs/IMG_2041-320.webp",
 			"gallery:views:IMG_2041.jpg":     "57",

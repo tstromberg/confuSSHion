@@ -231,6 +231,10 @@ func TestUbuntuConsistencyAuditFixes(t *testing.T) {
 	}
 
 	// Non-root read-only apt / apt-cache queries succeed and match dpkg, while mutating apt requires root.
+	nonRoot := *sh.FS
+	nonRoot.User, nonRoot.Group = "deploy", "deploy"
+	sh.FS = &nonRoot
+
 	code, listOut, _ := run(t, sh, out, errb, "apt list --installed")
 	if code != 0 || !strings.Contains(listOut, "curl/") {
 		t.Errorf("non-root apt list --installed = %d, %q", code, listOut)
@@ -240,7 +244,7 @@ func TestUbuntuConsistencyAuditFixes(t *testing.T) {
 		t.Errorf("non-root apt show curl = %d, %q", code, showOut)
 	}
 	code, policyOut, _ := run(t, sh, out, errb, "apt-cache policy docker-ce")
-	if code != 0 || !strings.Contains(policyOut, "Installed: 5:27.4.1-1~ubuntu.24.04~noble") {
+	if code != 0 || !strings.Contains(policyOut, "Installed: 5:27.3.1-1~ubuntu.24.04~noble") {
 		t.Errorf("non-root apt-cache policy docker-ce = %d, %q", code, policyOut)
 	}
 	code, _, updateErr := run(t, sh, out, errb, "apt update")

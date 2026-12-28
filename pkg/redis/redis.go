@@ -85,11 +85,12 @@ type Install struct {
 	// CronSpool is the directory of per-user cron tables cron reads, such
 	// as /var/spool/cron/crontabs/ on Debian or /var/spool/cron/ on Red Hat;
 	// empty for the platform's usual one, or where no cron runs.
-	CronSpool string
-	Bits      int         // the build's word size, 64 when zero
-	DirMode   fs.FileMode // the data directory's mode, 0755 when zero
-	PID       int
-	PPID      int
+	CronSpool         string
+	TotalSystemMemory int64       // host RAM in bytes for INFO; defaults to 33395740672 (~31.10G) when zero
+	Bits              int         // the build's word size, 64 when zero
+	DirMode           fs.FileMode // the data directory's mode, 0755 when zero
+	PID               int
+	PPID              int
 }
 
 // Instance is a running Redis server.
@@ -193,6 +194,22 @@ func (i *Instance) multiplexer() string {
 	}[i.Platform]
 }
 
+// memAllocator is the allocator INFO reports. Redis defaults to jemalloc on
+// Linux and libc on BSD, macOS, Solaris, AIX, Haiku, and Windows.
+func (i *Instance) memAllocator() string {
+	if i.Platform == Linux {
+		return "jemalloc-5.1.0"
+	}
+	return "libc"
+}
+
+func (i *Instance) totalSystemMemory() int64 {
+	if i.TotalSystemMemory > 0 {
+		return i.TotalSystemMemory
+	}
+	return 33_395_740_672
+}
+
 // Daemons returns the server process. Where Redis can rename its process,
 // it shows its listening address; elsewhere ps shows its command line.
 func (i *Instance) Daemons() []webapp.Daemon {
@@ -262,25 +279,33 @@ func (i *Instance) info(c *client, section string, now time.Time) string {
 		"uptime_in_days", itoa(int(up.Hours() / 24)), "hz", "10", "configured_hz", "10",
 		"lru_clock", itoa(int(now.Unix() & 0xffffff)), "executable", i.Bin, "config_file", i.Conf,
 	}
+	if i.atLeast(6, 2) {
+		server = append(server, "process_supervised", "no")
+	}
 	clients := []string{"connected_clients", "1", "client_recent_max_input_buffer", "8",
 		"client_recent_max_output_buffer", "0", "blocked_clients", "0"}
+	if i.atLeast(6, 2) {
+		clients = append(clients, "cluster_connections", "0", "maxclients", c.config["maxclients"])
+	}
 	if i.atLeast(6, 0) {
 		server = append(server, "io_threads_active", "0")
 		clients = append(clients, "tracking_clients", "0", "clients_in_timeout_table", "0")
 	}
 	add("Server", server...)
 	add("Clients", clients...)
-	if i.atLeast(5, 0) && !i.atLeast(6, 0) {
-		add("Memory", info5Memory(c)...)
-		add("Persistence", info5Persistence(c)...)
-		add("Stats", info5Stats(up)...)
+	if i.atLeast(5, 0) {
+		add("Memory", i.infoMemory(c)...)
+		add("Persistence", i.infoPersistence(c)...)
+		add("Stats", i.infoStats(up)...)
 	} else {
 		used := 866_000 + c.size
-		add("Memory", "used_memory", itoa(used), "used_memory_human", strconv.FormatFloat(float64(used)/1024, 'f', 2, 64)+"K",
-			"used_memory_rss", "10051584", "used_memory_rss_human", "9.59M", "used_memory_peak", itoa(used+41_216),
-			"total_system_memory", "33395740672", "total_system_memory_human", "31.10G",
+		const rss = 10_051_584
+		total := i.totalSystemMemory()
+		add("Memory", "used_memory", itoa(used), "used_memory_human", redisHumanBytes(int64(used)),
+			"used_memory_rss", itoa(rss), "used_memory_rss_human", redisHumanBytes(rss), "used_memory_peak", itoa(used+41_216),
+			"total_system_memory", strconv.FormatInt(total, 10), "total_system_memory_human", redisHumanBytes(total),
 			"maxmemory", "0", "maxmemory_human", "0B", "maxmemory_policy", "noeviction",
-			"mem_fragmentation_ratio", "11.61", "mem_allocator", "jemalloc-5.1.0")
+			"mem_fragmentation_ratio", redisRatio(rss, used), "mem_allocator", i.memAllocator())
 		add("Persistence", "loading", "0", "rdb_changes_since_last_save", itoa(c.changes),
 			"rdb_bgsave_in_progress", "0", "rdb_last_save_time", itoa(int(c.saved.Unix())),
 			"rdb_last_bgsave_status", "ok", "aof_enabled", "0", "aof_rewrite_in_progress", "0")
@@ -313,6 +338,9 @@ func (i *Instance) info(c *client, section string, now time.Time) string {
 	add("Replication", replication...)
 	add("CPU", "used_cpu_sys", "29.104822", "used_cpu_user", "12.448871",
 		"used_cpu_sys_children", "0.002312", "used_cpu_user_children", "0.000801")
+	if i.atLeast(6, 0) {
+		add("Modules")
+	}
 	if i.atLeast(3, 0) {
 		add("Cluster", "cluster_enabled", "0")
 	}

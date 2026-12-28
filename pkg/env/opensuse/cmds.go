@@ -88,6 +88,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.ID(e.LookupPersonaUser, ""), "/usr/bin/id", "/bin/id")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
+	reg(cmdUmount, "/usr/bin/umount", "/bin/umount")
 
 	// openSUSE / YaST / Snapper / Btrfs / AppArmor / container / DB tools.
 	reg(cmdZypper, "/usr/bin/zypper", "/bin/zypper")
@@ -102,6 +103,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPodman, "/usr/bin/podman", "/bin/podman")
 	reg(e.pg.PsqlCommand(e.Config.Hostname, e.Config.Hostname+"."+e.Config.Domain, e.Config.IPv4), "/usr/bin/psql", "/bin/psql")
 	reg(debianriscv.NewPython3Cmd("3.11.10"), "/usr/bin/python3", "/usr/bin/python3.11", "/bin/python3")
+	reg(debianriscv.NewPerlCmd("5.26.1"), "/usr/bin/perl", "/bin/perl")
 
 	// Networking & firewall.
 	listeners := []solaris11.PortListener{
@@ -374,6 +376,40 @@ func cmdDf(_ context.Context, p *shell.Proc) int     { return debianriscv.RunDf(
 
 func cmdMount(_ context.Context, p *shell.Proc) int { return debianriscv.RunMount(p, openSUSEMounts()) }
 
+func cmdUmount(_ context.Context, p *shell.Proc) int {
+	var targets []string
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			targets = append(targets, a)
+		}
+	}
+	if len(targets) == 0 {
+		p.Errorf("umount: bad usage\nTry 'umount --help' for more information.")
+		return 1
+	}
+	if p.Sh.FS.User != "root" {
+		p.Errorf("umount: %s: must be superuser to unmount.", targets[0])
+		return 32
+	}
+	mounts := openSUSEMounts()
+	for _, t := range targets {
+		abs := p.Abs(t)
+		mounted := false
+		for _, m := range mounts {
+			if m.Mountpoint == abs || m.Device == t {
+				mounted = true
+				break
+			}
+		}
+		if mounted {
+			p.Errorf("umount: %s: target is busy.", t)
+		} else {
+			p.Errorf("umount: %s: not mounted.", t)
+		}
+	}
+	return 32
+}
+
 func cmdLsusb(_ context.Context, p *shell.Proc) int {
 	return debianriscv.RunLsusb(p, []string{
 		"Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub",
@@ -476,30 +512,96 @@ func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+var suseRPMs = []string{
+	"openSUSE-release-15.6-lp156.283.1.x86_64",
+	"kernel-default-6.4.0-150600.23.25.1.x86_64",
+	"openssh-server-9.6p1-150600.5.9.1.x86_64",
+	"zypper-1.14.77-150600.10.6.1.x86_64",
+	"snapper-0.10.7-150600.3.3.1.x86_64",
+	"docker-26.1.4_ce-150000.198.1.x86_64",
+	"postgresql16-server-16.4-150600.3.3.1.x86_64",
+	"apache2-2.4.58-150600.5.6.1.x86_64",
+	"wicked-0.6.77-150600.3.3.1.x86_64",
+	"firewalld-2.0.1-150600.3.3.1.noarch",
+	"bash-4.4-150400.25.22.x86_64",
+	"coreutils-8.32-150400.9.6.1.x86_64",
+	"perl-5.26.1-150300.17.14.1.x86_64",
+	"python311-3.11.10-150600.3.12.1.x86_64",
+}
+
 func cmdZypper(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) >= 2 && (p.Args[1] == "lr" || p.Args[1] == "repos") {
+	if slices.Contains(p.Args[1:], "--version") {
+		p.Printf("zypper 1.14.77\n")
+		return 0
+	}
+	sub := ""
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			sub = a
+			break
+		}
+	}
+	switch sub {
+	case "lr", "repos":
 		p.Printf("# | Alias                   | Name                                    | Enabled | GPG Check | Refresh\n" +
 			"--+-------------------------+-----------------------------------------+---------+-----------+--------\n" +
 			"1 | repo-oss                | Haupt-Repository (OSS)                  | Yes     | (r ) Yes  | Yes\n" +
 			"2 | repo-update             | Hauptaktualisierungs-Repository         | Yes     | (r ) Yes  | Yes\n" +
 			"3 | repo-sle-update         | Update repository with updates from SLE | Yes     | (r ) Yes  | Yes\n")
 		return 0
+	case "in", "install", "rm", "remove", "up", "update", "dup", "dist-upgrade", "patch", "ref", "refresh":
+		if p.Sh.FS.User != "root" {
+			p.Errorf("Root privileges are required to run this command.")
+			return 1
+		}
 	}
 	p.Printf("Loading repository data...\nReading installed packages...\nNothing to do.\n")
 	return 0
 }
 
 func cmdRpm(_ context.Context, p *shell.Proc) int {
-	p.Printf("openSUSE-release-15.6-lp156.283.1.x86_64\n" +
-		"kernel-default-6.4.0-150600.23.25.1.x86_64\n" +
-		"openssh-server-9.6p1-150600.5.9.1.x86_64\n" +
-		"zypper-1.14.77-150600.10.6.1.x86_64\n" +
-		"snapper-0.10.7-150600.3.3.1.x86_64\n" +
-		"docker-26.1.4_ce-150000.198.1.x86_64\n" +
-		"postgresql16-server-16.4-150600.3.3.1.x86_64\n" +
-		"apache2-2.4.58-150600.5.6.1.x86_64\n" +
-		"wicked-0.6.77-150600.3.3.1.x86_64\n" +
-		"firewalld-2.0.1-150600.3.3.1.noarch\n")
+	if slices.Contains(p.Args[1:], "--version") {
+		p.Printf("RPM version 4.14.3\n")
+		return 0
+	}
+	queryAll := false
+	query := false
+	var targets []string
+	for _, a := range p.Args[1:] {
+		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") {
+			if strings.Contains(a, "q") {
+				query = true
+			}
+			if strings.Contains(a, "a") {
+				queryAll = true
+			}
+			continue
+		}
+		if !strings.HasPrefix(a, "-") {
+			targets = append(targets, a)
+		}
+	}
+	if query && !queryAll && len(targets) > 0 {
+		code := 0
+		for _, t := range targets {
+			found := false
+			for _, pkg := range suseRPMs {
+				if pkg == t || strings.HasPrefix(pkg, t+"-") {
+					p.Printf("%s\n", pkg)
+					found = true
+					break
+				}
+			}
+			if !found {
+				p.Printf("package %s is not installed\n", t)
+				code = 1
+			}
+		}
+		return code
+	}
+	for _, pkg := range suseRPMs {
+		p.Printf("%s\n", pkg)
+	}
 	return 0
 }
 
@@ -514,6 +616,10 @@ func cmdYast(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdSnapper(_ context.Context, p *shell.Proc) int {
+	if p.Sh.FS.User != "root" {
+		p.Errorf("Failure (org.freedesktop.DBus.Error.AccessDenied).")
+		return 1
+	}
 	p.Printf(" # | Type   | Pre # | Date                     | User | Cleanup | Description           | Userdata\n" +
 		"---+--------+-------+--------------------------+------+---------+-----------------------+---------\n" +
 		"0  | single |       |                          | root |         | current               |\n" +
@@ -558,6 +664,10 @@ func (e *Env) cmdWicked(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdFirewallCmd(_ context.Context, p *shell.Proc) int {
+	if p.Sh.FS.User != "root" && !slices.Contains(p.Args[1:], "--version") {
+		p.Errorf("Authorization failed.\n    Make sure polkit agent is running or run the application as superuser.")
+		return 254
+	}
 	if slices.Contains(p.Args[1:], "--state") {
 		p.Printf("running\n")
 		return 0
@@ -622,8 +732,9 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 				backlog(&l.Daemon, l.Port), "[::]:"+strconv.Itoa(l.Port), "[::]:*", l.Daemon.Comm, l.Daemon.PID, 20+i)
 		}
 	}
-	p.Printf("tcp   ESTAB  0      0      %s:22       %s:51420   users:((\"sshd\",pid=1440,fd=4))\n",
-		e.Config.IPv4, env.SubnetJumpIP(e.Config.IPv4, "10.52.14.2"))
+	sessPID := max(p.Sh.PID-2, 1198)
+	p.Printf("tcp   ESTAB  0      0      %-18s %-17s users:((\"sshd\",pid=%d,fd=4))\n",
+		e.Config.IPv4+":22", e.host().From(p)+":51420", sessPID)
 	return 0
 }
 
@@ -648,8 +759,9 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 			p.Printf("tcp6       0      0 %-23s %-23s LISTEN      %d/%s\n", ":::"+strconv.Itoa(l.Port), ":::*", l.Daemon.PID, prog)
 		}
 	}
-	p.Printf("tcp        0      0 %-23s %-23s ESTABLISHED 1440/sshd\n",
-		e.Config.IPv4+":22", env.SubnetJumpIP(e.Config.IPv4, "10.52.14.2")+":51420")
+	sessPID := max(p.Sh.PID-2, 1198)
+	p.Printf("tcp        0      0 %-23s %-23s ESTABLISHED %d/sshd\n",
+		e.Config.IPv4+":22", e.host().From(p)+":51420", sessPID)
 	return 0
 }
 

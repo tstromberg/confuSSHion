@@ -267,3 +267,121 @@ type nopTTY struct{}
 func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
 func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
 func (nopTTY) SetPrompt(string)                    {}
+
+func TestOpenSUSEConsistencyAudit(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/root", e.InitialEnv("root"))
+	sh.Cmds = e.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+	sh.Unknown = func(_ context.Context, p *shell.Proc) int {
+		t.Errorf("unexpected LLM fallback for %q", p.Path)
+		return 127
+	}
+	runCmd := func(s *shell.Shell, ob, eb *bytes.Buffer, cmd string) (int, string, string) {
+		ob.Reset()
+		eb.Reset()
+		c := s.RunCommand(t.Context(), cmd)
+		return c, ob.String(), eb.String()
+	}
+
+	// /etc/fstab matches blkid UUIDs and Btrfs subvolumes.
+	fstab, err := fsys.ReadFile("/etc/fstab")
+	if err != nil {
+		t.Fatalf("read /etc/fstab: %v", err)
+	}
+	for _, want := range []string{
+		"UUID=b4f91a2c-5e8d-41b3-90e1-7c3d2a6f8b10",
+		"subvol=/@/.snapshots",
+		"UUID=7A2E-1C4B",
+		"UUID=e2c84d19-3a6b-4f0c-8d12-9a5e1b7c3f44",
+	} {
+		if !strings.Contains(string(fstab), want) {
+			t.Errorf("/etc/fstab missing %q:\n%s", want, string(fstab))
+		}
+	}
+
+	// wicked ifcfg-eth0 and routes exist and match configured IP/Gateway.
+	ifcfg, err := fsys.ReadFile("/etc/sysconfig/network/ifcfg-eth0")
+	if err != nil || !strings.Contains(string(ifcfg), e.Config.IPv4) {
+		t.Errorf("/etc/sysconfig/network/ifcfg-eth0 = %q, %v", string(ifcfg), err)
+	}
+	routes, err := fsys.ReadFile("/etc/sysconfig/network/routes")
+	if err != nil || !strings.Contains(string(routes), e.Config.Gateway) {
+		t.Errorf("/etc/sysconfig/network/routes = %q, %v", string(routes), err)
+	}
+
+	// Referenced system binaries exist in VFS.
+	for _, bin := range []string{"/usr/bin/umount", "/usr/bin/perl", "/sbin/nologin", "/usr/sbin/nologin", "/usr/sbin/sshd"} {
+		if _, statErr := fsys.Stat(bin); statErr != nil {
+			t.Errorf("missing %s: %v", bin, statErr)
+		}
+	}
+
+	// /proc/self/status PPid is session sshd (1199), not 905/812.
+	statusRaw, err := fsys.ReadFile("/proc/self/status")
+	if err != nil {
+		t.Fatalf("read /proc/self/status: %v", err)
+	}
+	if !strings.Contains(string(statusRaw), "PPid:\t1199\n") {
+		t.Errorf("/proc/self/status PPid mismatch:\n%s", string(statusRaw))
+	}
+
+	// ss and netstat report session sshd PID 1198 matching ps.
+	_, ssOut, _ := runCmd(sh, &outBuf, &errBuf, "ss -tanp")
+	if !strings.Contains(ssOut, `"sshd",pid=1198`) || strings.Contains(ssOut, "pid=1440") {
+		t.Errorf("ss -tanp session PID mismatch:\n%s", ssOut)
+	}
+	_, nsOut, _ := runCmd(sh, &outBuf, &errBuf, "netstat -tanp")
+	if !strings.Contains(nsOut, "1198/sshd") || strings.Contains(nsOut, "1440/sshd") {
+		t.Errorf("netstat -tanp session PID mismatch:\n%s", nsOut)
+	}
+
+	// perl and rpm -q work accurately.
+	if code, stdout, _ := runCmd(sh, &outBuf, &errBuf, "perl -v"); code != 0 || !strings.Contains(stdout, "5.26.1") {
+		t.Errorf("perl -v => code=%d stdout=%q", code, stdout)
+	}
+	if code, stdout, _ := runCmd(sh, &outBuf, &errBuf, "rpm -q apache2"); code != 0 || !strings.Contains(stdout, "apache2-2.4.58") {
+		t.Errorf("rpm -q apache2 => code=%d stdout=%q", code, stdout)
+	}
+	if code, stdout, _ := runCmd(sh, &outBuf, &errBuf, "rpm -q nosuchpkg"); code != 1 || !strings.Contains(stdout, "is not installed") {
+		t.Errorf("rpm -q nosuchpkg => code=%d stdout=%q", code, stdout)
+	}
+
+	// Root umount reports busy vs not mounted.
+	if code, _, stderr := runCmd(sh, &outBuf, &errBuf, "umount /home"); code != 32 || !strings.Contains(stderr, "target is busy") {
+		t.Errorf("root umount /home => code=%d stderr=%q", code, stderr)
+	}
+	if code, _, stderr := runCmd(sh, &outBuf, &errBuf, "umount /mnt"); code != 32 || !strings.Contains(stderr, "not mounted") {
+		t.Errorf("root umount /mnt => code=%d stderr=%q", code, stderr)
+	}
+
+	// Non-root privilege checks for umount, zypper, firewall-cmd, snapper.
+	nrFS := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "ops", Group: "ops"}
+	var nrOut, nrErr bytes.Buffer
+	nrSh := shell.New(nrFS, 1201, "/home/ops", e.InitialEnv("ops"))
+	nrSh.Cmds = e.Commands()
+	nrSh.Stdout = &nrOut
+	nrSh.Stderr = &nrErr
+
+	if code, _, stderr := runCmd(nrSh, &nrOut, &nrErr, "umount /home"); code != 32 || !strings.Contains(stderr, "must be superuser") {
+		t.Errorf("non-root umount => code=%d stderr=%q", code, stderr)
+	}
+	if code, _, stderr := runCmd(nrSh, &nrOut, &nrErr, "zypper install vim"); code != 1 || !strings.Contains(stderr, "Root privileges are required") {
+		t.Errorf("non-root zypper install => code=%d stderr=%q", code, stderr)
+	}
+	if code, stdout, _ := runCmd(nrSh, &nrOut, &nrErr, "zypper lr"); code != 0 || !strings.Contains(stdout, "repo-oss") {
+		t.Errorf("non-root zypper lr => code=%d stdout=%q", code, stdout)
+	}
+	if code, _, stderr := runCmd(nrSh, &nrOut, &nrErr, "firewall-cmd --state"); code != 254 || !strings.Contains(stderr, "Authorization failed") {
+		t.Errorf("non-root firewall-cmd => code=%d stderr=%q", code, stderr)
+	}
+	if code, _, stderr := runCmd(nrSh, &nrOut, &nrErr, "snapper list"); code != 1 || !strings.Contains(stderr, "AccessDenied") {
+		t.Errorf("non-root snapper list => code=%d stderr=%q", code, stderr)
+	}
+}

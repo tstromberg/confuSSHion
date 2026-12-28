@@ -91,9 +91,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.ID(e.LookupPersonaUser, unixcmd.SELinuxContext), "/usr/bin/id")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
+	reg(cmdUmount, "/usr/bin/umount", "/bin/umount")
 
 	// Fedora / RHEL ecosystem tools.
-	reg(cmdDnf, "/usr/bin/dnf", "/usr/bin/yum")
+	reg(cmdDnf, "/usr/bin/dnf", "/usr/bin/dnf5", "/usr/bin/yum")
 	reg(cmdRpm, "/usr/bin/rpm")
 	reg(cmdGetenforce, "/usr/bin/getenforce", "/usr/sbin/getenforce", "/sbin/getenforce")
 	reg(cmdSetenforce, "/usr/bin/setenforce", "/usr/sbin/setenforce", "/sbin/setenforce")
@@ -529,19 +530,158 @@ func cmdMount(_ context.Context, p *shell.Proc) int {
 	return debianriscv.RunMount(p, fedoraMounts())
 }
 
+func cmdUmount(_ context.Context, p *shell.Proc) int {
+	var targets []string
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			targets = append(targets, a)
+		}
+	}
+	if len(targets) == 0 {
+		p.Errorf("umount: bad usage\nTry 'umount --help' for more information.")
+		return 1
+	}
+	if p.Sh.FS.User != "root" {
+		p.Errorf("umount: %s: must be superuser to unmount.", targets[0])
+		return 32
+	}
+	mounts := fedoraMounts()
+	for _, t := range targets {
+		abs := p.Abs(t)
+		mounted := false
+		for _, m := range mounts {
+			if m.Mountpoint == abs || m.Device == t {
+				mounted = true
+				break
+			}
+		}
+		if mounted {
+			p.Errorf("umount: %s: target is busy.", t)
+		} else {
+			p.Errorf("umount: %s: not mounted.", t)
+		}
+	}
+	return 32
+}
+
+var fedoraRPMs = []string{
+	"fedora-release-server-42-30.noarch",
+	"kernel-6.14.4-300.fc42.x86_64",
+	"systemd-257.5-2.fc42.x86_64",
+	"bash-5.2.37-1.fc42.x86_64",
+	"coreutils-9.6-4.fc42.x86_64",
+	"openssh-server-9.9p1-7.fc42.x86_64",
+	"podman-5.4.2-1.fc42.x86_64",
+	"firewalld-2.3.0-2.fc42.noarch",
+	"selinux-policy-targeted-41.36-1.fc42.noarch",
+	"httpd-2.4.63-1.fc42.x86_64",
+	"postgresql-server-16.9-1.fc42.x86_64",
+	"docker-ce-28.3.3-1.fc42.x86_64",
+	"containerd.io-1.7.27-3.1.fc42.x86_64",
+	"python3-3.13.3-1.fc42.x86_64",
+	"perl-5.40.1-514.fc42.x86_64",
+	"nodejs-22.19.0-1.fc42.x86_64",
+	"java-21-openjdk-21.0.8.0.9-1.fc42.x86_64",
+	"curl-8.11.1-4.fc42.x86_64",
+	"wget2-2.2.0-3.fc42.x86_64",
+	"cockpit-ws-336-1.fc42.x86_64",
+	"dnf5-5.2.12-1.fc42.x86_64",
+	"rpm-4.20.1-1.fc42.x86_64",
+}
+
 func cmdDnf(_ context.Context, p *shell.Proc) int {
+	if slices.Contains(p.Args[1:], "--version") {
+		p.Printf("dnf5 version 5.2.12.0\ndnf5 plugin API version 2.0\nlibdnf5 version 5.2.12.0\nlibdnf5 plugin API version 2.2\n")
+		return 0
+	}
+	sub := ""
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			sub = a
+			break
+		}
+	}
+	switch sub {
+	case "install", "remove", "erase", "update", "upgrade", "reinstall", "downgrade", "autoremove":
+		if p.Sh.FS.User != "root" {
+			p.Errorf("This command has to be run with superuser privileges (under the root user on most systems).")
+			return 1
+		}
+	case "repolist":
+		p.Printf("Updating and loading repositories:\n Repositories loaded.\n")
+		p.Printf("repo id                         repo name\n")
+		p.Printf("fedora                          Fedora 42 - x86_64\n")
+		p.Printf("updates                         Fedora 42 - x86_64 - Updates\n")
+		return 0
+	case "list":
+		p.Printf("Installed packages\n")
+		for _, pkg := range fedoraRPMs {
+			p.Printf("%s\n", pkg)
+		}
+		return 0
+	}
 	p.Printf("Updating and loading repositories:\n Repositories loaded.\nNothing to do.\n")
 	return 0
 }
 
 func cmdRpm(_ context.Context, p *shell.Proc) int {
-	p.Printf("fedora-release-server-42-30.noarch\nkernel-6.14.4-300.fc42.x86_64\n" +
-		"openssh-server-9.9p1-7.fc42.x86_64\npodman-5.4.2-1.fc42.x86_64\nfirewalld-2.3.0-2.fc42.noarch\n")
+	if slices.Contains(p.Args[1:], "--version") {
+		p.Printf("RPM version 4.20.1\n")
+		return 0
+	}
+	queryAll := false
+	query := false
+	var targets []string
+	for _, a := range p.Args[1:] {
+		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") {
+			if strings.Contains(a, "q") {
+				query = true
+			}
+			if strings.Contains(a, "a") {
+				queryAll = true
+			}
+			continue
+		}
+		if !strings.HasPrefix(a, "-") {
+			targets = append(targets, a)
+		}
+	}
+	if query && !queryAll && len(targets) > 0 {
+		code := 0
+		for _, t := range targets {
+			found := false
+			for _, pkg := range fedoraRPMs {
+				if pkg == t || strings.HasPrefix(pkg, t+"-") {
+					p.Printf("%s\n", pkg)
+					found = true
+					break
+				}
+			}
+			if !found {
+				p.Printf("package %s is not installed\n", t)
+				code = 1
+			}
+		}
+		return code
+	}
+	for _, pkg := range fedoraRPMs {
+		p.Printf("%s\n", pkg)
+	}
 	return 0
 }
 
 func cmdGetenforce(_ context.Context, p *shell.Proc) int { p.Printf("Enforcing\n"); return 0 }
-func cmdSetenforce(_ context.Context, _ *shell.Proc) int { return 0 }
+func cmdSetenforce(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) < 2 {
+		p.Errorf("usage:  setenforce [ Enforcing | Permissive | 1 | 0 ]")
+		return 1
+	}
+	if p.Sh.FS.User != "root" {
+		p.Errorf("setenforce: setenforce() failed")
+		return 1
+	}
+	return 0
+}
 func cmdSestatus(_ context.Context, p *shell.Proc) int {
 	p.Printf("SELinux status:                 enabled\nSELinuxfs mount:                /sys/fs/selinux\n" +
 		"Current mode:                   enforcing\nMode from config file:          enforcing\n" +
@@ -550,6 +690,10 @@ func cmdSestatus(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdFirewallCmd(_ context.Context, p *shell.Proc) int {
+	if p.Sh.FS.User != "root" && !slices.Contains(p.Args[1:], "--version") {
+		p.Errorf("Authorization failed.\n    Make sure polkit agent is running or run the application as superuser.")
+		return 254
+	}
 	if slices.Contains(p.Args[1:], "--state") {
 		p.Printf("running\n")
 		return 0
@@ -558,7 +702,7 @@ func cmdFirewallCmd(_ context.Context, p *shell.Proc) int {
 		p.Printf("success\n")
 		return 0
 	}
-	p.Printf("FedoraServer (default, active)\n  target: default\n  interfaces: ens3\n" +
+	p.Printf("FedoraServer (default, active)\n  target: default\n  interfaces: eno1\n" +
 		"  services: cockpit dhcpv6-client ssh\n  ports: \n")
 	return 0
 }
@@ -575,12 +719,12 @@ func cmdPodman(_ context.Context, p *shell.Proc) int {
 
 func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) >= 2 && strings.HasPrefix(p.Args[1], "r") {
-		p.Printf("default via %s dev ens3 proto static metric 100\n", e.Config.Gateway)
+		p.Printf("default via %s dev eno1 proto static metric 100\n", e.Config.Gateway)
 		return 0
 	}
 	p.Printf("1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN\n    inet 127.0.0.1/8 scope host lo\n")
-	p.Printf("2: ens3: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP\n"+
-		"    link/ether %s brd ff:ff:ff:ff:ff:ff\n    inet %s/24 scope global ens3\n",
+	p.Printf("2: eno1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP\n"+
+		"    link/ether %s brd ff:ff:ff:ff:ff:ff\n    inet %s/24 scope global eno1\n",
 		defaultMAC, e.Config.IPv4)
 	return 0
 }
@@ -602,7 +746,9 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 	}
 	pgSS, _ := e.pgV6Socket()
 	p.Printf("%s", pgSS)
-	p.Printf("tcp   ESTAB  0      0      %s:22       10.42.8.2:50120   users:((\"sshd\",pid=1402,fd=4))\n", e.Config.IPv4)
+	sessPID := max(p.Sh.PID-2, 1198)
+	p.Printf("tcp   ESTAB  0      0      %-18s %-17s users:((\"sshd-session\",pid=%d,fd=4))\n",
+		e.Config.IPv4+":22", e.host().From(p)+":50120", sessPID)
 	return 0
 }
 
@@ -610,6 +756,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (servers and established)\n")
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
 	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      912/sshd\n")
+	p.Printf("tcp6       0      0 :::9090                 :::*                    LISTEN      1/systemd\n")
 	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
 	for i := range ls {
 		l := &ls[i]
@@ -626,12 +773,14 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	}
 	_, pgNetstat := e.pgV6Socket()
 	p.Printf("%s", pgNetstat)
-	p.Printf("tcp        0      0 %-23s 10.42.8.2:50120         ESTABLISHED 1402/sshd\n", e.Config.IPv4+":22")
+	sessPID := max(p.Sh.PID-2, 1198)
+	p.Printf("tcp        0      0 %-23s %-23s ESTABLISHED %d/sshd-session\n",
+		e.Config.IPv4+":22", e.host().From(p)+":50120", sessPID)
 	return 0
 }
 
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
-	p.Printf("ens3: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n"+
+	p.Printf("eno1: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n"+
 		"        inet %s  netmask %s\n        ether %s  (Ethernet)\n",
 		e.Config.IPv4, defaultNetmask, defaultMAC)
 	return 0

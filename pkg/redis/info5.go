@@ -6,9 +6,9 @@ import (
 	"time"
 )
 
-// info5Memory models the allocator and Redis overhead separately, so the byte
+// infoMemory models the allocator and Redis overhead separately, so the byte
 // totals and ratios agree with each other as the client's keyspace grows.
-func info5Memory(c *client) []string {
+func (i *Instance) infoMemory(c *client) []string {
 	const startup = 812_000
 	const rss = 10_051_584
 	keyOverhead := 240 * len(c.keys)
@@ -18,10 +18,10 @@ func info5Memory(c *client) []string {
 	allocated := used + 16_384
 	active := (allocated + 32_767) &^ 32_767
 	resident := active + 2_097_152
-	const total = int64(33_395_740_672)
+	total := i.totalSystemMemory()
 	const lua = 37_888
 	itoa := strconv.Itoa
-	return []string{
+	kv := []string{
 		"used_memory", itoa(used), "used_memory_human", redisHumanBytes(int64(used)),
 		"used_memory_rss", itoa(rss), "used_memory_rss_human", redisHumanBytes(rss),
 		"used_memory_peak", itoa(peak), "used_memory_peak_human", redisHumanBytes(int64(peak)),
@@ -39,9 +39,13 @@ func info5Memory(c *client) []string {
 		"rss_overhead_ratio", redisRatio(rss, resident), "rss_overhead_bytes", itoa(rss - resident),
 		"mem_fragmentation_ratio", redisRatio(rss, used), "mem_fragmentation_bytes", itoa(rss - used),
 		"mem_not_counted_for_evict", "0", "mem_replication_backlog", "0", "mem_clients_slaves", "0",
-		"mem_clients_normal", "17016", "mem_aof_buffer", "0", "mem_allocator", "jemalloc-5.1.0",
+		"mem_clients_normal", "17016", "mem_aof_buffer", "0", "mem_allocator", i.memAllocator(),
 		"active_defrag_running", "0", "lazyfree_pending_objects", "0",
 	}
+	if i.atLeast(6, 2) {
+		kv = append(kv, "lazyfreed_objects", "0")
+	}
+	return kv
 }
 
 func redisHumanBytes(n int64) string {
@@ -61,8 +65,8 @@ func redisRatio(numerator, denominator int) string {
 	return strconv.FormatFloat(float64(numerator)/float64(denominator), 'f', 2, 64)
 }
 
-func info5Persistence(c *client) []string {
-	return []string{
+func (i *Instance) infoPersistence(c *client) []string {
+	kv := []string{
 		"loading", "0", "rdb_changes_since_last_save", strconv.Itoa(c.changes),
 		"rdb_bgsave_in_progress", "0", "rdb_last_save_time", strconv.FormatInt(c.saved.Unix(), 10),
 		"rdb_last_bgsave_status", "ok", "rdb_last_bgsave_time_sec", "-1",
@@ -71,11 +75,15 @@ func info5Persistence(c *client) []string {
 		"aof_last_rewrite_time_sec", "-1", "aof_current_rewrite_time_sec", "-1",
 		"aof_last_bgrewrite_status", "ok", "aof_last_write_status", "ok", "aof_last_cow_size", "0",
 	}
+	if i.atLeast(6, 0) {
+		kv = append(kv, "module_fork_in_progress", "0", "module_fork_last_cow_size", "0")
+	}
+	return kv
 }
 
-func info5Stats(up time.Duration) []string {
+func (i *Instance) infoStats(up time.Duration) []string {
 	commands := 40_000 + int(up.Minutes())*7
-	return []string{
+	kv := []string{
 		"total_connections_received", strconv.Itoa(1_000 + int(up.Hours())*3),
 		"total_commands_processed", strconv.Itoa(commands), "instantaneous_ops_per_sec", "0",
 		"total_net_input_bytes", strconv.FormatInt(int64(commands)*38, 10),
@@ -88,4 +96,14 @@ func info5Stats(up time.Duration) []string {
 		"slave_expires_tracked_keys", "0", "active_defrag_hits", "0", "active_defrag_misses", "0",
 		"active_defrag_key_hits", "0", "active_defrag_key_misses", "0",
 	}
+	if i.atLeast(6, 0) {
+		kv = append(kv,
+			"tracking_total_keys", "0", "tracking_total_items", "0", "tracking_total_prefixes", "0",
+			"unexpected_error_replies", "0",
+			"total_reads_processed", strconv.Itoa(commands+1_000+int(up.Hours())*3),
+			"total_writes_processed", strconv.Itoa(commands),
+			"io_threaded_reads_processed", "0", "io_threaded_writes_processed", "0",
+		)
+	}
+	return kv
 }

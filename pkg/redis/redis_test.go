@@ -712,3 +712,56 @@ func TestRedis5InfoSections(t *testing.T) {
 		t.Error("INFO memory contained a persistence field")
 	}
 }
+
+func TestRedis62HaikuInfo(t *testing.T) {
+	inst := New(&Install{
+		Started:           time.Now().Add(-6 * 24 * time.Hour),
+		Hostname:          "shredder",
+		Version:           "6.2.14",
+		Platform:          Haiku,
+		User:              "user",
+		Group:             "root",
+		Bin:               "/boot/system/bin/redis-server",
+		Conf:              "/boot/system/settings/redis.conf",
+		Dir:               "/boot/home/config/var/redis",
+		Kernel:            "Haiku 1 x86_64",
+		GCC:               "13.3.0",
+		TotalSystemMemory: 8192 << 20,
+		PID:               335,
+		PPID:              1,
+		Keys:              map[string]string{"k": "v"},
+	})
+	raw := inst.info(inst.client("198.51.100.1"), "", time.Now())
+	if !strings.Contains(raw, "# Modules\r\n") {
+		t.Errorf("Redis 6.2 INFO missing # Modules section:\n%s", raw)
+	}
+	kv := map[string]string{}
+	for line := range strings.SplitSeq(raw, "\r\n") {
+		if k, v, ok := strings.Cut(line, ":"); ok {
+			kv[k] = v
+		}
+	}
+	for field, want := range map[string]string{
+		"mem_allocator":             "libc",
+		"total_system_memory":       "8589934592",
+		"total_system_memory_human": "8.00G",
+		"process_supervised":        "no",
+		"cluster_connections":       "0",
+		"maxclients":                "10000",
+		"lazyfreed_objects":         "0",
+		"module_fork_in_progress":   "0",
+		"unexpected_error_replies":  "0",
+	} {
+		if kv[field] != want {
+			t.Errorf("Redis 6.2 Haiku INFO %s = %q, want %q", field, kv[field], want)
+		}
+	}
+	for _, field := range []string{
+		"used_memory_peak_human", "used_memory_overhead", "allocator_allocated",
+		"rdb_last_bgsave_time_sec", "total_net_input_bytes", "total_reads_processed",
+	} {
+		if kv[field] == "" {
+			t.Errorf("Redis 6.2 Haiku INFO missing %s", field)
+		}
+	}
+}

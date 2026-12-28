@@ -332,7 +332,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/net/ipv4",
 		"/sys", "/sys/block", "/sys/block/nvme0n1", "/sys/block/nvme0n1/device", "/sys/block/dm-0", "/sys/block/zram0",
 		"/sys/bus", "/sys/bus/pci", "/sys/bus/pci/devices",
-		"/sys/bus/pci/devices/0000:00:00.0", "/sys/bus/pci/devices/0000:01:00.0", "/sys/bus/pci/devices/0000:02:00.0",
+		"/sys/bus/pci/devices/0000:00:00.0", "/sys/bus/pci/devices/0000:01:00.0", "/sys/bus/pci/devices/0000:02:00.0", "/sys/bus/pci/devices/0000:03:00.0",
 		"/sys/class", "/sys/class/dmi", "/sys/class/dmi/id", "/sys/class/net", "/sys/class/net/eno1",
 		"/sys/devices", "/sys/devices/system", "/sys/devices/system/cpu", "/sys/devices/system/cpu/smt",
 		"/sys/fs", "/sys/fs/selinux",
@@ -394,6 +394,11 @@ VARIANT_ID=server
 	putFile("/etc/hosts", fmt.Sprintf("127.0.0.1 localhost localhost.localdomain\n::1 localhost\n%s %s.%s %s\n",
 		e.Config.IPv4, e.Config.Hostname, e.Config.Domain, e.Config.Hostname))
 	putFile("/etc/resolv.conf", "nameserver 127.0.0.53\nsearch "+e.Config.Domain+"\n")
+	putFile("/etc/fstab",
+		"#\n# /etc/fstab\n#\n"+
+			"/dev/mapper/fedora-root /                       xfs     defaults        0 0\n"+
+			"UUID=64e19a8c-3b12-4d7e-a890-1c2b3d4e5f6a /boot                   ext4    defaults        1 2\n"+
+			"UUID=8F2A-4C19          /boot/efi               vfat    umask=0077,shortname=winnt 0 2\n")
 	putFile("/etc/issue", "\\S\nKernel \\r on an \\m (\\l)\n\n")
 	putFile("/run/motd.d/cockpit", e.cockpitMOTD())
 	putFile("/etc/selinux/config", "SELINUX=enforcing\nSELINUXTYPE=targeted\n")
@@ -418,13 +423,13 @@ VARIANT_ID=server
 		"bash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
 		"ln", "touch", "echo", "printf", "pwd", "uname", "arch", "hostname", "nproc", "lscpu",
 		"lsblk", "lspci", "lsusb", "free", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof", "vi", "vim", "view",
-		"w", "who", "last", "id", "whoami", "logname", "groups", "getent", "df", "du", "mount", "findmnt", "stat", "dd", "tar", "gzip", "gunzip",
+		"w", "who", "last", "id", "whoami", "logname", "groups", "getent", "df", "du", "mount", "umount", "findmnt", "stat", "dd", "tar", "gzip", "gunzip",
 		"grep", "egrep", "fgrep", "sed", "awk", "gawk", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
-		"readlink", "basename", "dirname", "seq", "file", "strings",
+		"readlink", "basename", "dirname", "seq", "file", "strings", "sync",
 		"true", "false", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum", "crontab", "nohup", "setsid",
 		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr", "chroot", "getcap", "perl",
-		"systemctl", "systemd-detect-virt", "dnf", "yum", "rpm", "podman", "firewall-cmd",
+		"systemctl", "systemd-detect-virt", "dnf", "dnf5", "yum", "rpm", "podman", "firewall-cmd", "nologin",
 		"ss", "netstat", "ping", "ping6", "traceroute", "traceroute6", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
 	} {
 		putExec("/usr/bin/" + name)
@@ -526,7 +531,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/proc/1/comm", "systemd\n", 0o444)
 	putFile("/proc/self/cmdline", "bash\x00", 0o444)
 	putFile("/proc/self/status",
-		"Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t812\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n",
+		"Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t1199\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n",
 		0o444)
 	putFile("/proc/self/cgroup", "0::/user.slice/user-0.slice/session-14.scope\n", 0o444)
 	putFile("/sys/class/dmi/id/sys_vendor", "Dell Inc.\n", 0o444)
@@ -550,6 +555,9 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/sys/bus/pci/devices/0000:02:00.0/vendor", "0x1344\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:02:00.0/device", "0x51c1\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:02:00.0/class", "0x010802\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:03:00.0/vendor", "0x102b\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:03:00.0/device", "0x0536\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:03:00.0/class", "0x030000\n", 0o444)
 	putFile("/sys/class/net/eno1/address", defaultMAC+"\n", 0o444)
 	putFile("/sys/class/net/eno1/operstate", "up\n", 0o444)
 	putFile("/sys/devices/system/cpu/online", fmt.Sprintf("0-%d\n", cpuCores-1), 0o444)
@@ -660,7 +668,7 @@ DirectMap1G:    24117248 kB
 		SelfCmdline:   "bash\x00",
 		SelfExe:       "/usr/bin/bash",
 		SelfPID:       1200,
-		SelfPPID:      905,
+		SelfPPID:      1199,
 		SelfCgroup:    "0::/user.slice/user-0.slice/session-14.scope",
 		LibcPath:      "/usr/lib64/libc.so.6",
 		Bits:          64,

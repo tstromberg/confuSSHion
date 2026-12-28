@@ -90,6 +90,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.ID(e.LookupPersonaUser, unixcmd.SELinuxContext), "/usr/bin/id", "/bin/id")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
+	reg(cmdUmount, "/usr/bin/umount", "/bin/umount")
 
 	// AlmaLinux / RPM / NUT UPS / container / DB tools.
 	reg(cmdDnf, "/usr/bin/dnf", "/bin/dnf", "/usr/bin/dnf4", "/usr/bin/yum", "/bin/yum")
@@ -103,6 +104,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPodman, "/usr/bin/podman", "/bin/podman")
 	reg(e.pg.PsqlCommand(e.Config.Hostname, e.Config.Hostname+"."+e.Config.Domain, e.Config.IPv4), "/usr/bin/psql", "/bin/psql")
 	reg(debianriscv.NewPython3Cmd("3.9.21"), "/usr/bin/python3", "/usr/bin/python3.9", "/bin/python3")
+	reg(debianriscv.NewPerlCmd("5.32.1"), "/usr/bin/perl", "/bin/perl")
 
 	// Networking & firewall.
 	listeners := []solaris11.PortListener{
@@ -293,6 +295,39 @@ func cmdFindmnt(_ context.Context, p *shell.Proc) int { return debianriscv.RunFi
 func cmdSwapon(_ context.Context, p *shell.Proc) int  { return debianriscv.RunSwapon(p) }
 func cmdDf(_ context.Context, p *shell.Proc) int      { return debianriscv.RunDf(p, almaMounts()) }
 func cmdMount(_ context.Context, p *shell.Proc) int   { return debianriscv.RunMount(p, almaMounts()) }
+func cmdUmount(_ context.Context, p *shell.Proc) int {
+	var targets []string
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			targets = append(targets, a)
+		}
+	}
+	if len(targets) == 0 {
+		p.Errorf("umount: bad usage\nTry 'umount --help' for more information.")
+		return 1
+	}
+	if p.Sh.FS.User != "root" {
+		p.Errorf("umount: %s: must be superuser to unmount.", targets[0])
+		return 32
+	}
+	mounts := almaMounts()
+	for _, t := range targets {
+		abs := p.Abs(t)
+		mounted := false
+		for _, m := range mounts {
+			if m.Mountpoint == abs || m.Device == t {
+				mounted = true
+				break
+			}
+		}
+		if mounted {
+			p.Errorf("umount: %s: target is busy.", t)
+		} else {
+			p.Errorf("umount: %s: not mounted.", t)
+		}
+	}
+	return 32
+}
 
 func checkLVMRoot(p *shell.Proc) bool {
 	if p.Sh.FS.User != "root" {
@@ -418,13 +453,53 @@ func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+var almaRPMs = []string{
+	"almalinux-release-9.9-1.el9.x86_64",
+	"kernel-5.14.0-611.9.1.el9_9.x86_64",
+	"openssh-server-8.7p1-45.el9.x86_64",
+	"docker-ce-27.3.1-1.el9.x86_64",
+	"postgresql-server-16.6-1.module_el9+122.x86_64",
+	"redis-6.2.7-1.el9.x86_64",
+	"nut-client-2.8.0-3.el9.x86_64",
+	"httpd-2.4.62-1.el9.x86_64",
+	"firewalld-1.3.4-9.el9.noarch",
+	"dnf-4.14.0-17.el9.noarch",
+	"bash-5.1.8-9.el9.x86_64",
+	"coreutils-8.32-36.el9.x86_64",
+	"perl-5.32.1-481.el9.x86_64",
+	"python3-3.9.21-1.el9.x86_64",
+}
+
 func cmdDnf(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) >= 2 && p.Args[1] == "repolist" {
+	if slices.Contains(p.Args[1:], "--version") {
+		p.Printf("4.14.0\n  Installed: dnf-0:4.14.0-17.el9.noarch\n")
+		return 0
+	}
+	sub := ""
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			sub = a
+			break
+		}
+	}
+	switch sub {
+	case "install", "remove", "erase", "update", "upgrade", "reinstall", "downgrade", "autoremove":
+		if p.Sh.FS.User != "root" {
+			p.Errorf("Error: This command has to be run with superuser privileges (under the root user on most systems).")
+			return 1
+		}
+	case "repolist":
 		p.Printf("repo id             repo name\n" +
 			"appstream           AlmaLinux 9 - AppStream (mirror.mirohost.net)\n" +
 			"baseos              AlmaLinux 9 - BaseOS (mirror.mirohost.net)\n" +
 			"epel                Extra Packages for Enterprise Linux 9 - x86_64\n" +
 			"extras              AlmaLinux 9 - Extras\n")
+		return 0
+	case "list":
+		p.Printf("Installed Packages\n")
+		for _, pkg := range almaRPMs {
+			p.Printf("%s\n", pkg)
+		}
 		return 0
 	}
 	p.Printf("Last metadata expiration check: 0:48:19 ago.\nDependencies resolved.\nNothing to do.\nComplete!\n")
@@ -432,20 +507,63 @@ func cmdDnf(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdRpm(_ context.Context, p *shell.Proc) int {
-	p.Printf("almalinux-release-9.9-1.el9.x86_64\n" +
-		"kernel-5.14.0-611.9.1.el9_9.x86_64\n" +
-		"openssh-server-8.7p1-45.el9.x86_64\n" +
-		"docker-ce-27.3.1-1.el9.x86_64\n" +
-		"postgresql-server-16.6-1.module_el9+122.x86_64\n" +
-		"nut-client-2.8.0-3.el9.x86_64\n" +
-		"httpd-2.4.62-1.el9.x86_64\n" +
-		"firewalld-1.3.4-9.el9.noarch\n" +
-		"dnf-4.14.0-17.el9.noarch\n")
+	if slices.Contains(p.Args[1:], "--version") {
+		p.Printf("RPM version 4.16.1.3\n")
+		return 0
+	}
+	queryAll := false
+	query := false
+	var targets []string
+	for _, a := range p.Args[1:] {
+		if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") {
+			if strings.Contains(a, "q") {
+				query = true
+			}
+			if strings.Contains(a, "a") {
+				queryAll = true
+			}
+			continue
+		}
+		if !strings.HasPrefix(a, "-") {
+			targets = append(targets, a)
+		}
+	}
+	if query && !queryAll && len(targets) > 0 {
+		code := 0
+		for _, t := range targets {
+			found := false
+			for _, pkg := range almaRPMs {
+				if pkg == t || strings.HasPrefix(pkg, t+"-") {
+					p.Printf("%s\n", pkg)
+					found = true
+					break
+				}
+			}
+			if !found {
+				p.Printf("package %s is not installed\n", t)
+				code = 1
+			}
+		}
+		return code
+	}
+	for _, pkg := range almaRPMs {
+		p.Printf("%s\n", pkg)
+	}
 	return 0
 }
 
 func cmdGetenforce(_ context.Context, p *shell.Proc) int { p.Printf("Enforcing\n"); return 0 }
-func cmdSetenforce(_ context.Context, _ *shell.Proc) int { return 0 }
+func cmdSetenforce(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) < 2 {
+		p.Errorf("usage:  setenforce [ Enforcing | Permissive | 1 | 0 ]")
+		return 1
+	}
+	if p.Sh.FS.User != "root" {
+		p.Errorf("setenforce: setenforce() failed")
+		return 1
+	}
+	return 0
+}
 func cmdSestatus(_ context.Context, p *shell.Proc) int {
 	p.Printf("SELinux status:                 enabled\nSELinuxfs mount:                /sys/fs/selinux\n" +
 		"Current mode:                   enforcing\nMode from config file:          enforcing\n" +
@@ -454,6 +572,10 @@ func cmdSestatus(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdFirewallCmd(_ context.Context, p *shell.Proc) int {
+	if p.Sh.FS.User != "root" && !slices.Contains(p.Args[1:], "--version") {
+		p.Errorf("Authorization failed.\n    Make sure polkit agent is running or run the application as superuser.")
+		return 254
+	}
 	if slices.Contains(p.Args[1:], "--state") {
 		p.Printf("running\n")
 		return 0
@@ -534,8 +656,9 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 				backlog(&l.Daemon, l.Port), "[::]:"+strconv.Itoa(l.Port), "[::]:*", l.Daemon.Comm, l.Daemon.PID, 20+i)
 		}
 	}
-	p.Printf("tcp   ESTAB  0      0      %s:22       %s:51420   users:((\"sshd\",pid=1440,fd=4))\n",
-		e.Config.IPv4, env.SubnetJumpIP(e.Config.IPv4, "10.56.18.2"))
+	sessPID := max(p.Sh.PID-2, 1198)
+	p.Printf("tcp   ESTAB  0      0      %-18s %-17s users:((\"sshd\",pid=%d,fd=4))\n",
+		e.Config.IPv4+":22", e.host().From(p)+":51420", sessPID)
 	return 0
 }
 
@@ -560,8 +683,9 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 			p.Printf("tcp6       0      0 %-23s %-23s LISTEN      %d/%s\n", ":::"+strconv.Itoa(l.Port), ":::*", l.Daemon.PID, prog)
 		}
 	}
-	p.Printf("tcp        0      0 %-23s %-23s ESTABLISHED 1440/sshd\n",
-		e.Config.IPv4+":22", env.SubnetJumpIP(e.Config.IPv4, "10.56.18.2")+":51420")
+	sessPID := max(p.Sh.PID-2, 1198)
+	p.Printf("tcp        0      0 %-23s %-23s ESTABLISHED %d/sshd\n",
+		e.Config.IPv4+":22", e.host().From(p)+":51420", sessPID)
 	return 0
 }
 
