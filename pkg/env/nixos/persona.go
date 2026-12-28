@@ -813,6 +813,7 @@ c_max                           4    137438953472
 	}
 
 	linuxfs.Apply(vh.nodes, &linuxfs.Spec{
+		Login:         linuxfs.LoginNixOS,
 		BootTime:      e.BootTime,
 		Hostname:      e.Config.Hostname,
 		KernelRelease: kernelRelease,

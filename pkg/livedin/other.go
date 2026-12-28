@@ -48,6 +48,8 @@ func (s *seeder) seedHaiku() {
 }
 
 func (s *seeder) seedOpenWrt() {
+	s.prependOrPut("/home/admin/.ash_history", "admin", "admin", 0o600, epochRecent,
+		"ubus call system board\nip addr show br-lan\ncat /tmp/dhcp.leases\nlogread | tail -n 20\nexit\n")
 	// Note: on OpenWrt, /var is a symlink to tmp, so all runtime/log files
 	// must be placed under /tmp (never /var/...).
 	s.putFile("/root/.ash_history", "root", "root", 0o600, epochToday, strings.Join([]string{

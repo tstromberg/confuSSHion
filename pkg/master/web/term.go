@@ -150,19 +150,27 @@ func outputLines(s string) []string {
 // included.
 func transcriptTerm(sess *store.Session) termView {
 	tv := newTerm(sess.Env, sess.OS, sess.User, sess.Hostname, true)
+	isRedis := store.SessionProto(sess.AuthMethod) == "redis"
+	connection := "reconnect"
+	if isRedis {
+		connection = "connection"
+	}
 	hasXfer := slices.ContainsFunc(sess.Events, func(e ingest.Event) bool { return e.Kind == "xfer" })
 	var prevSID string
 	logins := 0
 	for i := range sess.Events {
 		ev := &sess.Events[i]
+		if isRedis && ev.Kind == "exec" {
+			continue
+		}
 		if ev.LoginSID != "" && ev.LoginSID != prevSID {
 			logins++
 			if prevSID != "" {
 				ts := ev.TS.UTC().Format("15:04:05 UTC")
 				tv.Lines = append(tv.Lines, termLine{
 					Kind:  "sep",
-					Text:  fmt.Sprintf("── reconnect #%d · %s ──", logins, ts),
-					Title: fmt.Sprintf("reconnect #%d, %s", logins, ts),
+					Text:  fmt.Sprintf("── %s #%d · %s ──", connection, logins, ts),
+					Title: fmt.Sprintf("%s #%d, %s", connection, logins, ts),
 				})
 			}
 			prevSID = ev.LoginSID
@@ -179,6 +187,10 @@ func transcriptTerm(sess *store.Session) termView {
 		}
 		if sqlLines, ok := formatSQLTermLines(sess, ev, true); ok {
 			tv.Lines = append(tv.Lines, sqlLines...)
+			continue
+		}
+		if ev.Kind == "redis" {
+			tv.Lines = append(tv.Lines, formatRedisTermLines(ev, true)...)
 			continue
 		}
 		if ev.Kind != "login" && ev.Input != "" {
@@ -209,6 +221,9 @@ func transcriptTerm(sess *store.Session) termView {
 	}
 	if len(tv.Lines) == 0 {
 		tv.Lines = []termLine{{Kind: "note", Text: "<logged in, stared into the abyss, left>"}}
+		if isRedis {
+			tv.Lines[0].Text = "[No Redis exchanges recorded]"
+		}
 	}
 	return tv
 }
@@ -218,6 +233,7 @@ func transcriptTerm(sess *store.Session) termView {
 // times still shows what it tried.
 func thumbTerm(sess *store.Session, events []ingest.Event) termView {
 	tv := newTerm(sess.Env, sess.OS, sess.User, sess.Hostname, false)
+	isRedis := store.SessionProto(sess.AuthMethod) == "redis"
 	repeats := 0
 	flush := func() {
 		if repeats > 0 {
@@ -228,6 +244,15 @@ func thumbTerm(sess *store.Session, events []ingest.Event) termView {
 	prev := ""
 	for i := range events {
 		ev := &events[i]
+		if isRedis && ev.Kind == "exec" {
+			continue
+		}
+		if ev.Kind == "redis" {
+			flush()
+			prev = ""
+			tv.Lines = append(tv.Lines, formatRedisTermLines(ev, false)...)
+			continue
+		}
 		if ev.Kind == "sql" {
 			entries := parseSQLTranscript(ev)
 			primary, _ := psqlPrompt(false)
@@ -298,6 +323,9 @@ func thumbTerm(sess *store.Session, events []ingest.Event) termView {
 		}
 		start = i
 		commands++
+	}
+	if isRedis && commands == 0 {
+		start = max(0, len(tv.Lines)-thumbLines)
 	}
 	tv.Lines = tv.Lines[start:]
 	if len(events) == 0 {

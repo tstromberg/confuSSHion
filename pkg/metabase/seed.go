@@ -76,7 +76,7 @@ func (a *App) seedProc(s *webapp.Files) {
 	if a.windows() || a.vms() || a.PID <= 0 {
 		return
 	}
-	if !s.Exists("/proc/1") && !s.Exists("/proc/version") {
+	if !s.Exists("/proc/self/environ") {
 		return
 	}
 	u, g := a.User, a.Group
@@ -100,7 +100,7 @@ func (a *App) seedProc(s *webapp.Files) {
 	}
 	s.MTime = a.Started
 	s.Dir(dir, u, g, 0o555)
-	s.File(dir+"/environ", u, g, 0o400, strings.Join(vars, "\x00")+"\x00")
+	s.ProcEnviron(dir, u, g, vars)
 	s.File(dir+"/cmdline", u, g, 0o444, strings.Join(strings.Fields(a.Cmdline()), "\x00")+"\x00")
 	s.File(dir+"/comm", u, g, 0o444, "java\n")
 	ids := func(n int) string { v := strconv.Itoa(n); return v + "\t" + v + "\t" + v + "\t" + v }

@@ -48,6 +48,47 @@ func TestPID1EnvironmentProbeAcrossPersonas(t *testing.T) {
 	}
 }
 
+func TestProcessEnvironmentAndLoginFiles(t *testing.T) {
+	loginFiles := map[string]string{
+		"almalinux-ua": "/etc/bashrc", "astra-linux": "/etc/bash.bashrc", "debian-amd64": "/etc/bash.bashrc",
+		"debian-riscv": "/etc/bash.bashrc", "endeavouros": "/etc/bash.bashrc", "fedora": "/etc/bashrc", "hurd": "/etc/bash.bashrc",
+		"nixos": "/etc/set-environment", "openeuler-loongarch": "/etc/bashrc", "opensuse-leap": "/etc/bash.bashrc",
+		"openwrt": "/etc/shinit", "raspios": "/etc/bash.bashrc", "redstar": "/etc/bashrc", "ubuntu-amd64": "/etc/bash.bashrc",
+	}
+	refNow := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	for _, p := range allRealPersonas(t) {
+		info := p.Info()
+		fsys := &vfs.FS{Base: info.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+		if _, err := fsys.Stat("/proc/1/environ"); err != nil {
+			continue
+		}
+		t.Run(info.Name, func(t *testing.T) {
+			if file := loginFiles[info.Name]; file != "" {
+				out, code := runPersonaCmd(t, p, refNow, "nobody", "nogroup", "cat /etc/profile "+file)
+				if code != 0 || out == "" {
+					t.Fatalf("reading profile and %s: exit %d, output length %d", file, code, len(out))
+				}
+			}
+			for _, user := range []string{"root", "nobody"} {
+				group := "nogroup"
+				if user == "root" {
+					group = "root"
+				}
+				const probe = `PROCFS_UNEXPORTED=internal; export PROCFS_EXPORTED=visible; PROCFS_OVERRIDE='value with spaces' cat /proc/self/environ`
+				out, code := runPersonaCmd(t, p, refNow, user, group, probe)
+				entries := strings.Split(out, "\x00")
+				if code != 0 || !strings.HasSuffix(out, "\x00") || !slices.Contains(entries, "PROCFS_EXPORTED=visible") || !slices.Contains(entries, "PROCFS_OVERRIDE=value with spaces") || strings.Contains(out, "PROCFS_UNEXPORTED=") {
+					t.Errorf("%s own environment = %q, exit %d", user, out, code)
+				}
+				out, code = runPersonaCmd(t, p, refNow, user, group, `export PROCFS_CHANGED=after-start; cat /proc/$$/environ`)
+				if code != 0 || !strings.Contains(out, "PATH=") || strings.Contains(out, "PROCFS_CHANGED=") {
+					t.Errorf("%s initial shell environment = %q, exit %d", user, out, code)
+				}
+			}
+		})
+	}
+}
+
 func TestHistoryProbesAcrossPersonas(t *testing.T) {
 	const homeProbe = "cat ~/.bash_history ~/.zsh_history ~/.history ~/.sh_history 2>/dev/null"
 	const rootProbe = "cat /root/.bash_history /root/.zsh_history 2>/dev/null"

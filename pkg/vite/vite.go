@@ -74,7 +74,7 @@ func (a *App) Sites() []webapp.Site { return []webapp.Site{{App: a, Port: Port}}
 // Daemon returns the node process running vite.
 func (a *App) Daemon() webapp.Daemon {
 	return webapp.Daemon{
-		Started: a.Started, User: a.Account.Name, Comm: "node",
+		Started: a.Started, App: "vite", User: a.Account.Name, Comm: "node",
 		Args:  a.Node + " " + a.Dir + "/node_modules/.bin/vite --host",
 		Ports: []int{Port}, CPU: max(time.Since(a.Started), 0) / 1500,
 		PID: a.PID, PPID: a.PPID, RSSKB: 164_208, VSZKB: 11_942_580,
@@ -343,7 +343,7 @@ func (a *App) seedProc(f *webapp.Files) {
 		vars = append(vars, "npm_config_user_agent="+a.NPMAgent)
 	}
 	f.Dir(dir, u, g, 0o555)
-	f.File(dir+"/environ", u, g, 0o400, strings.Join(vars, "\x00")+"\x00")
+	f.ProcEnviron(dir, u, g, vars)
 	f.File(dir+"/cmdline", u, g, 0o444, a.Node+"\x00"+bin+"/vite\x00--host\x00")
 	f.File(dir+"/comm", u, g, 0o444, "node\n")
 	ids := func(n int) string { s := strconv.Itoa(n); return s + "\t" + s + "\t" + s + "\t" + s }

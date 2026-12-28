@@ -173,8 +173,8 @@ func verifyLinuxProcAndSys(t *testing.T, tc *linuxProcfsCase) {
 		"/proc/cpuinfo", "/proc/meminfo", "/proc/version", "/proc/uptime",
 		"/proc/loadavg", "/proc/mounts", "/proc/cmdline", "/proc/stat",
 		"/proc/filesystems", "/proc/partitions", "/proc/swaps", "/proc/modules",
-		"/proc/1/cmdline", "/proc/1/comm", "/proc/1/exe", "/proc/1/status",
-		"/proc/self/cmdline", "/proc/self/comm", "/proc/self/exe", "/proc/self/status",
+		"/proc/1/cmdline", "/proc/1/comm", "/proc/1/exe", "/proc/1/status", "/proc/1/environ",
+		"/proc/self/cmdline", "/proc/self/comm", "/proc/self/exe", "/proc/self/status", "/proc/self/environ",
 		"/proc/self/stat", "/proc/self/maps", "/proc/self/mounts",
 		"/proc/self/fd/0", "/proc/self/fd/1", "/proc/self/fd/2",
 		"/proc/net/dev", "/proc/net/route", "/proc/net/tcp", "/proc/net/arp",
@@ -307,8 +307,19 @@ func verifyLinuxProcSelfExe(t *testing.T, fsys *vfs.FS, tc *linuxProcfsCase) {
 
 	outBuf.Reset()
 	errBuf.Reset()
-	if code := sh.RunCommand(t.Context(), "readlink /proc/self/exe"); code != 0 || strings.TrimSpace(outBuf.String()) != tc.wantSelfExe {
-		t.Errorf("readlink /proc/self/exe => exit=%d out=%q err=%q, want %q", code, outBuf.String(), errBuf.String(), tc.wantSelfExe)
+	if code := sh.RunCommand(t.Context(), "command -v readlink"); code != 0 {
+		t.Fatalf("locate readlink: exit=%d stderr=%q", code, errBuf.String())
+	}
+	// The command opening /proc/self/exe is readlink itself, including BusyBox
+	// where readlink is an applet of a shared executable.
+	wantReadlink, err := fsys.Real(strings.TrimSpace(outBuf.String()))
+	if err != nil {
+		t.Fatalf("resolve readlink %q: %v", outBuf.String(), err)
+	}
+	outBuf.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "readlink /proc/self/exe"); code != 0 || strings.TrimSpace(outBuf.String()) != wantReadlink {
+		t.Errorf("readlink /proc/self/exe => exit=%d out=%q err=%q, want %q", code, outBuf.String(), errBuf.String(), wantReadlink)
 	}
 
 	if raw, err := fsys.ReadFile("/proc/self/status"); err != nil || !strings.Contains(string(raw), "TracerPid:\t0") {

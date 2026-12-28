@@ -145,6 +145,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putExec("/usr/lib/systemd/systemd")
 
 	linuxfs.Apply(nodes, &linuxfs.Spec{
+		Login:         linuxfs.LoginArch,
 		BootTime:      e.BootTime,
 		Hostname:      e.Config.Hostname,
 		KernelRelease: kernelRelease,

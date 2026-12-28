@@ -415,6 +415,8 @@ type FS struct {
 	// ShellPID, when > 0, lets Linux /proc/self (outside an external command)
 	// and /proc/<ShellPID> resolve to the shell's own procfs identity.
 	ShellPID int
+	// ShellEnviron stores the shell's initial NUL-delimited environment.
+	ShellEnviron string
 	// SkipSampleHooks suppresses overlay onRead/onWrite sample capture hooks
 	// (e.g. internal account provisioning).
 	SkipSampleHooks bool

@@ -75,9 +75,7 @@ func (a *App) seed(nodes map[string]*vfs.Node, installed time.Time) {
 `, a.Name, Port, Version, "^"+ReactVersion, "^"+ReactVersion), "package.json")
 	file(0o644, "/** @type {import('next').NextConfig} */\nconst nextConfig = {\n  poweredByHeader: true,\n"+
 		"  output: undefined,\n};\n\nexport default nextConfig;\n", "next.config.mjs")
-	file(0o600, "NODE_ENV=production\nPORT="+strconv.Itoa(Port)+"\n"+
-		"DATABASE_URL=postgresql://"+a.Name+":"+a.hash("db")[:20]+"@127.0.0.1:5432/"+a.Name+"\n"+
-		"SESSION_SECRET="+a.hash("session")[:48]+"\nSMTP_HOST=127.0.0.1\nSMTP_PORT=25\n", ".env.production")
+	file(0o600, strings.Join(a.productionEnvironment(), "\n")+"\n", ".env.production")
 	file(0o644, "import type { Metadata } from \"next\";\nimport \"./globals.css\";\n\n"+
 		"export const metadata: Metadata = {\n  title: \""+a.Title+"\",\n  description: \"Sign in to "+a.Title+"\",\n};\n\n"+
 		"export default function RootLayout({ children }: { children: React.ReactNode }) {\n"+
@@ -141,11 +139,22 @@ func (a *App) seedCloudMetadata(f *webapp.Files) {
 	}
 }
 
+func (a *App) productionEnvironment() []string {
+	return []string{
+		"NODE_ENV=production",
+		"PORT=" + strconv.Itoa(Port),
+		"DATABASE_URL=postgresql://" + a.Name + ":" + a.hash("db")[:20] + "@127.0.0.1:5432/" + a.Name,
+		"SESSION_SECRET=" + a.hash("session")[:48],
+		"SMTP_HOST=127.0.0.1",
+		"SMTP_PORT=25",
+	}
+}
+
 func (a *App) seedProc(f *webapp.Files) {
 	if a.windows() || a.PID <= 0 {
 		return
 	}
-	if !f.Exists("/proc/1") && !f.Exists("/proc/version") {
+	if !f.Exists("/proc/self/environ") {
 		return
 	}
 	u, g := a.Account.Name, a.Account.Group
@@ -155,17 +164,15 @@ func (a *App) seedProc(f *webapp.Files) {
 		"LOGNAME=" + u,
 		"HOME=" + a.Dir,
 		"PWD=" + a.Dir,
-		"NODE_ENV=production",
-		"PORT=" + strconv.Itoa(Port),
-		"DATABASE_URL=postgresql://" + a.Name + ":" + a.hash("db")[:20] + "@127.0.0.1:5432/" + a.Name,
-		"SESSION_SECRET=" + a.hash("session")[:48],
-		"SMTP_HOST=127.0.0.1",
-		"SMTP_PORT=25",
 		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 	}
+	if a.Account.Shell != "" && a.Init == webapp.Systemd {
+		vars = append(vars, "SHELL="+a.Account.Shell)
+	}
+	vars = append(vars, a.productionEnvironment()...)
 	f.MTime = a.Started
 	f.Dir(dir, u, g, 0o555)
-	f.File(dir+"/environ", u, g, 0o400, strings.Join(vars, "\x00")+"\x00")
+	f.ProcEnviron(dir, u, g, vars)
 	f.File(dir+"/cmdline", u, g, 0o444, a.Node+"\x00"+a.join("node_modules", "next", "dist", "bin", "next")+"\x00start\x00-p\x00"+strconv.Itoa(Port)+"\x00")
 	comm := cmp.Or(a.Comm, "next-server")
 	f.File(dir+"/comm", u, g, 0o444, comm+"\n")

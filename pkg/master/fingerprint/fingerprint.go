@@ -349,6 +349,10 @@ func collectCommands(bundle *ingest.SessionBundle) ([]string, int) {
 	if bundle == nil {
 		return nil, 0
 	}
+	method := strings.ToLower(strings.TrimSpace(bundle.AuthMethod))
+	if method == "redis" || strings.HasPrefix(method, "redis/") {
+		return collectRedisCommands(bundle.Events)
+	}
 	// PostgreSQL stores the opening statement in its own batch as well as
 	// in the database-qualified login command. Merged logins can carry a
 	// copy of that login command in an exec event.
@@ -374,9 +378,6 @@ func collectCommands(bundle *ingest.SessionBundle) ([]string, int) {
 			seenLogin = seenLogin || in == loginCommand
 		}
 		switch ev.Kind {
-		case "redis":
-			requests, _ := ingest.RedisTranscriptCounts(ev.Output)
-			eventCount = max(eventCount, requests)
 		case "sql":
 			transcript := ev.Output
 			if transcript == "" {
@@ -394,6 +395,34 @@ func collectCommands(bundle *ingest.SessionBundle) ([]string, int) {
 		cmds = append([]string{loginCommand}, cmds...)
 		if !sameSQLLogin(loginCommand, firstSQL[bundle.SID]) && !sameSQLLogin(loginCommand, firstSQL[""]) {
 			count++
+		}
+	}
+	return cmds, count
+}
+
+func collectRedisCommands(events []ingest.Event) ([]string, int) {
+	var cmds []string
+	var count int
+	for _, ev := range events {
+		switch ev.Kind {
+		case "redis":
+			var first string
+			for _, exchange := range ingest.RedisExchanges(ev.Output) {
+				if exchange.IsCommand {
+					count++
+					if first == "" {
+						first = exchange.Input
+					}
+				}
+			}
+			if first != "" {
+				cmds = append(cmds, first)
+			}
+		case "cmd":
+			if in := strings.TrimSpace(ev.Input); in != "" {
+				cmds = append(cmds, in)
+				count++
+			}
 		}
 	}
 	return cmds, count

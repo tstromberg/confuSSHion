@@ -42,6 +42,8 @@ func (p *Proc) As(id Identity) *Shell {
 	for k := range c.Vars {
 		c.Export[k] = true
 	}
+	c.initialEnviron = procEnviron(c.Vars)
+	fsys.ShellEnviron = c.initialEnviron
 	return c
 }
 

@@ -24,6 +24,7 @@ type SessionAuditMeta struct {
 	AuthMethod    string    `json:"auth_method,omitempty"`
 	RemoteIP      string    `json:"remote_ip"`
 	ClientVersion string    `json:"client_version,omitempty"`
+	ServerVersion string    `json:"server_version,omitempty"`
 	LoginCommand  string    `json:"login_command,omitempty"`
 	Badges        []string  `json:"badges,omitempty"`
 	DurationMS    int64     `json:"duration_ms"`
@@ -43,6 +44,7 @@ type SessionAuditLogin struct {
 	EndTime       time.Time `json:"end_time,omitzero"`
 	SID           string    `json:"sid"`
 	ClientVersion string    `json:"client_version,omitempty"`
+	ServerVersion string    `json:"server_version,omitempty"`
 	LoginCommand  string    `json:"login_command,omitempty"`
 	DurationMS    int64     `json:"duration_ms"`
 	RXBytes       int64     `json:"rx_bytes"`
@@ -60,15 +62,16 @@ type SessionAuditHTTPHeader struct {
 
 // SessionAuditReport is returned by GET /s/{id}.json and GET /api/v1/audit/sessions/{id}.
 type SessionAuditReport struct {
-	GeneratedAt           time.Time                `json:"generated_at"`
-	Logins                []SessionAuditLogin      `json:"logins"`
-	Events                []ingest.Event           `json:"events"`
-	HTTPHeaders           []SessionAuditHTTPHeader `json:"http_headers,omitempty"`
-	SSHRequests           []ingest.SSHRequest      `json:"ssh_requests,omitempty"`
-	LLMFallbacks          []LLMFallbackEvent       `json:"llm_fallbacks"`
-	UnsupportedConstructs []AuditUnsupportedEvent  `json:"unsupported_constructs"`
-	Samples               []ingest.Sample          `json:"samples"`
-	Session               SessionAuditMeta         `json:"session"`
+	GeneratedAt           time.Time                    `json:"generated_at"`
+	Logins                []SessionAuditLogin          `json:"logins"`
+	Events                []ingest.Event               `json:"events"`
+	HTTPHeaders           []SessionAuditHTTPHeader     `json:"http_headers,omitempty"`
+	SSHRequests           []ingest.SSHRequest          `json:"ssh_requests,omitempty"`
+	LLMFallbacks          []LLMFallbackEvent           `json:"llm_fallbacks"`
+	UnsupportedConstructs []AuditUnsupportedEvent      `json:"unsupported_constructs"`
+	Samples               []ingest.Sample              `json:"samples"`
+	Session               SessionAuditMeta             `json:"session"`
+	Redis                 *ingest.RedisTranscriptStats `json:"redis,omitempty"`
 }
 
 // AuditSession builds a structured JSON audit view of a single session,
@@ -84,7 +87,7 @@ func (s *Store) AuditSession(ctx context.Context, id, publicURL string) (*Sessio
 	logins := make([]SessionAuditLogin, 0, len(sess.Logins))
 	for i := range sess.Logins {
 		lg := &sess.Logins[i]
-		logins = append(logins, SessionAuditLogin{
+		login := SessionAuditLogin{
 			StartTime:     lg.StartTime,
 			EndTime:       lg.EndTime,
 			SID:           lg.SID,
@@ -94,7 +97,11 @@ func (s *Store) AuditSession(ctx context.Context, id, publicURL string) (*Sessio
 			RXBytes:       lg.RXBytes,
 			TXBytes:       lg.TXBytes,
 			LLMCalls:      lg.LLMCalls,
-		})
+		}
+		if sess.Redis != nil {
+			login.ServerVersion, login.ClientVersion = login.ClientVersion, ""
+		}
+		logins = append(logins, login)
 	}
 
 	events := sess.Events
@@ -137,8 +144,9 @@ func (s *Store) AuditSession(ctx context.Context, id, publicURL string) (*Sessio
 		sshReqs = append(sshReqs, req)
 	}
 
-	return &SessionAuditReport{
+	report := &SessionAuditReport{
 		GeneratedAt: time.Now().UTC(),
+		Redis:       sess.Redis,
 		Session: SessionAuditMeta{
 			StartTime:         sess.StartTime,
 			EndTime:           sess.EndTime,
@@ -171,7 +179,11 @@ func (s *Store) AuditSession(ctx context.Context, id, publicURL string) (*Sessio
 		LLMFallbacks:          llmFBs,
 		UnsupportedConstructs: unsup,
 		Samples:               samples,
-	}, nil
+	}
+	if sess.Redis != nil {
+		report.Session.ServerVersion, report.Session.ClientVersion = report.Session.ClientVersion, ""
+	}
+	return report, nil
 }
 
 func (s *Store) listSessionLLMFallbacks(ctx context.Context, sessionID string, sessionURL func(string) string) ([]LLMFallbackEvent, error) {

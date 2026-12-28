@@ -1,12 +1,23 @@
 package livedin
 
 import (
+	"encoding/binary"
 	"fmt"
 	"strings"
 	"time"
 )
 
 func (s *seeder) seedOpenBSD() {
+	for _, account := range []struct{ home, user, group string }{
+		{"/root", "root", "wheel"},
+		{"/home/ops", "ops", "ops"},
+		{"/home/admin", "admin", "admin"},
+	} {
+		s.prependOrPut(account.home+"/.profile", account.user, account.group, 0o644, epochInstall,
+			"export HISTFILE=\"$HOME/.ksh_history\"\n")
+	}
+	s.prependOrPut("/home/admin/.ksh_history", "admin", "admin", 0o600, epochRecent,
+		"syspatch -c\ndoas pfctl -s info\nrcctl ls failed\ndf -h\nexit\n")
 	s.prependOrPut("/root/.ksh_history", "root", "wheel", 0o600, epochToday, strings.Join([]string{
 		"pfctl -nf /etc/pf.conf",
 		"pfctl -f /etc/pf.conf",
@@ -64,12 +75,17 @@ func (s *seeder) seedOpenBSD() {
 	s.putSynthetic("/var/log/authlog.0.gz", "root", "wheel", 0o640, epochRecent, magicGzip, 5<<10, 18<<10)
 	s.putSynthetic("/var/log/messages.0.gz", "root", "wheel", 0o640, epochMaint, magicGzip, 8<<10, 24<<10)
 	s.seedTmpDebris("wheel")
-	s.putFile("/home/mellis/.profile", "mellis", "mellis", 0o644, epochInstall, "export PS1='\\h\\$ '\n")
+	s.prependOrPut("/home/mellis/.profile", "mellis", "mellis", 0o644, epochInstall,
+		"export HISTFILE=\"$HOME/.ksh_history\"\nexport PS1='\\h\\$ '\n")
 	s.putFile("/home/mellis/.ksh_history", "mellis", "mellis", 0o600, epochRecent, "doas pfctl -si\nrcctl ls started\nexit\n")
 }
 
 func (s *seeder) seedFreeBSD() {
-	s.prependOrPut("/root/.sh_history", "root", "wheel", 0o600, epochToday, strings.Join([]string{
+	s.seedFreeBSDHistory("/home/admin/.sh_history", "admin", "admin", epochRecent,
+		"freebsd-version -ku\nzpool status -x\nservice sshd status\npkg audit -F\nexit\n")
+	s.seedFreeBSDHistory("/home/deploy/.sh_history", "deploy", "deploy", epochRecent,
+		"sockstat -4 -l\nservice nginx status\nls -lt /usr/local/www\nexit\n")
+	s.seedFreeBSDHistory("/root/.sh_history", "root", "wheel", epochToday, strings.Join([]string{
 		"zpool status -x",
 		"zfs list -t snapshot | tail -n 15",
 		"pkg audit -F",
@@ -79,7 +95,7 @@ func (s *seeder) seedFreeBSD() {
 		"mail",
 	}, "\n")+"\n")
 
-	s.prependOrPut("/home/ops/.sh_history", "ops", "ops", 0o600, epochToday, strings.Join([]string{
+	s.seedFreeBSDHistory("/home/ops/.sh_history", "ops", "ops", epochToday, strings.Join([]string{
 		"zfs list",
 		"df -h",
 		"ls -la ~/Documents",
@@ -121,7 +137,16 @@ func (s *seeder) seedFreeBSD() {
 	s.putFile("/tmp/zfs-send.err", "ops", "ops", 0o644, epochMaint,
 		"cannot receive incremental stream: most recent snapshot of backup/beastie-01 does not match incremental source\n")
 	s.putFile("/home/ahansen/.shrc", "ahansen", "ahansen", 0o644, epochInstall, "PS1=\"\\u@\\h:\\w \\$ \"\n")
-	s.putFile("/home/ahansen/.sh_history", "ahansen", "ahansen", 0o600, epochRecent, "zpool status\npkg info | wc -l\nexit\n")
+	s.seedFreeBSDHistory("/home/ahansen/.sh_history", "ahansen", "ahansen", epochRecent, "zpool status\npkg info | wc -l\nexit\n")
+}
+
+func (s *seeder) seedFreeBSDHistory(file, owner, group string, age ageEpoch, commands string) {
+	const header = "_HiStOrY_V2_\n"
+	if previous, _, ok := s.readBase(file); ok {
+		commands = strings.TrimSuffix(previous, "\n") + "\n" + commands
+		commands = strings.TrimPrefix(commands, header)
+	}
+	s.putFile(file, owner, group, 0o600, age, header+commands)
 }
 
 func (s *seeder) seedNetBSDVax() {
@@ -170,7 +195,21 @@ func (s *seeder) seedNetBSDVax() {
 	s.putFile("/var/tmp/dmesg.boot.old", "root", "wheel", 0o644, epochMaint,
 		"NetBSD 10.1 (GENERIC) #0: Sun Dec 15 14:22:08 UTC 2024\n"+
 			"VAXstation 4000/90\ntotal memory = 65536 KB\nle0 at vsbus0 csr 0x200e0000\n")
-	s.putFile("/home/pberg/.profile", "pberg", "users", 0o644, epochInstall, "export EDITOR=vi\n")
+	s.prependOrPut("/home/pberg/.profile", "pberg", "users", 0o644, epochInstall,
+		"export EDITOR=vi\nexport HISTFILE=\"$HOME/.ksh_history\"\n")
+	if _, _, exists := s.readBase("/home/pberg/.ksh_history"); !exists {
+		// NetBSD pdksh stores each command with a big-endian event number.
+		history := []byte{0xab, 0xcd}
+		event := uint32(1)
+		for _, command := range []string{"uname -a", "dmesg | tail -n 20", "vmstat 1 5", "ls -lh /var/tmp", "exit"} {
+			history = append(history, 0xff)
+			history = binary.BigEndian.AppendUint32(history, event)
+			history = append(history, command...)
+			history = append(history, 0)
+			event++
+		}
+		s.putFile("/home/pberg/.ksh_history", "pberg", "users", 0o600, epochRecent, string(history))
+	}
 	s.putFile("/home/pberg/vax-notes.txt", "pberg", "users", 0o644, epochMaint,
 		"SIMH vs real KA49 benchmarks saved on /var/tmp.\n")
 	s.seedTmpDebris("wheel")

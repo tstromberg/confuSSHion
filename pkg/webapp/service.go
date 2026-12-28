@@ -4,10 +4,68 @@ import (
 	"html"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
+
+// AppDaemons returns the processes represented by an application or a shared listener.
+func AppDaemons(app App) []Daemon {
+	switch a := app.(type) {
+	case interface{ Daemons() []Daemon }:
+		return a.Daemons()
+	case interface{ Daemon() Daemon }:
+		return []Daemon{a.Daemon()}
+	default:
+		return nil
+	}
+}
+
+// ServiceCommandEnvironment reads the matching daemon's initial environment
+// and working directory from the persona image under the service identity.
+func ServiceCommandEnvironment(host Host, base *vfs.Base, family string, user env.User) (map[string]string, string) {
+	if family == "" || base == nil {
+		return nil, ""
+	}
+	pid := 0
+	for _, site := range host.WebSites() {
+		for _, daemon := range AppDaemons(site.App) {
+			if daemon.PID <= 1 || daemon.User != user.Name || daemonApp(&daemon) != family {
+				continue
+			}
+			if pid != 0 && pid != daemon.PID {
+				return nil, "" // Multiple services match; the originating process is ambiguous.
+			}
+			pid = daemon.PID
+		}
+	}
+	if pid == 0 {
+		return nil, ""
+	}
+	fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: user.Name, Group: user.Group}
+	proc := "/proc/" + strconv.Itoa(pid)
+	node, err := fsys.Lstat(proc + "/environ")
+	if err != nil || !node.Mode.IsRegular() || node.Owner != user.Name {
+		return nil, ""
+	}
+	data, err := fsys.ReadFileLimit(proc+"/environ", MaxReadBytes+1)
+	if err != nil || len(data) > MaxReadBytes {
+		return nil, ""
+	}
+	environ := make(map[string]string)
+	for entry := range strings.SplitSeq(string(data), "\x00") {
+		if key, value, ok := strings.Cut(entry, "="); ok && key != "" {
+			environ[key] = value
+		}
+	}
+	if len(environ) == 0 {
+		return nil, ""
+	}
+	dir, _ := fsys.Real(proc + "/cwd")
+	return environ, dir
+}
 
 // Init names the service manager that starts a daemon on a persona.
 type Init int

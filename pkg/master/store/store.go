@@ -440,6 +440,7 @@ type Session struct {
 	ExactHash          string
 	OpeningHash        string
 	Keystrokes         *ingest.KeystrokeStats
+	Redis              *ingest.RedisTranscriptStats
 	Badges             []string
 	HumanoidSignals    []string
 	Events             []ingest.Event

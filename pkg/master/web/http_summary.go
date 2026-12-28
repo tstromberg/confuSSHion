@@ -204,7 +204,7 @@ func eventTerminal(sess *store.Session, events []ingest.Event) *termView {
 	// The renderer only needs display fields and the events in this block.
 	view := &store.Session{
 		Env: sess.Env, OS: sess.OS, User: sess.User, Hostname: sess.Hostname,
-		Events: events,
+		AuthMethod: sess.AuthMethod, Events: events,
 	}
 	term := transcriptTerm(view)
 	return &term

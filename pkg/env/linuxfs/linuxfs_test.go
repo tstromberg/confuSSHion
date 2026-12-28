@@ -57,6 +57,25 @@ func TestELFHeader(t *testing.T) {
 	}
 }
 
+func TestLoginFilesPreserveInstalledConfig(t *testing.T) {
+	profile := &vfs.Node{Mode: 0o640, Owner: "root", Group: "root", Data: []byte("export SITE=local\n"), Size: 18}
+	nodes := map[string]*vfs.Node{
+		"/":            {Mode: fs.ModeDir | 0o755},
+		"/etc":         {Mode: fs.ModeDir | 0o755},
+		"/etc/profile": profile,
+	}
+	SeedLoginFiles(nodes, LoginRedHat, time.Now())
+	if nodes["/etc/profile"] != profile {
+		t.Error("startup fixture replaced the installed profile")
+	}
+	if n := nodes["/etc/bashrc"]; n == nil || n.Mode != 0o644 || len(n.Data) == 0 {
+		t.Error("missing readable Fedora startup file")
+	}
+	if nodes["/etc/bash.bashrc"] != nil {
+		t.Error("Fedora fixture includes a Debian startup filename")
+	}
+}
+
 func TestApplyPopulatesProcAndSys(t *testing.T) {
 	nodes := map[string]*vfs.Node{
 		"/":    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", Size: 4096},

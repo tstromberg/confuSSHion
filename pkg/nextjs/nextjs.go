@@ -101,7 +101,7 @@ func (a *App) chunk(name string) string { return fmt.Sprintf("%s-%s.js", name, a
 // Daemon returns the next-server process listening on Port.
 func (a *App) Daemon() webapp.Daemon {
 	return webapp.Daemon{
-		Started: a.Started, User: a.Account.Name, Comm: a.Comm, Args: a.Args, Ports: []int{Port},
+		Started: a.Started, App: "nextjs", User: a.Account.Name, Comm: a.Comm, Args: a.Args, Ports: []int{Port},
 		CPU: max(time.Since(a.Started), 0) / 900, PID: a.PID, PPID: 1, RSSKB: 187_412, VSZKB: 22_874_316,
 	}
 }

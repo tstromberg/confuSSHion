@@ -7,6 +7,12 @@ import (
 )
 
 func (s *seeder) seedOpenSUSE() {
+	s.prependOrPut("/home/suse/.bash_history", "suse", "users", 0o600, epochRecent,
+		"hostnamectl\nzypper lr -u\ndf -h\nls -la ~/Documents\nexit\n")
+	s.prependOrPut("/home/admin/.bash_history", "admin", "users", 0o600, epochToday,
+		"sudo snapper list\nsudo zypper ps -s\nsystemctl --failed\njournalctl -u sshd -n 30\nexit\n")
+	s.prependOrPut("/home/deploy/.bash_history", "deploy", "users", 0o600, epochRecent,
+		"docker ps\nsystemctl status opsportal.service\ncurl -I http://localhost:3000/\nexit\n")
 	s.putFile("/etc/chrony.conf", "root", "root", 0o644, epochInstall,
 		"# Physikalisch-Technische Bundesanstalt (PTB Braunschweig)\n"+
 			"server ptbtime1.ptb.de iburst\n"+
@@ -88,6 +94,12 @@ func (s *seeder) seedOpenSUSE() {
 }
 
 func (s *seeder) seedAlmaLinuxUA() {
+	s.prependOrPut("/home/alma/.bash_history", "alma", "alma", 0o600, epochRecent,
+		"cat /etc/almalinux-release\nlsblk\nfree -h\ndnf repolist\nexit\n")
+	s.prependOrPut("/home/admin/.bash_history", "admin", "admin", 0o600, epochToday,
+		"sestatus\nsudo firewall-cmd --list-all\nsudo journalctl -u sshd -n 30\nsystemctl --failed\nexit\n")
+	s.prependOrPut("/home/deploy/.bash_history", "deploy", "deploy", 0o600, epochRecent,
+		"podman ps\nsystemctl status opsportal.service\ncurl -I http://localhost:3000/\nexit\n")
 	s.putFile("/etc/chrony.conf", "root", "root", 0o644, epochInstall,
 		"# Українські NTP-сервери (UA-IX)\n"+
 			"server ntp.time.in.ua iburst\n"+

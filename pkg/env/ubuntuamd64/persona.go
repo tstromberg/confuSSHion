@@ -81,6 +81,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 func (e *Env) applyLinuxFS(nodes map[string]*vfs.Node) {
 	amd64ELF := linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_X86_64)
 	linuxfs.Apply(nodes, &linuxfs.Spec{
+		Login:         linuxfs.LoginDebian,
 		BootTime:      e.BootTime,
 		Hostname:      e.Config.Hostname,
 		KernelRelease: kernelRelease,
@@ -205,6 +206,9 @@ func (e *Env) populateProc(nodes map[string]*vfs.Node, mtime time.Time) {
 	setFile(nodes, "/proc/meminfo", mem.Meminfo(), 0o444, "root", "root", mtime)
 	nodes["/proc/meminfo"].Gen = func() []byte { return []byte(mem.At(time.Now()).Meminfo()) }
 	setFile(nodes, "/proc/version", kernelBuildLine+"\n", 0o444, "root", "root", mtime)
+	if nodes["/proc/self/environ"] == nil {
+		setFile(nodes, "/proc/self/environ", "", 0o400, "root", "root", mtime)
+	}
 	upSecs := max(time.Since(e.BootTime).Seconds(), 60.0)
 	setFile(nodes, "/proc/uptime", fmt.Sprintf("%.2f %.2f\n", upSecs, upSecs*15.4), 0o444, "root", "root", mtime)
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 15.4)

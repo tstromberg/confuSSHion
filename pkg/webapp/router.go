@@ -38,6 +38,15 @@ type Router struct {
 	routes   []route
 }
 
+// Daemons returns the processes behind the shared listener.
+func (rt *Router) Daemons() []Daemon {
+	daemons := AppDaemons(rt.Fallback)
+	for _, r := range rt.routes {
+		daemons = append(daemons, AppDaemons(r.app)...)
+	}
+	return daemons
+}
+
 // NewRouter returns a router over the mounts of apps that are Mounters,
 // longest prefix first. An application listed twice is harmless: its routes
 // repeat.

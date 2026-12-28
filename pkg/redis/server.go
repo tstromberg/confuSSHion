@@ -8,6 +8,7 @@ import (
 	"crypto/sha1" //nolint:gosec // script digests, as Redis computes them
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net"
@@ -96,13 +97,17 @@ func (i *Instance) ServeConn(ctx context.Context, nc net.Conn, b Backend) {
 		_ = nc.SetDeadline(time.Now().Add(idleTimeout)) //nolint:errcheck // a failed deadline only delays the close
 		args, err := readCommand(r)
 		if perr, ok := errors.AsType[protocolError](err); ok {
-			_, _ = w.WriteString(errorReply("ERR Protocol error: " + string(perr)).encode()) //nolint:errcheck // closing anyway
-			_ = w.Flush()                                                                    //nolint:errcheck // closing anyway
-			b.Note("(protocol error)", string(perr))
+			writeReply(w, b, "(protocol error)", errorReply("ERR Protocol error: "+string(perr)))
 			return
 		}
 		if errors.Is(err, errIncompleteBinaryInline) {
-			b.Note("(binary inline input)", "(no reply: NUL byte before the line terminator)")
+			reason := "input read ended"
+			if errors.Is(err, io.EOF) {
+				reason = "peer closed its send side"
+			} else if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
+				reason = "server read deadline expired"
+			}
+			b.Note("(binary inline input)", "(no reply: NUL byte before the line terminator, "+reason+")")
 			return
 		}
 		if err != nil {
@@ -121,7 +126,7 @@ func (i *Instance) ServeConn(ctx context.Context, nc net.Conn, b Backend) {
 		}
 		// Redis drops a connection that speaks HTTP to it.
 		if name := strings.ToLower(args[0]); name == "post" || name == "host:" {
-			b.Note(strings.Join(args, " "), "(connection closed: possible security attack)")
+			b.Note(quoteArgs(args), "(connection closed: possible security attack)")
 			return
 		}
 		if host, ok := b.(interface{ WaitForCPU(context.Context) }); ok {
@@ -132,15 +137,24 @@ func (i *Instance) ServeConn(ctx context.Context, nc net.Conn, b Backend) {
 			b.Note(quoteArgs(args), "(reply discarded before write) "+rep.String())
 			continue
 		}
-		if _, err := w.WriteString(rep.encode()); err != nil {
-			return
-		}
-		b.Note(quoteArgs(args), rep.String())
-		if quit || w.Flush() != nil {
-			_ = w.Flush() //nolint:errcheck // closing anyway
+		if !writeReply(w, b, quoteArgs(args), rep) || quit {
 			return
 		}
 	}
+}
+
+// writeReply records a reply only after the buffered socket write succeeds.
+func writeReply(w *bufio.Writer, b Backend, input string, rep reply) bool {
+	_, err := w.WriteString(rep.encode())
+	if err == nil {
+		err = w.Flush()
+	}
+	if err != nil {
+		b.Note(input, "(reply delivery unconfirmed) "+rep.String())
+		return false
+	}
+	b.Note(input, rep.String())
+	return true
 }
 
 func isHTTPRequestLine(args []string) bool {
@@ -246,7 +260,7 @@ func readInlineLine(r *bufio.Reader) (string, error) {
 				return "", protocolError("too big inline request")
 			}
 			if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
-				return "", errIncompleteBinaryInline
+				return "", fmt.Errorf("%w: %w", errIncompleteBinaryInline, err)
 			}
 			continue
 		}

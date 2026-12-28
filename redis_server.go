@@ -94,7 +94,7 @@ func serveRedis(ctx context.Context, h *holodeck.Holodeck, dialer holodeck.Diale
 	klog.Infof("redis connection from=%s local=%s", b.remote, b.local)
 	inst.ServeConn(ctx, cc, b)
 	b.flush(ctx, cc.rx.Load(), cc.tx.Load())
-	klog.Infof("redis connection from=%s closed commands=%d", b.remote, b.commands)
+	klog.Infof("redis connection from=%s closed exchanges=%d", b.remote, b.exchanges)
 }
 
 // redisBackend connects a Redis decoy connection to the holodeck: files are
@@ -103,20 +103,20 @@ func serveRedis(ctx context.Context, h *holodeck.Holodeck, dialer holodeck.Diale
 // commands) runs in the persona's shell, replication masters are reached
 // through dialer, and all of it is recorded, in order, under one session.
 type redisBackend struct {
-	started  time.Time
-	ctx      context.Context //nolint:containedctx // the connection's context
-	h        *holodeck.Holodeck
-	dialer   holodeck.Dialer
-	ss       *holodeck.ServiceSession
-	remote   string
-	version  string
-	user     string // the server's OS account
-	local    string
-	first    string // the first command not yet recorded
-	pending  strings.Builder
-	recorded int // transcript bytes kept
-	commands int
-	mu       sync.Mutex
+	started   time.Time
+	ctx       context.Context //nolint:containedctx // the connection's context
+	h         *holodeck.Holodeck
+	dialer    holodeck.Dialer
+	ss        *holodeck.ServiceSession
+	remote    string
+	version   string
+	user      string // the server's OS account
+	local     string
+	first     string // the first command not yet recorded
+	pending   strings.Builder
+	recorded  int // transcript bytes kept
+	exchanges int
+	mu        sync.Mutex
 	// privileged is set when the server may write anywhere; otherwise a
 	// SAVE needs write and search permission on its directory, as the
 	// temporary file Redis renames into place does.
@@ -141,12 +141,11 @@ func (b *redisBackend) session(first string) *holodeck.ServiceSession {
 	return b.ss
 }
 
-// Note adds a command and its reply to the transcript, in the "-- " outcome
-// form the PostgreSQL decoy uses.
 func (b *redisBackend) WaitForCPU(ctx context.Context) {
 	b.h.WaitForCPU(ctx, b.remote)
 }
 
+// Note adds a command or connection event and its outcome to the transcript.
 func (b *redisBackend) Note(cmd, reply string) {
 	// Quote a command name that could be mistaken for a reply prefix.
 	if strings.HasPrefix(cmd, "-- ") {
@@ -156,7 +155,7 @@ func (b *redisBackend) Note(cmd, reply string) {
 	klog.V(1).Infof("redis from=%s cmd=%q reply=%q", b.remote, truncateSQL(cmd), truncateSQL(reply))
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.commands++
+	b.exchanges++
 	if b.recorded >= maxRedisTranscript {
 		return
 	}

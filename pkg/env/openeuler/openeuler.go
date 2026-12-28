@@ -595,6 +595,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444)
 
 	linuxfs.Apply(nodes, &linuxfs.Spec{
+		Login:         linuxfs.LoginRedHat,
 		BootTime:      e.BootTime,
 		Hostname:      e.Config.Hostname,
 		KernelRelease: kernelRelease,

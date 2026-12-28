@@ -219,7 +219,7 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 	httpHeaders, sshReqs := splitSessionRequests(sess.SSHRequests)
 	isNextAction := sess.AuthMethod == "http/nextjs-action" || sess.AuthMethod == "https/nextjs-action"
 	shellCommands := 0
-	if isNextAction {
+	if isNextAction || sess.Redis != nil {
 		for _, ev := range sess.Events {
 			if ev.Kind == "cmd" {
 				shellCommands++
@@ -321,17 +321,24 @@ func (s *Server) handleSessionCast(w http.ResponseWriter, r *http.Request, id st
 	writeCastFrame(w, 0.0, banner)
 
 	prompt := osPromptFor(sess.Env, sess.OS, sess.User, sess.Hostname)
+	connection := "reconnect"
+	if sess.Redis != nil {
+		connection = "connection"
+	}
 	var lastSec float64
 	var prevSID string
 	loginNum := 0
 	for i := range sess.Events {
 		ev := sess.Events[i]
+		if sess.Redis != nil && ev.Kind == "exec" {
+			continue
+		}
 		sec := max(ev.TS.Sub(sess.StartTime).Seconds(), lastSec+0.05)
 		lastSec = sec
 		if ev.LoginSID != "" && ev.LoginSID != prevSID {
 			loginNum++
 			if prevSID != "" {
-				writeCastFrame(w, sec, fmt.Sprintf("\r\n--- reconnect #%d (%s UTC) ---\r\n", loginNum, ev.TS.UTC().Format("15:04:05")))
+				writeCastFrame(w, sec, fmt.Sprintf("\r\n--- %s #%d (%s UTC) ---\r\n", connection, loginNum, ev.TS.UTC().Format("15:04:05")))
 				sec += 0.02
 				lastSec = sec
 			}
@@ -356,6 +363,14 @@ func (s *Server) handleSessionCast(w http.ResponseWriter, r *http.Request, id st
 		}
 		if sqlLines, ok := formatSQLTermLines(sess, &ev, true); ok {
 			for _, l := range sqlLines {
+				writeCastFrame(w, sec, l.Prompt+l.Text+"\r\n")
+				sec += 0.04
+				lastSec = sec
+			}
+			continue
+		}
+		if ev.Kind == "redis" {
+			for _, l := range formatRedisTermLines(&ev, true) {
 				writeCastFrame(w, sec, l.Prompt+l.Text+"\r\n")
 				sec += 0.04
 				lastSec = sec
@@ -405,6 +420,22 @@ func (s *Server) handleSessionCardSVG(w http.ResponseWriter, r *http.Request, id
 				firstCmd = sanitizeOneLine(strings.Join(entries[0].stmtLines, " "), 76)
 				break
 			}
+		}
+		if ev.Kind == "redis" {
+			for _, exchange := range ingest.RedisExchanges(ev.Output) {
+				if exchange.IsCommand {
+					firstPrompt = redisPrompt
+					firstCmd = sanitizeOneLine(exchange.Input, 76)
+					break
+				}
+			}
+			if firstPrompt == redisPrompt {
+				break
+			}
+			continue
+		}
+		if sess.Redis != nil && ev.Kind == "exec" {
+			continue
 		}
 		if ev.Kind != "login" && strings.TrimSpace(ev.Input) != "" {
 			firstCmd = sanitizeOneLine(ev.Input, 76)
@@ -1391,15 +1422,26 @@ func formatRawDump(sess *store.Session) string {
 	fmt.Fprintf(&sb, "| CREDENTIAL %s : %s (%s)\n", sanitizeOneLine(sess.User, 40), sanitizeOneLine(sess.Password, 40), sess.AuthMethod)
 	fmt.Fprintf(&sb, "| VICTIM     %s [%s / %s] node #%s\n", sess.Hostname, sess.OS, sess.Arch, sess.Sensor[:min(12, len(sess.Sensor))])
 	if sess.ClientVersion != "" {
-		fmt.Fprintf(&sb, "| CLIENT     %s\n", sanitizeOneLine(sess.ClientVersion, 60))
+		if sess.Redis != nil {
+			fmt.Fprintf(&sb, "| SERVER     %s\n", sanitizeOneLine(sess.ClientVersion, 60))
+		} else {
+			fmt.Fprintf(&sb, "| CLIENT     %s\n", sanitizeOneLine(sess.ClientVersion, 60))
+		}
 	}
 	dur := (time.Duration(sess.DurationMS) * time.Millisecond).Round(100 * time.Millisecond)
-	loginsPart := ""
-	if sess.LoginCount > 1 {
-		loginsPart = fmt.Sprintf(" | %d logins", sess.LoginCount)
+	connection := "reconnect"
+	if redis := sess.Redis; redis != nil {
+		connection = "connection"
+		fmt.Fprintf(&sb, "| SESSION    %s UTC | %s | %d connections | %d Redis command attempts | %d replies sent | %d error replies\n",
+			sess.StartTime.Format("2006-01-02 15:04:05"), dur, sess.LoginCount, redis.Commands, redis.RepliesSent, redis.ErrorReplies)
+	} else {
+		loginsPart := ""
+		if sess.LoginCount > 1 {
+			loginsPart = fmt.Sprintf(" | %d logins", sess.LoginCount)
+		}
+		fmt.Fprintf(&sb, "| SESSION    %s UTC | %s%s | %d cmds | %d errs | %d LLM\n",
+			sess.StartTime.Format("2006-01-02 15:04:05"), dur, loginsPart, sess.CommandCount, sess.ErrorCount, sess.LLMCalls)
 	}
-	fmt.Fprintf(&sb, "| SESSION    %s UTC | %s%s | %d cmds | %d errs | %d LLM\n",
-		sess.StartTime.Format("2006-01-02 15:04:05"), dur, loginsPart, sess.CommandCount, sess.ErrorCount, sess.LLMCalls)
 	if len(sess.Badges) > 0 {
 		fmt.Fprintf(&sb, "| BADGES     [%s]\n", strings.Join(sess.Badges, "] ["))
 	}
@@ -1422,10 +1464,13 @@ func formatRawDump(sess *store.Session) string {
 	loginNum := 0
 	for i := range sess.Events {
 		ev := sess.Events[i]
+		if sess.Redis != nil && ev.Kind == "exec" {
+			continue
+		}
 		if ev.LoginSID != "" && ev.LoginSID != prevSID {
 			loginNum++
 			if prevSID != "" {
-				fmt.Fprintf(&sb, "--- reconnect #%d (%s UTC) ---\n", loginNum, ev.TS.Format("15:04:05"))
+				fmt.Fprintf(&sb, "--- %s #%d (%s UTC) ---\n", connection, loginNum, ev.TS.UTC().Format("15:04:05"))
 			}
 			prevSID = ev.LoginSID
 		}
@@ -1451,6 +1496,12 @@ func formatRawDump(sess *store.Session) string {
 		}
 		if sqlLines, ok := formatSQLTermLines(sess, &ev, true); ok {
 			for _, l := range sqlLines {
+				fmt.Fprintf(&sb, "%s%s\n", l.Prompt, l.Text)
+			}
+			continue
+		}
+		if ev.Kind == "redis" {
+			for _, l := range formatRedisTermLines(&ev, true) {
 				fmt.Fprintf(&sb, "%s%s\n", l.Prompt, l.Text)
 			}
 			continue

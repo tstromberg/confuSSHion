@@ -291,6 +291,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time, mips
 	putFile("/proc/sys/net/ipv4/ip_forward", "1\n", 0o644)
 
 	linuxfs.Apply(nodes, &linuxfs.Spec{
+		Login:         linuxfs.LoginOpenWrt,
 		BootTime:      e.BootTime,
 		Hostname:      e.Config.Hostname,
 		KernelRelease: kernelRelease,

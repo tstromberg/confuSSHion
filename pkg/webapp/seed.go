@@ -111,13 +111,16 @@ type Files struct {
 
 // OwnTree returns a tree holding only what seed installs, for an
 // application answering on a persona that was never seeded with it, such
-// as a fallback answering exploit probes on any host. /proc/1 exists, so an
-// application that models its own process adds /proc/PID.
+// as a fallback answering probes on any host. The Linux procfs nodes allow
+// applications that model their own process to add /proc/PID.
 func OwnTree(seed func(nodes map[string]*vfs.Node)) *Files {
 	dir := func(mode fs.FileMode) *vfs.Node {
 		return &vfs.Node{Mode: fs.ModeDir | mode, Owner: "root", Group: "root", Size: 512}
 	}
-	f := &Files{Nodes: map[string]*vfs.Node{"/": dir(0o755), "/proc": dir(0o555), "/proc/1": dir(0o555)}}
+	f := &Files{Nodes: map[string]*vfs.Node{
+		"/": dir(0o755), "/proc": dir(0o555), "/proc/1": dir(0o555), "/proc/self": dir(0o555),
+		"/proc/self/environ": {Mode: 0o400, Owner: "root", Group: "root"},
+	}}
 	seed(f.Nodes)
 	return f
 }
@@ -136,7 +139,7 @@ func Within(p string, roots ...string) bool {
 // all of it: a synthetic file holds only its header.
 func (f *Files) Text(p string) (string, bool) {
 	n, ok := f.Nodes[p]
-	if !ok || !n.Mode.IsRegular() || int64(len(n.Data)) != n.Size {
+	if !ok || !n.Mode.IsRegular() || int64(len(n.Data)) < n.Size {
 		return "", false
 	}
 	return string(n.Data), true
@@ -224,6 +227,19 @@ func (f *Files) File(p, owner, group string, mode fs.FileMode, content string) {
 		return
 	}
 	f.Nodes[p] = &vfs.Node{Mode: mode, Owner: owner, Group: group, MTime: f.MTime, Data: []byte(content), Size: int64(len(content))}
+}
+
+// ProcEnviron installs a process's initial environment. Linux reports zero
+// size for the procfs file independently of the bytes returned on read.
+func (f *Files) ProcEnviron(dir, owner, group string, entries []string) {
+	file := path.Join(dir, "environ")
+	if !f.parents(file) {
+		return
+	}
+	f.Nodes[file] = &vfs.Node{
+		Mode: 0o400, Owner: owner, Group: group, MTime: f.MTime,
+		Data: []byte(strings.Join(entries, "\x00") + "\x00"),
+	}
 }
 
 // Append adds content to the end of the file at p, creating it if missing,

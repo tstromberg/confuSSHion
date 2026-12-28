@@ -246,3 +246,46 @@ type nopTTY struct{}
 func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
 func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
 func (nopTTY) SetPrompt(string)                    {}
+
+func TestUltrixBourneShellVariants(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "system"}
+	sh := shell.New(fsys, 1200, "/", e.InitialEnv("root"))
+	sh.Cmds = e.Commands()
+	var out, stderr bytes.Buffer
+	sh.Stdout, sh.Stderr = &out, &stderr
+	sh.Unknown = func(_ context.Context, p *shell.Proc) int {
+		t.Errorf("unexpected fallback for %q", p.Path)
+		return 1
+	}
+
+	for _, tc := range []struct {
+		cmd, output, diagnostic string
+		status                  int
+	}{
+		{`sh -c 'echo "$((2+3))"'`, "$((2+3))\n", "", 0},
+		{`sh -c 'echo "$(echo hello)"'`, "$(echo hello)\n", "", 0},
+		{`sh -c 'value=$(echo hello)'`, "", "syntax error at line 1", 2},
+		{`sh -c 'testfn() { echo hello; }; testfn'`, "", "syntax error at line 1", 2},
+		{"sh -c 'echo \"`echo hello`\"'", "hello\n", "", 0},
+		{`sh -c 'test -n hello && echo ok'`, "ok\n", "", 0},
+		{`sh -c 'printf hello'`, "", "printf: not found", 1},
+		{`sh5 -c 'testfn() { echo hello; }; testfn'`, "hello\n", "", 0},
+		{`sh5 -c 'echo "$((2+3))"'`, "$((2+3))\n", "", 0},
+		{`sh5 -c 'sh -c "testfn() { echo hello; }; testfn"'`, "", "syntax error at line 1", 2},
+		{`csh -c 'set word = hello; echo $word'`, "hello\n", "", 0},
+	} {
+		out.Reset()
+		stderr.Reset()
+		code := sh.RunCommand(t.Context(), tc.cmd)
+		if code != tc.status || out.String() != tc.output ||
+			(tc.diagnostic == "" && stderr.Len() != 0) ||
+			(tc.diagnostic != "" && !strings.Contains(stderr.String(), tc.diagnostic)) {
+			t.Errorf("%s: code=%d stdout=%q stderr=%q, want %d, %q, %q",
+				tc.cmd, code, &out, &stderr, tc.status, tc.output, tc.diagnostic)
+		}
+	}
+}

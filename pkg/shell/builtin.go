@@ -845,6 +845,9 @@ func builtinCmd(ctx context.Context, p *Proc) int {
 // builtin returns the shell's builtin command name, or nil. Korn shells
 // (ksh, and the UNICOS and z/OS shells built on it) add whence and history.
 func (s *Shell) builtin(name string) Command {
+	if s.ultrix && s.Dialect == DialectPOSIX && name == "printf" {
+		return nil // neither ULTRIX Bourne shell has a printf builtin
+	}
 	if s.korn {
 		switch name {
 		case "whence":
@@ -884,17 +887,12 @@ func whence(ctx context.Context, p *Proc) int {
 }
 
 // kshHistory is ksh's history alias, fc -l: the last 16 commands from
-// $HISTFILE (default ~/.sh_history) and this session, numbered.
+// the account's history file and this session, numbered.
 func kshHistory(_ context.Context, p *Proc) int {
-	file := p.Sh.Vars["HISTFILE"]
-	if file == "" {
-		file = path.Join(p.Sh.Vars["HOME"], ".sh_history")
+	lines := p.Sh.History
+	if !p.Sh.interactive {
+		lines = append(p.Sh.readHistoryFile(p.Sh.historyPath()), lines...)
 	}
-	var lines []string
-	if data, err := p.Sh.FS.ReadFile(file); err == nil {
-		lines = strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	}
-	lines = append(lines, p.Sh.History...)
 	for i := max(len(lines)-16, 0); i < len(lines); i++ {
 		printf(p.Stdout, "%d\t%s\n", i+1, lines[i])
 	}

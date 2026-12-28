@@ -357,7 +357,8 @@ func (h *Holodeck) runCmd(
 		}
 	}
 	transfers := newTransferCollector(fsys)
-	if entryApp := webapp.EntryApp(authMethod); entryApp != "" {
+	entryApp := webapp.EntryApp(authMethod)
+	if entryApp != "" {
 		fsys.SetMeta(env.MetaEntryApp, entryApp)
 	}
 	h.bindSessionSampleHooks(ctx, fsys, sess)
@@ -384,10 +385,22 @@ func (h *Holodeck) runCmd(
 		var llmCalls atomic.Int32
 		var unsupportedCount atomic.Int32
 		initEnv := curEnv.InitialEnv(usr.Name)
+		shellPath := initEnv["SHELL"]
 		cmds := curEnv.Commands()
 		var pid int
 		if view != nil {
 			initEnv, cmds, pid = view.Env, view.Commands, view.PID
+			shellPath = initEnv["SHELL"]
+		} else if host, ok := curEnv.(webapp.Host); ok && entryApp != "" && container == nil {
+			if inherited, workDir := webapp.ServiceCommandEnvironment(host, curBase, entryApp, usr); inherited != nil {
+				initEnv = inherited
+				if initEnv["HOME"] != "" {
+					home = initEnv["HOME"]
+				}
+				if dir == "" {
+					dir = workDir
+				}
+			}
 		}
 		if pid == 0 {
 			pid = nextSessionPID(curEnv, fsys, sess.SID)
@@ -403,12 +416,12 @@ func (h *Holodeck) runCmd(
 		if dir != "" {
 			initEnv["PWD"] = dir
 		}
-		sh := shell.New(fsys, pid, dir, initEnv)
+		sh := shell.NewWithShell(fsys, pid, dir, initEnv, shellPath)
 		sh.Stdin = bytes.NewReader(stdin)
 		sh.Stdout = outBuf
 		sh.Stderr = errBuf
 		sh.Cmds = cmds
-		setBash(curEnv, sh, initEnv["SHELL"])
+		setBash(curEnv, sh, shellPath)
 		sh.OnUnsupported = func(kind, detail string) {
 			if h.store == nil || unsupportedCount.Add(1) > 64 {
 				return

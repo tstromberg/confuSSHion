@@ -44,13 +44,21 @@
 {{end}}
 
 <section class="man">
-  <h2>LOGIN</h2>
+  <h2>{{if $s.Redis}}CONNECTION{{else}}LOGIN{{end}}</h2>
   <p class="facts">
     {{$p := proto $s.AuthMethod}}
     <span>{{if $s.Password}}<a href="/sessions?cred={{printf "%s:%s" $s.User $s.Password}}"><b>{{cleanLine $s.User}}:{{cleanLine $s.Password}}</b></a>{{else}}<a href="/sessions?user={{$s.User}}"><b>{{cleanLine $s.User}}</b></a>{{end}} over <a href="/sessions?proto={{$p}}">{{$p}}</a>{{if gt .RejectedAuth 0}} <span class="muted">after {{.RejectedAuth}} wrong guess{{if gt .RejectedAuth 1}}es{{end}}</span>{{end}}</span>
-    <span>from <a href="/ip/{{$s.RemoteIP}}">{{$s.RemoteIP}}</a>{{if $s.ClientVersion}} · <a href="/sessions?client={{$s.ClientVersion}}">{{cleanLine $s.ClientVersion}}</a>{{end}}</span>
+    <span>from <a href="/ip/{{$s.RemoteIP}}">{{$s.RemoteIP}}</a>{{if and $s.ClientVersion (not $s.Redis)}} · <a href="/sessions?client={{$s.ClientVersion}}">{{cleanLine $s.ClientVersion}}</a>{{end}}</span>
     <span>onto <a href="{{hostURL $s.Sensor $s.Hostname $s.Env}}">{{$s.Hostname}}</a> · {{$s.OS}}</span>
+    {{with $s.Redis}}
+    {{if $s.ClientVersion}}<span>server {{cleanLine $s.ClientVersion}}</span>{{end}}
+    <span>{{$s.LoginCount}} connection{{if ne $s.LoginCount 1}}s{{end}} · {{.Commands}} Redis command attempt{{if ne .Commands 1}}s{{end}} · {{.RepliesSent}} {{if eq .RepliesSent 1}}reply{{else}}replies{{end}} sent · <span class="{{if .ErrorReplies}}err{{end}}">{{.ErrorReplies}} error {{if eq .ErrorReplies 1}}reply{{else}}replies{{end}}</span> · {{durMS $s.DurationMS}} · {{localTime $s.StartTime "datetime-tz"}}</span>
+    {{if or .ConnectionEvents .DiscardedReplies .UnconfirmedReplies $.ShellCommands}}
+    <span>{{.ConnectionEvents}} connection or protocol event{{if ne .ConnectionEvents 1}}s{{end}}{{if .DiscardedReplies}} · {{.DiscardedReplies}} discarded before write{{end}}{{if .UnconfirmedReplies}} · {{.UnconfirmedReplies}} unconfirmed{{end}}{{if $.ShellCommands}} · {{$.ShellCommands}} shell command{{if ne $.ShellCommands 1}}s{{end}}{{end}}</span>
+    {{end}}
+    {{else}}
     <span>{{if gt $s.LoginCount 1}}{{$s.LoginCount}} logins · {{end}}{{if .IsNextAction}}{{.ShellCommands}} shell cmd{{if ne .ShellCommands 1}}s{{end}}{{else}}{{$s.CommandCount}} cmd{{if ne $s.CommandCount 1}}s{{end}}{{end}} · <span class="{{if gt $s.ErrorCount 0}}err{{end}}">{{$s.ErrorCount}} error{{if ne $s.ErrorCount 1}}s{{end}}</span> · {{durMS $s.DurationMS}} · {{localTime $s.StartTime "datetime-tz"}}</span>
+    {{end}}
   </p>
 </section>
 
@@ -151,10 +159,10 @@
   {{if $s.PublicKey}}<p class="muted">public key <code>{{cleanLine $s.PublicKey}}</code></p>{{end}}
   {{if gt (len $s.Logins) 1}}
     {{$mp := proto $s.AuthMethod}}
-    <h4>{{if eq $mp "https"}}Merged HTTPS Requests{{else if eq $mp "http"}}Merged HTTP Requests{{else if eq $mp "telnet"}}Merged Telnet Logins{{else if eq $mp "postgres"}}Merged Postgres Sessions{{else if eq $mp "redis"}}Merged Redis Sessions{{else if eq $mp "styx"}}Merged Styx Sessions{{else if eq $mp "docker"}}Merged Docker Requests{{else}}Merged SSH Logins{{end}} ({{if gt .LoginTotal (len $s.Logins)}}first {{len $s.Logins}} of {{end}}{{.LoginTotal}})</h4>
+    <h4>{{if eq $mp "https"}}Merged HTTPS Requests{{else if eq $mp "http"}}Merged HTTP Requests{{else if eq $mp "telnet"}}Merged Telnet Logins{{else if eq $mp "postgres"}}Merged Postgres Sessions{{else if eq $mp "redis"}}Merged Redis Connections{{else if eq $mp "styx"}}Merged Styx Sessions{{else if eq $mp "docker"}}Merged Docker Requests{{else}}Merged SSH Logins{{end}} ({{if gt .LoginTotal (len $s.Logins)}}first {{len $s.Logins}} of {{end}}{{.LoginTotal}})</h4>
     <div class="table-scroll">
     <table class="rows">
-      <thead><tr><th>start</th><th>dur</th><th>sid</th><th>remote</th><th>client</th><th>exec</th></tr></thead>
+      <thead><tr><th>start</th><th>dur</th><th>sid</th><th>remote</th>{{if $s.Redis}}<th>server</th><th>rx</th><th>tx</th>{{else}}<th>client</th><th>exec</th>{{end}}</tr></thead>
       <tbody>
         {{range $s.Logins}}
         <tr>
@@ -163,7 +171,7 @@
           <td><code>{{.SID}}</code></td>
           <td class="muted"><code>{{.RemoteAddr}}</code></td>
           <td class="muted">{{cleanLine .ClientVersion}}</td>
-          <td><code>{{cleanLine .LoginCommand}}</code></td>
+          {{if $s.Redis}}<td>{{bytesFmt .RXBytes}}</td><td>{{bytesFmt .TXBytes}}</td>{{else}}<td><code>{{cleanLine .LoginCommand}}</code></td>{{end}}
         </tr>
         {{end}}
       </tbody>

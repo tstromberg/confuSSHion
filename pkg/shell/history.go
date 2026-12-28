@@ -24,8 +24,51 @@ func (s *Shell) readHistoryFile(file string) []string {
 	if err != nil {
 		return nil
 	}
+	return historyFileLines(string(data))
+}
+
+func historyFileLines(data string) []string {
+	if strings.HasPrefix(data, "\x81\x01") {
+		// AT&T ksh records are NUL-terminated and start on even offsets.
+		var lines []string
+		for records := data[2:]; len(records) > 0; {
+			switch {
+			case strings.HasPrefix(records, "\x81\x00"):
+				if len(lines) > 0 {
+					lines = lines[:len(lines)-1]
+				}
+				records = records[2:]
+			case strings.HasPrefix(records, "\x82\x00") && len(records) >= 6:
+				records = records[6:]
+			default:
+				command, rest, ok := strings.Cut(records, "\x00")
+				if !ok {
+					return lines
+				}
+				lines = append(lines, strings.TrimSuffix(command, "\n"))
+				if len(command)%2 == 0 {
+					rest = strings.TrimPrefix(rest, "\x00")
+				}
+				records = rest
+			}
+		}
+		return lines
+	}
+	if strings.HasPrefix(data, "\xab\xcd") {
+		var lines []string
+		for records := data[2:]; len(records) >= 6 && records[0] == 0xff; {
+			command, rest, ok := strings.Cut(records[5:], "\x00")
+			if !ok {
+				break
+			}
+			lines = append(lines, command)
+			records = rest
+		}
+		return lines
+	}
+	data = strings.TrimPrefix(data, "_HiStOrY_V2_\n")
 	var lines []string
-	for line := range strings.Lines(string(data)) {
+	for line := range strings.Lines(data) {
 		if line = strings.TrimSpace(line); line != "" {
 			lines = append(lines, line)
 		}
@@ -43,18 +86,42 @@ func (s *Shell) writeHistoryFile(file string, lines []string) {
 	_ = quiet.WriteFile(s.abs(file), []byte(strings.Join(lines, "\n")+"\n"), 0o600, false) //nolint:errcheck // see above
 }
 
+// historyPath resolves the history used by an interactive shell.
+func (s *Shell) historyPath() string {
+	if file, set := s.Vars["HISTFILE"]; set {
+		return file
+	}
+	home := s.Vars["HOME"]
+	switch {
+	case s.korn || path.Base(s.Vars["SHELL"]) == "ksh":
+		if file := path.Join(home, ".ksh_history"); hasFile(s.FS, file) {
+			return file
+		}
+		return path.Join(home, ".sh_history")
+	case s.Dialect == DialectBash:
+		return path.Join(home, ".bash_history")
+	case s.Dialect == DialectBusyBox:
+		return path.Join(home, ".ash_history")
+	case s.Dialect == DialectCsh:
+		return path.Join(home, ".history")
+	case s.Dialect == DialectAsh && freeBSDFamily(s.FS):
+		return path.Join(home, ".sh_history")
+	default:
+		return ""
+	}
+}
+
 // loadHistory starts an interactive shell's history from its history file.
-// Only bash keeps one by default and names it in $HISTFILE.
 func (s *Shell) loadHistory() {
 	if len(s.History) > 0 || s.FS == nil || s.Vars["HOME"] == "" {
 		return
 	}
-	file := path.Join(s.Vars["HOME"], ".bash_history")
+	file := s.historyPath()
+	if file == "" || file == "/dev/null" {
+		return
+	}
 	if s.Dialect == DialectBash {
-		if s.Vars["HISTFILE"] == "" {
-			s.Vars["HISTFILE"] = file
-		}
-		file = s.Vars["HISTFILE"]
+		s.Vars["HISTFILE"] = file
 		// Debian and Ubuntu's stock ~/.bashrc files set HISTCONTROL.
 		rc := *s.FS
 		rc.SkipSampleHooks = true

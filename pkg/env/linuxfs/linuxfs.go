@@ -153,6 +153,7 @@ type BlockDevice struct {
 // Spec describes a Linux persona's authentic /proc and /sys identity.
 type Spec struct {
 	BootTime time.Time
+	Login    LoginFiles
 
 	ExtraSysctls map[string]string
 	DMI          map[string]string
@@ -339,6 +340,7 @@ func Apply(nodes map[string]*vfs.Node, spec *Spec) {
 	b.applyProcCore(spec)
 	b.applyProcSys(spec)
 	b.applySys(spec)
+	b.applyLoginFiles(spec.Login)
 }
 
 func (b *builder) applyProcPIDs(spec *Spec) {
@@ -374,6 +376,7 @@ func (b *builder) applyProcPIDs(spec *Spec) {
 	}
 	b.putIfMissing("/proc/self/cmdline", selfCmd, 0o444)
 	b.putIfMissing("/proc/self/comm", selfComm+"\n", 0o444)
+	b.putIfMissing("/proc/self/environ", "", 0o400)
 	if n := b.nodes["/proc/self/status"]; n == nil || !strings.Contains(string(n.Data), "TracerPid:") {
 		b.putFile("/proc/self/status", formatProcStatus(selfComm, selfPID, selfPPID, spec.Bits), 0o444)
 	}

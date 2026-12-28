@@ -7,6 +7,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
 	"net"
@@ -442,7 +443,7 @@ func TestHTTPProtectionPreservesAlreadyFlushedReply(t *testing.T) {
 func TestBinaryInlineInputRemainsPending(t *testing.T) {
 	input := "PING\x00\nPING\r\n"
 	args, err := readCommand(bufio.NewReader(strings.NewReader(input)))
-	if args != nil || !errors.Is(err, errIncompleteBinaryInline) {
+	if args != nil || !errors.Is(err, errIncompleteBinaryInline) || !errors.Is(err, io.EOF) {
 		t.Fatalf("NUL-bearing inline input = %q, %v", args, err)
 	}
 
@@ -471,7 +472,20 @@ func TestProtocolErrorCloses(t *testing.T) {
 	if got := send("PING\r\n"); got != "closed" {
 		t.Errorf("after protocol error => %q", got)
 	}
-	if len(b.notes) != 1 {
+	if len(b.notes) != 1 || b.notes[0] != "(protocol error) => (error) ERR Protocol error: invalid bulk length" {
+		t.Errorf("notes = %q", b.notes)
+	}
+}
+
+func TestReplyWriteFailureIsUnconfirmed(t *testing.T) {
+	server, peer := net.Pipe()
+	defer server.Close() //nolint:errcheck // test cleanup
+	_ = peer.Close()
+	b := &testBackend{}
+	if writeReply(bufio.NewWriter(server), b, "PING", simple("PONG")) {
+		t.Fatal("write succeeded after peer disconnect")
+	}
+	if len(b.notes) != 1 || b.notes[0] != "PING => (reply delivery unconfirmed) PONG" {
 		t.Errorf("notes = %q", b.notes)
 	}
 }

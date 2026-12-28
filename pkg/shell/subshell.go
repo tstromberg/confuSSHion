@@ -20,8 +20,10 @@ func runSubShell(ctx context.Context, proc *Proc, dialect Dialect) int {
 	child := proc.Sh.sub(true)
 	child.Status = 0
 	child.Dialect = dialect
+	child.ultrixSh5 = path.Base(proc.Path) == "sh5"
 	child.depth = proc.Sh.depth + 1
 	child.Stdin, child.Stdout, child.Stderr = proc.Stdin, proc.Stdout, proc.Stderr
+	child.initialEnviron = procEnviron(proc.Env)
 	child.Vars = maps.Clone(proc.Env)
 	if child.Vars == nil {
 		child.Vars = make(map[string]string)

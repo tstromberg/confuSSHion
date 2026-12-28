@@ -147,20 +147,24 @@ func (s *Store) loadSessionDetails(ctx context.Context, sess *Session) error {
 		}
 	}
 	if proto == "postgres" || proto == "redis" {
+		if proto == "redis" {
+			sess.Redis = &ingest.RedisTranscriptStats{}
+		}
 		var errorCount int
 		for _, ev := range sess.Events {
-			errorCount += badges.EventErrorCount(ev)
+			if sess.Redis != nil && ev.Kind == "redis" {
+				sess.Redis.Add(ev.Output)
+			} else {
+				errorCount += badges.EventErrorCount(ev)
+			}
 		}
-		sess.ErrorCount = max(sess.ErrorCount, errorCount)
-	}
-	if proto == "postgres" || proto == "redis" {
-		count := fingerprint.CountCommands(&ingest.SessionBundle{
-			SID: sess.SID, LoginCommand: sess.LoginCommand, Events: sess.Events,
+		sess.CommandCount = fingerprint.CountCommands(&ingest.SessionBundle{
+			SID: sess.SID, AuthMethod: sess.AuthMethod, LoginCommand: sess.LoginCommand, Events: sess.Events,
 		})
-		if proto == "postgres" {
-			sess.CommandCount = count
+		if sess.Redis != nil {
+			sess.ErrorCount = errorCount + sess.Redis.ErrorReplies
 		} else {
-			sess.CommandCount = max(sess.CommandCount, count)
+			sess.ErrorCount = max(sess.ErrorCount, errorCount)
 		}
 	}
 	return nil

@@ -674,6 +674,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, _ time.Time, putFil
 	putFile("/sys/block/mmcblk0/device/name", "SN64G\n", 0o444)
 
 	linuxfs.Apply(nodes, &linuxfs.Spec{
+		Login:         linuxfs.LoginDebian,
 		BootTime:      e.BootTime,
 		Hostname:      e.Config.Hostname,
 		KernelRelease: kernelRelease,

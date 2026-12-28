@@ -77,6 +77,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 
 	rv64ELF := linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_RISCV)
 	linuxfs.Apply(nodes, &linuxfs.Spec{
+		Login:         linuxfs.LoginDebian,
 		BootTime:      e.BootTime,
 		Hostname:      e.Config.Hostname,
 		KernelRelease: kernelRelease,

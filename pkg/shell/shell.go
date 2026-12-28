@@ -251,6 +251,7 @@ type Shell struct {
 	Params         []string // $0 and the positional parameters
 	aliasing       []string // aliases being expanded
 	History        []string
+	initialEnviron string        // the shell's environment at process creation
 	historyNew     int           // history lines added since the history file was last read or written
 	LoginUser      string        // who logged in, as utmp records it; su does not change it
 	owner          string        // the process's user if not FS.User, as for set-user-ID programs
@@ -269,12 +270,13 @@ type Shell struct {
 	// "1.20.2", if known; its wording changed over the years.
 	BusyBox string
 
-	zos    bool // z/OS UNIX /bin/sh, whose messages carry their FSUM and EDC IDs
-	korn   bool // a Korn shell, with whence and the history alias
-	pdksh  bool // OpenBSD's ksh, also its sh: the public domain Korn shell
-	svr42  bool // UnixWare's SVR4.2 sh, which labels its messages UX:sh
-	bsd44  bool // 4.4BSD ash (Rhapsody /bin/sh), whose find_command/exverror omit the shell name
-	ultrix bool // ULTRIX retains the Version 7 Bourne shell's execution status
+	zos       bool // z/OS UNIX /bin/sh, whose messages carry their FSUM and EDC IDs
+	korn      bool // a Korn shell, with whence and the history alias
+	pdksh     bool // OpenBSD's ksh, also its sh: the public domain Korn shell
+	svr42     bool // UnixWare's SVR4.2 sh, which labels its messages UX:sh
+	bsd44     bool // 4.4BSD ash (Rhapsody /bin/sh), whose find_command/exverror omit the shell name
+	ultrix    bool // ULTRIX retains traditional Bourne shell behavior
+	ultrixSh5 bool
 
 	lineBase int // input lines read before the source now running
 	lineno   int // line of the running command, for error messages
@@ -296,13 +298,18 @@ type Shell struct {
 // New returns a bash shell with process ID pid, running in dir with env, which
 // is exported.
 func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
+	return NewWithShell(fsys, pid, dir, env, env["SHELL"])
+}
+
+// NewWithShell selects the interpreter independently of its inherited environment.
+func NewWithShell(fsys *vfs.FS, pid int, dir string, env map[string]string, shPath string) *Shell {
 	vars := maps.Clone(env)
 	if vars == nil {
 		vars = make(map[string]string)
 	}
 	shellName := "bash"
 	dialect := DialectBash
-	if shPath := vars["SHELL"]; shPath != "" {
+	if shPath != "" {
 		base := path.Base(shPath)
 		if base == "nologin" || base == "false" || base == "true" || base == "sync" {
 			// System accounts (e.g. daemon, www, nobody) have /usr/sbin/nologin
@@ -341,30 +348,32 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 		loginUser = fsys.User
 	}
 	s := &Shell{
-		FS:        fsys,
-		Dir:       dir,
-		Vars:      vars,
-		Arrays:    make(map[string][]string),
-		Aliases:   make(map[string]string), // every Bourne and C shell has alias
-		Export:    make(map[string]bool),
-		funcs:     make(map[string]*syntax.Stmt),
-		procs:     &procs{next: pid + 1},
-		win:       &winSize{},
-		Params:    []string{shellName},
-		Dialect:   dialect,
-		PID:       pid,
-		Umask:     0o022,
-		Login:     time.Now().UTC(),
-		LoginUser: loginUser,
+		FS:             fsys,
+		Dir:            dir,
+		Vars:           vars,
+		Arrays:         make(map[string][]string),
+		Aliases:        make(map[string]string), // every Bourne and C shell has alias
+		Export:         make(map[string]bool),
+		funcs:          make(map[string]*syntax.Stmt),
+		procs:          &procs{next: pid + 1},
+		win:            &winSize{},
+		Params:         []string{shellName},
+		Dialect:        dialect,
+		PID:            pid,
+		Umask:          0o022,
+		Login:          time.Now().UTC(),
+		LoginUser:      loginUser,
+		initialEnviron: procEnviron(env),
 
 		// Only a z/OS UNIX file system has the TSO bridge /bin/tsocmd, only
 		// OpenBSD has rcctl, only UnixWare has a cf.d kernel build tree,
 		// Rhapsody has /mach_kernel, and ULTRIX has /etc/sizer.
-		zos:    dialect == DialectPOSIX && hasFile(fsys, "/bin/tsocmd"),
-		pdksh:  dialect == DialectPOSIX && hasFile(fsys, "/usr/sbin/rcctl"),
-		svr42:  dialect == DialectPOSIX && hasFile(fsys, "/etc/conf/cf.d"),
-		bsd44:  dialect == DialectPOSIX && hasFile(fsys, "/mach_kernel"),
-		ultrix: fsys != nil && fsys.Base != nil && fsys.Over != nil && hasFile(fsys, "/etc/sizer"),
+		zos:       dialect == DialectPOSIX && hasFile(fsys, "/bin/tsocmd"),
+		pdksh:     dialect == DialectPOSIX && hasFile(fsys, "/usr/sbin/rcctl"),
+		svr42:     dialect == DialectPOSIX && hasFile(fsys, "/etc/conf/cf.d"),
+		bsd44:     dialect == DialectPOSIX && hasFile(fsys, "/mach_kernel"),
+		ultrix:    fsys != nil && fsys.Base != nil && fsys.Over != nil && hasFile(fsys, "/etc/sizer"),
+		ultrixSh5: shellName == "sh5",
 	}
 	// UNICOS /bin/sh is the Korn shell (SR-2011: "sh (see ksh)").
 	s.korn = dialect == DialectKsh || s.zos || dialect == DialectPOSIX && hasFile(fsys, "/etc/udb")
@@ -757,15 +766,21 @@ func (r *ttyStdinReader) Read(p []byte) (int, error) {
 // eval parses and runs src in this shell.
 func (s *Shell) eval(ctx context.Context, src string, f fds) {
 	if s.FS != nil {
-		prevShellPID := s.FS.ShellPID
-		s.FS.ShellPID = s.PID
-		defer func() { s.FS.ShellPID = prevShellPID }()
+		pid, environ := s.FS.ShellPID, s.FS.ShellEnviron
+		s.FS.ShellPID, s.FS.ShellEnviron = s.PID, s.initialEnviron
+		defer func() { s.FS.ShellPID, s.FS.ShellEnviron = pid, environ }()
 	}
 	if s.Dialect == DialectCsh {
 		s.evalCsh(ctx, src, f)
 		return
 	}
-	file, err := parse(src)
+	var file *syntax.File
+	var err error
+	if s.ultrix && s.Dialect == DialectPOSIX {
+		file, src, err = parseUltrixBourne(src, s.ultrixSh5)
+	} else {
+		file, err = parse(src)
+	}
 	if err != nil {
 		s.syntaxError(f, src, err)
 		return
@@ -1545,11 +1560,24 @@ func (s *Shell) runProc(ctx context.Context, proc *Proc, origPath string, fn Com
 			PPID:    s.PID,
 			Comm:    procComm(origPath, proc.Args),
 			Cmdline: procCmdline(proc.Args),
+			Environ: procEnviron(proc.Env),
 			Exe:     proc.Path,
 		}
 		defer func() { s.FS.ProcSelf = prev }()
 	}
 	return fn(ctx, proc)
+}
+
+func procEnviron(env map[string]string) string {
+	var environ strings.Builder
+	for _, key := range slices.Sorted(maps.Keys(env)) {
+		environ.WriteString(key)
+		environ.WriteByte('=')
+		value, _, _ := strings.Cut(env[key], "\x00")
+		environ.WriteString(value)
+		environ.WriteByte(0)
+	}
+	return environ.String()
 }
 
 func procComm(origPath string, args []string) string {

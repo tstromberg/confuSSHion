@@ -107,7 +107,7 @@ func TestMinasTirithAuditCommands(t *testing.T) {
 		{"which sudo", []string{"/run/wrappers/bin/sudo"}},
 		{"readlink /bin/sh", []string{"/nix/store/9g53s4a9kv7k5xbfjhyaxjymgw62di6r-bash-interactive-5.3p9/bin/sh"}},
 		{"readlink /usr/bin/env", []string{"/nix/store/p7ip75rls2g87d1yy4568djpa244c7ww-coreutils-9.11/bin/env"}},
-		{"readlink /proc/self/exe", []string{bashStoreDir + "/bin/bash"}},
+		{"readlink /proc/self/exe", []string{currentSystemDrv + "/sw/bin/readlink"}},
 		{"cat /proc/sys/vm/nr_hugepages", []string{"34000"}},
 		{"cat /proc/spl/kstat/zfs/arcstats", []string{"demand_data_hits", "c_max"}},
 		{"cat /etc/nixos/configuration.nix", []string{`networking.hostName = "minas-tirith"`, `hugepages=34000`}},

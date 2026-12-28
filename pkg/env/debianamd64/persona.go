@@ -604,6 +604,7 @@ backup/rsync/galadriel /backup/rsync/galadriel zfs rw,noatime,xattr,noacl,casese
 
 	// Shared Linux /proc and /sys synthesis via pkg/env/linuxfs.
 	linuxfs.Apply(nodes, &linuxfs.Spec{
+		Login:         linuxfs.LoginDebian,
 		BootTime:      e.BootTime,
 		Hostname:      e.Config.Hostname,
 		KernelRelease: kernelRelease,

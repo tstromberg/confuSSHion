@@ -94,7 +94,7 @@ func (a *App) seedProc(f *webapp.Files) {
 	if a.Init == webapp.WindowsService || a.Init == webapp.OpenVMSStartup || a.PID <= 0 {
 		return
 	}
-	if !f.Exists("/proc/1") && !f.Exists("/proc/version") {
+	if !f.Exists("/proc/self/environ") {
 		return
 	}
 	dir := "/proc/" + strconv.Itoa(a.PID)
@@ -108,7 +108,7 @@ func (a *App) seedProc(f *webapp.Files) {
 	}
 	f.MTime = a.Started
 	f.Dir(dir, a.User, a.Group, 0o555)
-	f.File(dir+"/environ", a.User, a.Group, 0o400, strings.Join(vars, "\x00")+"\x00")
+	f.ProcEnviron(dir, a.User, a.Group, vars)
 	f.File(dir+"/cmdline", a.User, a.Group, 0o444, strings.Join(strings.Fields(a.Java+" "+a.args()), "\x00")+"\x00")
 	f.File(dir+"/comm", a.User, a.Group, 0o444, "java\n")
 	f.File(dir+"/status", a.User, a.Group, 0o444, fmt.Sprintf("Name:\tjava\nUmask:\t0022\nState:\tS (sleeping)\nTgid:\t%d\nNgid:\t0\n"+
@@ -139,6 +139,10 @@ func (a *App) WithSites(sites []webapp.Site) []webapp.Site {
 type contextApp struct {
 	geo   *App
 	other webapp.App
+}
+
+func (a contextApp) Daemons() []webapp.Daemon {
+	return append([]webapp.Daemon{a.geo.Daemon()}, webapp.AppDaemons(a.other)...)
 }
 
 func (a contextApp) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {

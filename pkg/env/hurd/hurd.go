@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -461,6 +462,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	e.populateConfigs(putFile)
 	populateAccounts(nodes, now, putFile)
 	e.populateProc(putFile)
+	linuxfs.SeedLoginFiles(nodes, linuxfs.LoginDebian, now)
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 0.94)
 	nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{0.09, 0.07, 0.05}, e.BootTime, 1, 42, 384)
 
@@ -617,6 +619,8 @@ func (e *Env) populateProc(putFile func(string, string, fs.FileMode)) {
 			"none /proc procfs rw 0 0\n"+
 			"none /tmp tmpfs rw 0 0\n", 0o444)
 	putFile("/proc/1/cmdline", "/sbin/init\x00", 0o444)
+	putFile("/proc/1/environ", "HOME=/\x00PATH=/sbin:/bin:/usr/sbin:/usr/bin\x00", 0o400)
+	putFile("/proc/self/environ", "", 0o400)
 	putFile("/proc/self/status",
 		"Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t248\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n", 0o444)
 	putFile("/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o644)

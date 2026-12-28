@@ -351,9 +351,8 @@ func EventErrorCount(ev ingest.Event) int {
 			return n
 		}
 	case "redis":
-		if _, failures := ingest.RedisTranscriptCounts(ev.Output); failures > 0 {
-			return failures
-		}
+		_, failures := ingest.RedisTranscriptCounts(ev.Output)
+		return failures
 	}
 	if ev.ExitCode != 0 {
 		return 1

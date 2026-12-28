@@ -18,6 +18,7 @@ type ProcSelf struct {
 	Parent  *ProcSelf
 	Comm    string // kernel task comm (up to 15 bytes, no trailing newline)
 	Cmdline string // NUL-delimited argv with trailing NUL
+	Environ string // NUL-delimited initial environment
 	Exe     string // resolved executable path, e.g. "/bin/busybox" or "/usr/bin/cat"
 	PID     int
 	PPID    int
@@ -133,6 +134,8 @@ func (f *FS) procSelfNode(ps *ProcSelf, rest string, hasRest bool) *Node {
 		return cloneProcFile(base, owner, group, []byte(ps.Cmdline))
 	case "comm":
 		return cloneProcFile(base, owner, group, []byte(ps.Comm+"\n"))
+	case "environ":
+		return procEnvironFile(base, owner, group, ps.Environ)
 	case "exe":
 		if ps.Exe == "" {
 			return base
@@ -185,6 +188,8 @@ func (f *FS) shellProcNode(fullPath, seg string, pid int, rest string, hasRest b
 		return nil
 	}
 	switch rest {
+	case "environ":
+		return procEnvironFile(base, owner, group, f.ShellEnviron)
 	case "status":
 		return cloneProcFile(base, owner, group, patchProcStatus(base.Data, "", pid, 0))
 	case "stat":
@@ -192,6 +197,12 @@ func (f *FS) shellProcNode(fullPath, seg string, pid int, rest string, hasRest b
 	default:
 		return base
 	}
+}
+
+func procEnvironFile(base *Node, owner, group, environ string) *Node {
+	n := cloneProcFile(base, owner, group, []byte(environ))
+	n.Size = 0 // procfs exposes contents without reporting their length via stat.
+	return n
 }
 
 func cloneProcFile(base *Node, owner, group string, data []byte) *Node {

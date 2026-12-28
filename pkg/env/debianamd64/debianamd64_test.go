@@ -233,7 +233,7 @@ func TestGandalfAuditCommands(t *testing.T) {
 		},
 		{
 			name: "linuxfs proc and sys", user: "ops", cmd: "cat /sys/class/dmi/id/board_name /proc/1/comm /proc/self/comm /sys/fs/cgroup/cgroup.controllers && /usr/sbin/lsmod && /usr/sbin/sysctl kernel.hostname",
-			wantOut: []string{"ROG ZENITH EXTREME", "systemd", "bash", "cpuset cpu io memory hugetlb pids rdma misc", "nouveau", "zfs", "kernel.hostname = gandalf"},
+			wantOut: []string{"ROG ZENITH EXTREME", "systemd\ncat\n", "cpuset cpu io memory hugetlb pids rdma misc", "nouveau", "zfs", "kernel.hostname = gandalf"},
 		},
 		{
 			name: "ps and top", user: "ops", cmd: "ps -ef | grep zrepl && top -b -n 1",

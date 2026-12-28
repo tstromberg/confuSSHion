@@ -7,6 +7,10 @@ import (
 )
 
 func (s *seeder) seedSolaris() {
+	s.prependOrPut("/export/home/admin/.bash_history", "admin", "staff", 0o600, epochToday,
+		"svcs -xv\nzpool status -x\nbeadm list\nprtdiag -v | head -n 30\nexit\n")
+	s.prependOrPut("/export/home/oracle/.bash_history", "oracle", "staff", 0o600, epochRecent,
+		"df -h /export/home/oracle\nps -ef | grep ora_\nls -la\nexit\n")
 	// Augment existing Solaris 11 signs-of-use with messy history, config scars,
 	// mail spools, explorer archive stub, and Documents siblings.
 	s.prependOrPut("/root/.bash_history", "root", "root", 0o600, epochToday, strings.Join([]string{
@@ -83,6 +87,12 @@ func (s *seeder) seedSolaris() {
 }
 
 func (s *seeder) seedAIX() {
+	s.seedKornHistory("/home/nimadm/.sh_history", "nimadm", "staff",
+		"lsnim -t mksysb\nlsnim -l master\ndf -g\nerrpt | head\nexit\n")
+	s.seedKornHistory("/home/admin/.sh_history", "admin", "staff",
+		"lparstat -i\nlsvg -o\nlsdev -Cc disk\nerrpt | head\nexit\n")
+	s.seedKornHistory("/home/oracle/.sh_history", "oracle", "staff",
+		"df -g /home/oracle\nps -ef | grep ora_\nuptime\nexit\n")
 	s.putFile("/.sh_history", "root", "system", 0o600, epochToday, strings.Join([]string{
 		"oslevel -s",
 		"lparstat -i | head -n 20",
@@ -194,13 +204,19 @@ func (s *seeder) seedUltrix() {
 	ultrixCoreMagic := []byte{0x00, 0x00, 0x00, 0x00, 0x62, 0x01, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00}
 	s.putSynthetic("/usr/tmp/core", "ops", "users", 0o600, epochMaint, ultrixCoreMagic, 180<<10, 420<<10)
 	s.putFile("/usr/users/dreed/.cshrc", "dreed", "users", 0o644, epochInstall,
-		"set path=(/bin /usr/bin /usr/ucb /usr/local/bin)\nalias ll 'ls -la'\n")
+		"set path=(/bin /usr/bin /usr/ucb /usr/local/bin)\nalias ll 'ls -la'\nset history=100\nset savehist=100\n")
+	s.prependOrPut("/usr/users/dreed/.history", "dreed", "users", 0o600, epochRecent,
+		"df\nls -lt\nps aux\nmore README\nlogout\n")
 	s.putFile("/usr/users/dreed/README", "dreed", "users", 0o644, epochMaint,
 		"Old FORTRAN plots moved to tape archive.\n")
 	s.seedTmpDebris("system")
 }
 
 func (s *seeder) seedUnixWare() {
+	s.seedKornHistory("/home/admin/.sh_history", "admin", "other",
+		"uname -X\npsrinfo -v\nswap -l\ntail -n 25 /var/adm/log/osmlog\nexit\n")
+	s.seedKornHistory("/home/deploy/.sh_history", "deploy", "other",
+		"pkginfo\ndf -k\nls -lt /var/spool/pkg\nexit\n")
 	s.putFile("/.sh_history", "root", "sys", 0o600, epochToday, strings.Join([]string{
 		"uname -X",
 		"pkginfo | grep -i uw714",
@@ -379,7 +395,27 @@ func (s *seeder) seedHurd() {
 	s.seedTmpDebris("root")
 }
 
+// AT&T Korn shell histories have a version header and NUL-terminated records
+// starting at even offsets. The recorded command includes its newline.
+func (s *seeder) seedKornHistory(file, owner, group, commands string) {
+	if _, _, exists := s.readBase(file); exists {
+		return
+	}
+	var data strings.Builder
+	data.WriteString("\x81\x01")
+	for command := range strings.Lines(commands) {
+		data.WriteString(command)
+		data.WriteByte(0)
+		if data.Len()%2 != 0 {
+			data.WriteByte(0)
+		}
+	}
+	s.putFile(file, owner, group, 0o600, epochRecent, data.String())
+}
+
 func (s *seeder) seedMacOS() {
+	s.prependOrPut("/private/var/root/.bash_history", "root", "wheel", 0o600, epochToday,
+		"sw_vers\nlaunchctl list | grep ssh\ndiskutil list\nsoftwareupdate --history\nexit\n")
 	s.prependOrPut("/private/var/root/.zsh_history", "root", "wheel", 0o600, epochToday, strings.Join([]string{
 		"sw_vers",
 		"launchctl list | grep ssh",
@@ -421,7 +457,9 @@ func (s *seeder) seedNeXTStep() {
 
 func (s *seeder) seedIRIX() {
 	s.putFile("/usr/people/mara/.cshrc", "mara", "users", 0o644, epochInstall,
-		"setenv PATH /usr/sbin:/usr/bsd:/sbin:/usr/bin:/bin:/usr/freeware/bin\n")
+		"setenv PATH /usr/sbin:/usr/bsd:/sbin:/usr/bin:/bin:/usr/freeware/bin\nset history=100\nset savehist=100\n")
+	s.prependOrPut("/usr/people/mara/.history", "mara", "users", 0o600, epochRecent,
+		"hinv\ndf -k /shots\nversions | grep xfs\nls -lt /shots\nlogout\n")
 	s.putFile("/usr/people/mara/render-notes.txt", "mara", "users", 0o644, epochMaint,
 		"O2 R5000SC (IP32): /shots XFS partition checked; Maya batch queue paused overnight.\n")
 	s.putFile("/var/adm/SYSLOG", "root", "sys", 0o640, epochToday, s.buildSSHNoiseLines(false, "sshd", "mara"))
