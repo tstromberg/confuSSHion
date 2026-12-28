@@ -107,6 +107,7 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		{Name: "root", Group: "root", GECOS: "Baron Arnold", Home: "/boot/home", Shell: "/bin/bash", UID: 0, GID: 0},
 		{Name: "admin", Group: "root", GECOS: "System Admin", Home: "/boot/home", Shell: "/bin/bash", UID: 0, GID: 0},
 		{Name: "sshd", Group: "sshd", GECOS: "sshd privilege separation", Home: "/boot/system/var/empty", Shell: "/bin/false", UID: 27, GID: 27},
+		{Name: "nobody", Group: "nobody", GECOS: "Nobody", Home: "/nonexistent", Shell: "/bin/false", UID: 65534, GID: 65534, Locked: true},
 	}
 
 	base, err := vfs.NewBase(nodes)

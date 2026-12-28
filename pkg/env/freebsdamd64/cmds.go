@@ -81,6 +81,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdVmstat, "/usr/bin/vmstat")
 	reg(cmdDf, "/bin/df")
 	reg(cmdMount, "/sbin/mount")
+	reg(cmdUmount, "/sbin/umount")
 	reg(unixcmd.Uptime(h), "/usr/bin/uptime")
 	reg(unixcmd.Who(h), "/usr/bin/who")
 	reg(unixcmd.BSDW(h, "pts", 16, "-"), "/usr/bin/w")
@@ -586,15 +587,58 @@ func cmdDmesg(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+func (e *Env) subnetPrefix() string {
+	parts := strings.Split(e.Config.IPv4, ".")
+	if len(parts) == 4 {
+		return strings.Join(parts[:3], ".")
+	}
+	return "10.72.8"
+}
+
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
-	p.Printf("igb0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500\n")
-	p.Printf("\tether %s\n", defaultMAC)
-	p.Printf("\tinet %s netmask %s broadcast 10.72.8.255\n", e.Config.IPv4, defaultNetmask)
-	p.Printf("\tinet6 %s prefixlen 64 scopeid 0x1\n", defaultIPv6)
-	p.Printf("\tmedia: Ethernet autoselect (1000baseT <full-duplex>)\n\tstatus: active\n")
-	p.Printf("lo0: flags=1008049<UP,LOOPBACK,RUNNING,MULTICAST,LOWER_UP> metric 0 mtu 16384\n")
-	p.Printf("\tinet 127.0.0.1 netmask 0xff000000\n\tinet6 ::1 prefixlen 128\n")
-	p.Printf("pflog0: flags=141<UP,RUNNING,PROMISC> metric 0 mtu 33152\n")
+	listOnly := false
+	upOnly := false
+	target := ""
+	for _, a := range p.Args[1:] {
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			if strings.ContainsRune(a[1:], 'l') {
+				listOnly = true
+			}
+			if strings.ContainsRune(a[1:], 'u') {
+				upOnly = true
+			}
+			continue
+		}
+		if target == "" {
+			target = a
+		}
+	}
+	if listOnly {
+		if upOnly {
+			p.Printf("igb0 lo0 pflog0\n")
+		} else {
+			p.Printf("igb0 lo0 pflog0\n")
+		}
+		return 0
+	}
+	if target != "" && target != "igb0" && target != "lo0" && target != "pflog0" {
+		p.Errorf("ifconfig: interface %s does not exist", target)
+		return 1
+	}
+	if target == "" || target == "igb0" {
+		p.Printf("igb0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500\n")
+		p.Printf("\tether %s\n", defaultMAC)
+		p.Printf("\tinet %s netmask %s broadcast %s.255\n", e.Config.IPv4, defaultNetmask, e.subnetPrefix())
+		p.Printf("\tinet6 %s prefixlen 64 scopeid 0x1\n", defaultIPv6)
+		p.Printf("\tmedia: Ethernet autoselect (1000baseT <full-duplex>)\n\tstatus: active\n")
+	}
+	if target == "" || target == "lo0" {
+		p.Printf("lo0: flags=1008049<UP,LOOPBACK,RUNNING,MULTICAST,LOWER_UP> metric 0 mtu 16384\n")
+		p.Printf("\tinet 127.0.0.1 netmask 0xff000000\n\tinet6 ::1 prefixlen 128\n")
+	}
+	if target == "" || target == "pflog0" {
+		p.Printf("pflog0: flags=141<UP,RUNNING,PROMISC> metric 0 mtu 33152\n")
+	}
 	return 0
 }
 
@@ -614,7 +658,7 @@ func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
 	p.Printf("Routing tables\n\nInternet:\n")
 	p.Printf("Destination        Gateway            Flags     Netif Expire\n")
 	p.Printf("default            %-18s UGS        igb0\n", e.Config.Gateway)
-	p.Printf("10.72.8.0/24       link#1             U          igb0\n")
+	p.Printf("%-18s link#1             U          igb0\n", e.subnetPrefix()+".0/24")
 	p.Printf("%-18s link#2             UHS         lo0\n", e.Config.IPv4)
 	p.Printf("127.0.0.1          link#2             UH          lo0\n")
 	return 0
@@ -624,6 +668,14 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	for _, arg := range p.Args[1:] {
 		if strings.HasPrefix(arg, "-") && strings.Contains(arg, "r") {
 			return e.cmdRoute(context.Background(), p) //nolint:contextcheck // pure print helper
+		}
+		if strings.HasPrefix(arg, "-") && strings.Contains(arg, "i") {
+			p.Printf("Name    Mtu Network       Address              Ipkts Ierrs Idrop    Opkts Oerrs  Coll\n")
+			p.Printf("igb0   1500 <Link#1>      %-17s  2410820     0     0  1842910     0     0\n", defaultMAC)
+			p.Printf("igb0   1500 %-13s %-17s  2410820     0     0  1842910     0     0\n", e.subnetPrefix()+".0/24", e.Config.IPv4)
+			p.Printf("lo0   16384 <Link#2>                           28410     0     0    28410     0     0\n")
+			p.Printf("lo0   16384 127.0.0.0/8   127.0.0.1            28410     0     0    28410     0     0\n")
+			return 0
 		}
 	}
 	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.72.8.2")
@@ -644,27 +696,46 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdSockstat(_ context.Context, p *shell.Proc) int {
+	onlyListen, onlyConn := false, false
+	for _, a := range p.Args[1:] {
+		if strings.HasPrefix(a, "-") {
+			if strings.Contains(a, "l") {
+				onlyListen = true
+			}
+			if strings.Contains(a, "c") {
+				onlyConn = true
+			}
+		}
+	}
+	showListen := !onlyConn || onlyListen
+	showConn := !onlyListen || onlyConn
 	user := p.Sh.FS.User
 	if user == "" {
 		user = "root"
 	}
 	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.72.8.2")
 	p.Printf("USER     COMMAND    PID   FD  PROTO  LOCAL ADDRESS         FOREIGN ADDRESS\n")
-	p.Printf("root     sshd       812   4   tcp6   *:22                  *:*\n")
-	p.Printf("root     sshd       812   5   tcp4   *:22                  *:*\n")
-	p.Printf("%-8s sshd       1428  4   tcp4   %-21s %s:52418\n", user, e.Config.IPv4+":22", jumpIP)
-	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
-	for i := range ls {
-		l := &ls[i]
-		p.Printf("%-8s %-10s %-5d %-3d %-6s %-21s *:*\n", truncate(l.Daemon.User, 8), truncate(l.Daemon.Comm, 10),
-			l.Daemon.PID, 20+i, sockProto(&l.Daemon, l.Port), "*:"+strconv.Itoa(l.Port))
-		if l.Port == pgsql.Port || l.Port == redis.Port { // these bind IPv4 and IPv6 sockets apart
-			p.Printf("%-8s %-10s %-5d %-3d %-6s %-21s *:*\n", truncate(l.Daemon.User, 8), truncate(l.Daemon.Comm, 10),
-				l.Daemon.PID, 7, "tcp6", "*:"+strconv.Itoa(l.Port))
-		}
+	if showListen {
+		p.Printf("root     sshd       812   4   tcp6   *:22                  *:*\n")
+		p.Printf("root     sshd       812   5   tcp4   *:22                  *:*\n")
 	}
-	p.Printf("ntpd     ntpd       614   20  udp4   *:123                 *:*\n")
-	p.Printf("root     syslogd    512   7   udp4   *:514                 *:*\n")
+	if showConn {
+		p.Printf("%-8s sshd       1428  4   tcp4   %-21s %s:52418\n", user, e.Config.IPv4+":22", jumpIP)
+	}
+	if showListen {
+		ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
+		for i := range ls {
+			l := &ls[i]
+			p.Printf("%-8s %-10s %-5d %-3d %-6s %-21s *:*\n", truncate(l.Daemon.User, 8), truncate(l.Daemon.Comm, 10),
+				l.Daemon.PID, 20+i, sockProto(&l.Daemon, l.Port), "*:"+strconv.Itoa(l.Port))
+			if l.Port == pgsql.Port || l.Port == redis.Port { // these bind IPv4 and IPv6 sockets apart
+				p.Printf("%-8s %-10s %-5d %-3d %-6s %-21s *:*\n", truncate(l.Daemon.User, 8), truncate(l.Daemon.Comm, 10),
+					l.Daemon.PID, 7, "tcp6", "*:"+strconv.Itoa(l.Port))
+			}
+		}
+		p.Printf("ntpd     ntpd       614   20  udp4   *:123                 *:*\n")
+		p.Printf("root     syslogd    512   7   udp4   *:514                 *:*\n")
+	}
 	return 0
 }
 
@@ -680,38 +751,118 @@ func (e *Env) cmdService(_ context.Context, p *shell.Proc) int {
 			"/usr/local/etc/rc.d/apache24\n/usr/local/etc/rc.d/metabase\n/usr/local/etc/rc.d/%s\n/usr/local/etc/rc.d/kestra\n", e.next.Name)
 		return 0
 	}
-	if len(p.Args) >= 3 && p.Args[2] == "status" {
-		pid := 812
-		if web, ok := e.webServices()[p.Args[1]]; ok {
-			pid = web
-		}
-		p.Printf("%s is running as pid %d.\n", p.Args[1], pid)
+	if slices.Contains(p.Args[1:], "-l") {
+		p.Printf("hostid\nzfs\npf\nsyslogd\nntpd\nsshd\ncron\npostgresql\nredis\napache24\nmetabase\n%s\nkestra\n", e.next.Name)
 		return 0
 	}
-	p.Printf("Usage: service [-e | -l | -r] [service command]\n")
-	return 0
+	if len(p.Args) >= 3 {
+		name, verb := p.Args[1], p.Args[2]
+		if name == "pf" {
+			if verb == "status" {
+				p.Printf("Status: %s           Debug: Urgent\n", pfStatusLine(true, e.BootTime))
+				return 0
+			}
+			if p.Sh.FS.User != "root" {
+				p.Errorf("/etc/rc.d/pf: ERROR: must be root")
+				return 1
+			}
+			return 0
+		}
+		pids := map[string]int{
+			"syslogd": 512,
+			"ntpd":    614,
+			"sshd":    812,
+			"cron":    864,
+		}
+		for k, v := range e.webServices() {
+			pids[k] = v
+		}
+		pid, ok := pids[name]
+		if !ok {
+			p.Errorf("%s does not exist in /etc/rc.d or the local startup\ndirectories (/usr/local/etc/rc.d), or is not executable", name)
+			return 1
+		}
+		if verb == "status" {
+			p.Printf("%s is running as pid %d.\n", name, pid)
+			return 0
+		}
+		if p.Sh.FS.User != "root" {
+			p.Errorf("/etc/rc.d/%s: ERROR: must be root", name)
+			return 1
+		}
+		switch verb {
+		case "stop":
+			p.Printf("Stopping %s.\nWaiting for PIDS: %d.\n", name, pid)
+		case "restart":
+			p.Printf("Stopping %s.\nWaiting for PIDS: %d.\nStarting %s.\n", name, pid, name)
+		case "start":
+			p.Printf("%s already running? (pid=%d).\n", name, pid)
+		default:
+		}
+		return 0
+	}
+	p.Errorf("Usage: service [-e | -l | -r] [service command]")
+	return 1
 }
 
 func cmdPkg(_ context.Context, p *shell.Proc) int {
 	sub := ""
-	for _, arg := range p.Args[1:] {
+	subIdx := -1
+	for i, arg := range p.Args[1:] {
+		if arg == "-v" || arg == "--version" {
+			p.Printf("2.1.2\n")
+			return 0
+		}
 		if !strings.HasPrefix(arg, "-") {
 			sub = arg
+			subIdx = i + 1
 			break
 		}
 	}
+	pkgs := []string{
+		"apache24-2.4.62                Version 2.4.x of Apache web server",
+		"bash-5.2.37                    GNU Project's Bourne Again SHell",
+		"ca_root_nss-3.108              Root certificate bundle from the Mozilla Project",
+		"curl-8.14.1                    Command line tool and library for transferring data",
+		"node20-20.18.3                 V8 JavaScript for client and server",
+		"openjdk17-17.0.13+11.1         Java Development Kit 17",
+		"openjdk21-21.0.5+11.1          Java Development Kit 21",
+		"pkg-2.1.2                      Package manager",
+		"postgresql17-client-17.6       PostgreSQL database (client)",
+		"postgresql17-server-17.6       PostgreSQL is the most advanced open-source database available anywhere",
+		"redis62-6.2.20                 Persistent key-value database with built-in net interface",
+		"sudo-1.9.16p2                  Allow others to run commands as root",
+		"wget-1.25.0                    Retrieve files from the Net via HTTP(S) and FTP",
+	}
 	switch sub {
 	case "info", "version":
-		p.Printf("bash-5.2.37                    GNU Project's Bourne Again SHell\n")
-		p.Printf("ca_root_nss-3.108              Root certificate bundle from the Mozilla Project\n")
-		p.Printf("curl-8.14.1                    Command line tool and library for transferring data\n")
-		p.Printf("openjdk17-17.0.13+11.1         Java Development Kit 17\n")
-		p.Printf("pkg-2.1.2                      Package manager\n")
-		p.Printf("postgresql17-client-17.6       PostgreSQL database (client)\n")
-		p.Printf("postgresql17-server-17.6       PostgreSQL is the most advanced open-source database available anywhere\n")
-		p.Printf("redis62-6.2.20                 Persistent key-value database with built-in net interface\n")
-		p.Printf("sudo-1.9.16p2                  Allow others to run commands as root\n")
-		p.Printf("wget-1.25.0                    Retrieve files from the Net via HTTP(S) and FTP\n")
+		var patterns []string
+		for _, a := range p.Args[subIdx+1:] {
+			if !strings.HasPrefix(a, "-") {
+				patterns = append(patterns, a)
+			}
+		}
+		if sub == "info" && len(patterns) > 0 {
+			matched := false
+			for _, pat := range patterns {
+				pl := strings.ToLower(pat)
+				for _, line := range pkgs {
+					name, _, _ := strings.Cut(line, " ")
+					if strings.HasPrefix(strings.ToLower(name), pl) {
+						p.Printf("%s\n", line)
+						matched = true
+					}
+				}
+			}
+			if !matched {
+				p.Errorf("pkg: No package(s) matching %s", patterns[0])
+				return 1
+			}
+			return 0
+		}
+		for _, line := range pkgs {
+			p.Printf("%s\n", line)
+		}
 		return 0
 	default:
 		if p.Sh.FS.User != "root" {
@@ -1057,14 +1208,11 @@ func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 
 func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 	return shell.RunID(p, func(name string) shell.IDInfo {
-		u, _ := e.LookupPersonaUser(name)
-		info := shell.IDInfo{User: u.Name, Group: u.Group, UID: u.UID, GID: u.GID}
-		if u.Name == "ops" {
-			info.ExtraGroups = ",0(wheel)"
-			info.ExtraGIDs = "0"
-			info.ExtraNames = "wheel"
+		if info, ok := shell.ResolveIDFromFS(p.Sh.FS, name); ok {
+			return info
 		}
-		return info
+		u, _ := e.LookupPersonaUser(name)
+		return shell.IDInfo{User: u.Name, Group: u.Group, UID: u.UID, GID: u.GID}
 	})
 }
 

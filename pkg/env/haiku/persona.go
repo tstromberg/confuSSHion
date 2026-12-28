@@ -74,11 +74,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		Group: "root",
 		MTime: now,
 	}
-	nodes["/dev/bus/usb/0/hub"] = &vfs.Node{
-		Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o644,
-		Owner: "user",
-		Group: "root",
-		MTime: now,
+	for _, usb := range []string{"/dev/bus/usb/0/hub", "/dev/bus/usb/0/1"} {
+		nodes[usb] = &vfs.Node{
+			Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o644,
+			Owner: "user",
+			Group: "root",
+			MTime: now,
+		}
 	}
 
 	setFile(nodes, "/boot/system/settings/etc/passwd",
@@ -104,7 +106,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		fmt.Sprintf("interface /dev/net/ipro1000/0 {\n\taddress {\n\t\tfamily inet\n\t\taddress %s\n\t\tmask %s\n\t}\n}\n",
 			e.Config.IPv4, e.Config.Netmask),
 		0o644, now)
-	setFile(nodes, "/boot/system/settings/network/resolv.conf", "nameserver 10.48.2.1\n", 0o644, now)
+	setFile(nodes, "/boot/system/settings/network/resolv.conf", "nameserver "+e.Config.Gateway+"\n", 0o644, now)
 	setFile(nodes, "/boot/system/settings/ssh/sshd_config",
 		"Port 22\nPermitRootLogin yes\nPasswordAuthentication yes\nSubsystem\tsftp\t/boot/system/lib/sftp-server\n",
 		0o644, now)
@@ -154,6 +156,30 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		if nodes[p] == nil {
 			sz := haikuToolSize(name)
 			nodes[p] = &vfs.Node{
+				Mode:   0o755,
+				Owner:  "user",
+				Group:  "root",
+				MTime:  now,
+				Source: &paddedReader{header: x86Stub, size: sz},
+				Size:   sz,
+			}
+		}
+	}
+	// Seed Haiku system servers, Tracker/Deskbar, and sftp-server referenced by ps and sshd_config.
+	for _, bin := range []string{
+		"/boot/system/servers/launch_daemon",
+		"/boot/system/servers/package_daemon",
+		"/boot/system/servers/registrar",
+		"/boot/system/servers/app_server",
+		"/boot/system/servers/input_server",
+		"/boot/system/servers/net_server",
+		"/boot/system/Tracker",
+		"/boot/system/Deskbar",
+		"/boot/system/lib/sftp-server",
+	} {
+		if nodes[bin] == nil {
+			sz := haikuToolSize(bin)
+			nodes[bin] = &vfs.Node{
 				Mode:   0o755,
 				Owner:  "user",
 				Group:  "root",

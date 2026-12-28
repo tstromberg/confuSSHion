@@ -152,6 +152,33 @@ func cmdMount(_ context.Context, proc *shell.Proc) int {
 	return 0
 }
 
+func cmdUmount(_ context.Context, proc *shell.Proc) int {
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("umount: Operation not permitted")
+		return 1
+	}
+	var target string
+	for _, a := range proc.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			target = a
+			break
+		}
+	}
+	if target == "" {
+		proc.Errorf("usage: umount [-f] special | node")
+		return 1
+	}
+	for idx := range openbsdMounts {
+		row := &openbsdMounts[idx]
+		if target == row.mountpoint || target == row.dev {
+			proc.Errorf("umount: %s: Device busy", target)
+			return 1
+		}
+	}
+	proc.Errorf("umount: %s: not currently mounted", target)
+	return 1
+}
+
 func resolveOpenBSDDisk(arg string) (string, bool) {
 	clean := strings.TrimPrefix(arg, "/dev/")
 	switch clean {

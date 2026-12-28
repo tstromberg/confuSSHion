@@ -17,9 +17,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	now := e.BootTime.Add(5 * time.Minute)
 	ensureDir(nodes, "/", 0o755, "root", "wheel", now)
 	for _, dir := range []string{
-		"/bin", "/boot", "/data", "/dev", "/etc", "/etc/ssh", "/home", "/home/ops", "/home/ops/.ssh", "/home/ahansen",
+		"/bin", "/boot", "/data", "/dev", "/etc", "/etc/rc.d", "/etc/ssh", "/home", "/home/ops", "/home/ops/.ssh", "/home/ahansen",
 		"/mnt", "/proc", "/root", "/root/.ssh", "/sbin", "/tmp",
-		"/usr", "/usr/bin", "/usr/home", "/usr/local", "/usr/local/bin", "/usr/local/etc",
+		"/usr", "/usr/bin", "/usr/home", "/usr/libexec", "/usr/local", "/usr/local/bin", "/usr/local/etc",
 		"/usr/local/sbin", "/usr/sbin", "/usr/share",
 		"/var", "/var/cron", "/var/cron/tabs", "/var/empty", "/var/log", "/var/mail", "/var/run", "/var/tmp", "/zroot",
 	} {
@@ -200,8 +200,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"ln", "ls", "mkdir", "mv", "pgrep", "pkill", "ps", "pwd", "rm", "rmdir", "sleep", "test", "[",
 	})
 	installStubs("/sbin", []string{
-		"camcontrol", "dmesg", "fdisk", "geom", "gpart", "halt", "ifconfig", "ipfw", "mount", "nvmecontrol",
-		"pfctl", "ping", "poweroff", "reboot", "route", "shutdown", "sysctl", "zfs", "zpool",
+		"camcontrol", "dmesg", "fdisk", "geom", "gpart", "halt", "ifconfig", "init", "ipfw",
+		"md5", "mount", "nvmecontrol", "pfctl", "ping", "poweroff", "reboot", "route",
+		"sha1", "sha256", "sha512", "shutdown", "sysctl", "umount", "zfs", "zpool",
 	})
 	installStubs("/usr/bin", []string{
 		"awk", "base64", "basename", "crontab", "cut", "dd", "dirname", "env", "false", "fetch", "file", "find",
@@ -213,10 +214,16 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"who", "whoami", "logname", "groups", "xargs",
 	})
 	installStubs("/usr/sbin", []string{
-		"chown", "cron", "jls", "pciconf", "pkg", "service", "sshd", "swapinfo",
+		"chown", "cron", "jls", "nologin", "ntpd", "pciconf", "pkg", "service", "sshd", "swapinfo", "syslogd",
 		"traceroute", "traceroute6",
 		"pw", "adduser", "rmuser",
 	})
+	installStubs("/usr/libexec", []string{"sftp-server", "atrun"})
+	for _, rc := range []string{"hostid", "zfs", "pf", "syslogd", "ntpd", "sshd", "cron"} {
+		if nodes["/etc/rc.d/"+rc] == nil {
+			setFile(nodes, "/etc/rc.d/"+rc, "#!/bin/sh\n# PROVIDE: "+rc+"\n. /etc/rc.subr\nname=\""+rc+"\"\nrun_rc_command \"$1\"\n", 0o555, "root", "wheel", now)
+		}
+	}
 	if e.Config.ReferenceHost == "" {
 		installStubs("/usr/local/bin", []string{"bash", "curl", "nvidia-smi", "screen", "sudo", "tmux", "wget"})
 	} else {

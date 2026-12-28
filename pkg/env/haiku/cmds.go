@@ -205,16 +205,33 @@ func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 }
 
 func (e *Env) cmdSysinfo(_ context.Context, p *shell.Proc) int {
-	p.Printf("Kernel built on %s (%s)\n", kernelDate, kernelRevision)
-	p.Printf("OS: Haiku 1 (x86_64)\n")
-	p.Printf("Platform: x86_64\n")
-	p.Printf("%d Intel Core i5-8250U, revision 806ea running at 1800MHz\n\n", e.Cores)
-	p.Printf("CPU #0: \"Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz\"\n")
-	p.Printf("        type 0, family 6, model 142, stepping 10\n")
-	p.Printf("        Features: FPU VME DE PSE TSC MSR PAE MCE CX8 APIC SEP MTRR PGE MCA CMOV PAT PSE36 SSE SSE2 AVX AVX2\n\n")
-	p.Printf("%d MiB total memory (max. %d MiB)\n", e.MemoryMB, e.MemoryMB)
-	p.Printf("2140 MiB used (26%%)\n")
-	p.Printf("Kernel boot time: %s\n", e.BootTime.Format("Mon Jan _2 15:04:05 2006"))
+	onlyCPU := slices.Contains(p.Args[1:], "-cpu")
+	onlyMem := slices.Contains(p.Args[1:], "-mem")
+	onlyPlat := slices.Contains(p.Args[1:], "-platform")
+	all := !onlyCPU && !onlyMem && !onlyPlat
+
+	if all {
+		p.Printf("Kernel built on %s (%s)\n", kernelDate, kernelRevision)
+		p.Printf("OS: Haiku 1 (x86_64)\n")
+	}
+	if all || onlyPlat {
+		p.Printf("Platform: x86_64\n")
+	}
+	if all || onlyCPU {
+		p.Printf("%d Intel Core i5-8250U, revision 806ea running at 1800MHz\n\n", e.Cores)
+		for i := range e.Cores {
+			p.Printf("CPU #%d: \"Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz\"\n", i)
+			p.Printf("        type 0, family 6, model 142, stepping 10\n")
+			p.Printf("        Features: FPU VME DE PSE TSC MSR PAE MCE CX8 APIC SEP MTRR PGE MCA CMOV PAT PSE36 SSE SSE2 AVX AVX2\n\n")
+		}
+	}
+	if all || onlyMem {
+		p.Printf("%d MiB total memory (max. %d MiB)\n", e.MemoryMB, e.MemoryMB)
+		p.Printf("2140 MiB used (26%%)\n")
+	}
+	if all {
+		p.Printf("Kernel boot time: %s\n", e.BootTime.Format("Mon Jan _2 15:04:05 2006"))
+	}
 	return 0
 }
 
@@ -233,12 +250,25 @@ func cmdPkgman(_ context.Context, p *shell.Proc) int {
 		p.Printf("  S     haiku                      r1~beta5_hrev57937_129-1 x86_64  Haiku\n")
 		p.Printf("  S     haiku_datatranslators      r1~beta5_hrev57937_129-1 x86_64  Haiku\n")
 		p.Printf("  S     haiku_loader               r1~beta5_hrev57937_129-1 x86_64  Haiku\n")
+		p.Printf("  S     apache                     2.4.62-1                 x86_64  HaikuPorts\n")
 		p.Printf("  S     bash                       5.2.037-1                x86_64  HaikuPorts\n")
 		p.Printf("  S     coreutils                  9.5-1                    x86_64  HaikuPorts\n")
 		p.Printf("  S     curl                       8.10.1-1                 x86_64  HaikuPorts\n")
+		p.Printf("  S     nodejs20                   20.18.3-1                x86_64  HaikuPorts\n")
+		p.Printf("  S     openjdk17                  17.0.12-1                x86_64  HaikuPorts\n")
 		p.Printf("  S     openssh                    9.9p1-1                  x86_64  HaikuPorts\n")
 		p.Printf("  S     openssl3                   3.3.2-1                  x86_64  HaikuPorts\n")
+		p.Printf("  S     perl                       5.38.2-1                 x86_64  HaikuPorts\n")
+		p.Printf("  S     postgresql15               15.8-1                   x86_64  HaikuPorts\n")
+		p.Printf("  S     redis                      6.2.14-1                 x86_64  HaikuPorts\n")
+		p.Printf("  S     vim                        9.1.0697-1               x86_64  HaikuPorts\n")
 		p.Printf("  S     wget                       1.24.5-1                 x86_64  HaikuPorts\n")
+		return 0
+	case "list-repos":
+		p.Printf("Haiku\n\tbase-url:  https://eu.hpkg.haiku-os.org/haiku/r1beta5/x86_64/current\n" +
+			"\tidentifier: tag:haiku-os.org,2013:repositories/haiku/r1beta5/x86_64\n\tpriority:  1\n" +
+			"HaikuPorts\n\tbase-url:  https://eu.hpkg.haiku-os.org/haikuports/r1beta5/x86_64/current\n" +
+			"\tidentifier: tag:haikuports.org,2013:repositories/haikuports/r1beta5/x86_64\n\tpriority:  1\n")
 		return 0
 	case "refresh":
 		p.Printf("Fetching repository \"Haiku\" ... done.\nFetching repository \"HaikuPorts\" ... done.\n")
@@ -253,6 +283,7 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	p.Printf("Id   Team   User     Name\n")
 	p.Printf("------------------------------------------------------------\n")
 	p.Printf("1    1      user     kernel_team\n")
+	p.Printf("42   42     user     /boot/system/servers/launch_daemon\n")
 	p.Printf("54   54     user     /boot/system/servers/package_daemon\n")
 	p.Printf("88   88     user     /boot/system/servers/registrar\n")
 	p.Printf("112  112    user     /boot/system/servers/app_server\n")
@@ -380,17 +411,43 @@ func cmdMountvolume(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+func (e *Env) subnetPrefix() string {
+	parts := strings.Split(e.Config.IPv4, ".")
+	if len(parts) == 4 {
+		return strings.Join(parts[:3], ".")
+	}
+	return "10.48.2"
+}
+
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
-	p.Printf("loop\n")
-	p.Printf("\tHardware type: Local Loopback, Address: none\n")
-	p.Printf("\tinet addr: 127.0.0.1, Mask: 255.0.0.0\n")
-	p.Printf("\tMTU: 16384, Metric: 0, up loopback\n\n")
-	p.Printf("/dev/net/ipro1000/0\n")
-	p.Printf("\tHardware type: Ethernet, Address: %s\n", defaultMAC)
-	p.Printf("\tinet addr: %s, Bcast: 10.48.2.255, Mask: %s\n", e.Config.IPv4, e.Config.Netmask)
-	p.Printf("\tMTU: 1500, Metric: 0, 1000 MBit/s, up broadcast running simplex multicast\n")
-	p.Printf("\tReceive: 482190 packets, 0 errors, 512041290 bytes, 0 mcasts, 0 dropped\n")
-	p.Printf("\tTransmit: 291402 packets, 0 errors, 184210482 bytes, 0 mcasts, 0 dropped\n")
+	target := ""
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			target = a
+			break
+		}
+	}
+	if target != "" && target != "loop" && target != "/dev/net/ipro1000/0" {
+		p.Errorf("ifconfig: Could not open interface %q: No such file or directory", target)
+		return 1
+	}
+	if target == "" || target == "loop" {
+		p.Printf("loop\n")
+		p.Printf("\tHardware type: Local Loopback, Address: none\n")
+		p.Printf("\tinet addr: 127.0.0.1, Mask: 255.0.0.0\n")
+		p.Printf("\tMTU: 16384, Metric: 0, up loopback\n")
+		if target == "" {
+			p.Printf("\n")
+		}
+	}
+	if target == "" || target == "/dev/net/ipro1000/0" {
+		p.Printf("/dev/net/ipro1000/0\n")
+		p.Printf("\tHardware type: Ethernet, Address: %s\n", defaultMAC)
+		p.Printf("\tinet addr: %s, Bcast: %s.255, Mask: %s\n", e.Config.IPv4, e.subnetPrefix(), e.Config.Netmask)
+		p.Printf("\tMTU: 1500, Metric: 0, 1000 MBit/s, up broadcast running simplex multicast\n")
+		p.Printf("\tReceive: 482190 packets, 0 errors, 512041290 bytes, 0 mcasts, 0 dropped\n")
+		p.Printf("\tTransmit: 291402 packets, 0 errors, 184210482 bytes, 0 mcasts, 0 dropped\n")
+	}
 	return 0
 }
 
@@ -398,7 +455,7 @@ func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
 	p.Printf("routes in table 0:\n")
 	p.Printf("interface               destination     gateway         netmask         flags\n")
 	p.Printf("/dev/net/ipro1000/0     default         %-15s 0.0.0.0         UG\n", e.Config.Gateway)
-	p.Printf("/dev/net/ipro1000/0     10.48.2.0       *               255.255.255.0   U\n")
+	p.Printf("/dev/net/ipro1000/0     %-15s *               %-15s U\n", e.subnetPrefix()+".0", e.Config.Netmask)
 	p.Printf("loop                    127.0.0.0       *               255.0.0.0       U\n")
 	return 0
 }
@@ -411,7 +468,8 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 		l := &ls[i]
 		p.Printf("tcp        0      0 %-23s *:*                     LISTEN\n", "*:"+strconv.Itoa(l.Port))
 	}
-	p.Printf("tcp        0      0 %-23s 10.48.2.2:54112         ESTABLISHED\n", e.Config.IPv4+":22")
+	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.48.2.2")
+	p.Printf("tcp        0      0 %-23s %-23s ESTABLISHED\n", e.Config.IPv4+":22", jumpIP+":54112")
 	return 0
 }
 
@@ -475,18 +533,33 @@ func cmdListsem(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+func haikuMimeType(p *shell.Proc, abs string) (string, error) {
+	st, err := p.Sh.FS.Stat(abs)
+	if err != nil {
+		return "", err
+	}
+	if st.Mode.IsDir() {
+		return "application/x-vnd.Be-directory", nil
+	}
+	if data, err := p.Sh.FS.ReadFileLimit(abs, 4); err == nil && len(data) == 4 && string(data) == "\x7fELF" {
+		return "application/x-vnd.be-elfexecutable", nil
+	}
+	return "text/plain", nil
+}
+
 func cmdListattr(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) < 2 {
 		p.Errorf("usage: listattr file ...")
 		return 1
 	}
 	for _, f := range p.Args[1:] {
-		if _, err := p.Sh.FS.Stat(p.Abs(f)); err != nil {
+		mime, err := haikuMimeType(p, p.Abs(f))
+		if err != nil {
 			p.Errorf("listattr: %s: No such file or directory", f)
 			return 1
 		}
 		p.Printf("File: %s\n  Type         Size  Name\n-----------------------------------\n", f)
-		p.Printf("  MIME String    11  \"BEOS:TYPE\"\n")
+		p.Printf("  MIME String  %4d  \"BEOS:TYPE\"\n", len(mime)+1)
 	}
 	return 0
 }
@@ -496,11 +569,17 @@ func cmdCatattr(_ context.Context, p *shell.Proc) int {
 		p.Errorf("usage: catattr attr file")
 		return 1
 	}
-	if _, err := p.Sh.FS.Stat(p.Abs(p.Args[2])); err != nil {
-		p.Errorf("catattr: %s: No such file or directory", p.Args[2])
+	attr, file := p.Args[1], p.Args[2]
+	mime, err := haikuMimeType(p, p.Abs(file))
+	if err != nil {
+		p.Errorf("catattr: %s: No such file or directory", file)
 		return 1
 	}
-	p.Printf("%s : string : text/plain\n", p.Args[2])
+	if attr != "BEOS:TYPE" {
+		p.Errorf("catattr: %q: Attribute %q not found", file, attr)
+		return 1
+	}
+	p.Printf("%s : string : %s\n", file, mime)
 	return 0
 }
 

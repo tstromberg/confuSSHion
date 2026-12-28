@@ -135,7 +135,7 @@ func TestBrowserRequiresRecordedShell(t *testing.T) {
 		{Kind: "http-response", Output: "status=200"},
 		{Kind: "cmd", LoginSID: "unrelated", Input: "echo separate"},
 	}}
-	if view := webShell(sess, abridgedTranscript(sess)); view != nil {
+	if view := webTranscript(sess, abridgedTranscript(sess)); view != nil {
 		t.Errorf("unexpected browser for unrelated events: %+v", view)
 	}
 }
@@ -410,5 +410,58 @@ func TestHTTPRequestEvidenceLabelsLaravelTokenBypass(t *testing.T) {
 	if req.CVE != "CVE-2026-114509" || req.Name != "Laravel TokenGuard authentication bypass" ||
 		req.Actions[0].Label != "Auth bypass" {
 		t.Errorf("request = %+v", req)
+	}
+}
+
+func TestHTTPOnlyBrowser(t *testing.T) {
+	start := time.Date(2026, 12, 28, 23, 59, 58, 0, time.UTC)
+	tmpl, err := template.New("session.html").Funcs(templateFuncs("test")).ParseFS(assetsFS, "templates/parts.html", "templates/session.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		auth   string
+		events []ingest.Event
+		want   []string
+	}{
+		{
+			name: "individual exchanges",
+			auth: "https/php-cgi-inject",
+			events: []ingest.Event{
+				{Kind: "http", Input: "POST /portal?private-query", TS: start},
+				{Kind: "http-response", Output: "status=404 body_bytes=11\nContent-Type: text/plain\nbody=\"Hello world\"", TS: start.Add(60 * time.Millisecond)},
+				{Kind: "http", Input: "GET /status", TS: start.Add(3 * time.Second)},
+			},
+			want: []string{"PHP CGI argument injection", "HTTP 404", "Hello world", "60ms", "+3s", "No response recorded"},
+		},
+		{
+			name: "legacy batch crosses midnight",
+			auth: "https",
+			events: []ingest.Event{{Kind: "http", TS: start, Output: "3 request(s) to port 443 that ran nothing, 2026-12-28 23:59:58 to 00:00:01 UTC\nUser-Agent: Test\n\n" +
+				"23:59:58 POST /portal?private-query 404 body=\"private-body\"\n00:00:01 GET /status 200\n... and 1 more\n"}},
+			want: []string{"HTTP requests", "HTTP 404", "HTTP 200", "+3s", "1 event omitted"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := &store.Session{AuthMethod: tc.auth, Env: "haiku", Hostname: "example", Events: tc.events}
+			var out strings.Builder
+			if err := tmpl.ExecuteTemplate(&out, "content", map[string]any{"Session": sess, "Transcript": transcriptBlocks(sess)}); err != nil {
+				t.Fatal(err)
+			}
+			body := out.String()
+			for _, want := range append(tc.want, `data-browser="haiku" aria-label="Recorded HTTP requests in WebPositive"`,
+				`class="nav-document nav-http-document"`, "No shell commands recorded", "https://example/portal") {
+				if !strings.Contains(body, want) {
+					t.Errorf("missing %q", want)
+				}
+			}
+			for _, unwanted := range []string{"private-query", "private-body", "NullShell", "asciicast", `class="http-command"`, `<form`} {
+				if strings.Contains(body, unwanted) {
+					t.Errorf("unexpected %q", unwanted)
+				}
+			}
+		})
 	}
 }

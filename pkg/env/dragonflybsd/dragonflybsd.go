@@ -305,7 +305,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/", "/bin", "/sbin", "/boot", "/boot/kernel", "/dev", "/dev/pts",
 		"/etc", "/etc/defaults", "/etc/rc.d", "/etc/ssh", "/etc/periodic", "/etc/periodic/daily", "/dev/serno", "/etc/dma",
 		"/root", "/root/.ssh", "/home", "/home/ops", "/home/dillon", "/home/deploy", "/home/admin",
-		"/tmp", "/var", "/var/log", "/var/run", "/var/db", "/var/db/pkg", "/var/cron", "/var/cron/tabs", "/var/tmp",
+		"/tmp", "/proc", "/var", "/var/empty", "/var/log", "/var/run", "/var/db", "/var/db/pkg", "/var/cron", "/var/cron/tabs", "/var/tmp",
 		"/usr", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/dports",
 		"/usr/local", "/usr/local/bin", "/usr/local/sbin", "/usr/local/etc", "/usr/local/etc/rc.d", "/usr/local/etc/pkg", "/usr/local/etc/pkg/repos",
 		"/build", "/build/usr.obj", "/build/var.crash", "/build/var.cache", "/build/var.spool", "/build/var.log", "/build/var.tmp",
@@ -339,6 +339,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		{"/dev/nvme0s1d", fs.ModeDevice | 0o640},
 		{"/dev/pts/0", fs.ModeDevice | fs.ModeCharDevice | 0o620},
 		{"/dev/ttyv0", fs.ModeDevice | fs.ModeCharDevice | 0o600},
+		{"/dev/ttyv1", fs.ModeDevice | fs.ModeCharDevice | 0o600},
 		{"/dev/pf", fs.ModeDevice | fs.ModeCharDevice | 0o600},
 		{"/dev/serno/" + diskSerno, fs.ModeDevice | 0o640},
 		{"/dev/serno/" + diskSerno + ".s1", fs.ModeDevice | 0o640},
@@ -363,6 +364,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"sysctl", "dmesg", "ifconfig", "route", "mount", "umount", "hammer2", "pfctl",
 		"disklabel64", "camcontrol", "nvmectl", "kldstat", "ping", "md5", "sha1", "sha256", "sha512",
 		"shutdown", "reboot", "halt", "poweroff", "rcorder", "init", "devd", "udevd", "swapon", "newfs_hammer2",
+		"nologin",
 	} {
 		putExec("/sbin/" + name)
 	}
@@ -386,6 +388,11 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	putExec("/usr/local/sbin/pkg")
 	putExec("/usr/libexec/getty")
+	putExec("/usr/libexec/sftp-server")
+	putExec("/usr/libexec/atrun")
+	for _, rc := range []string{"hostname", "devd", "syslogd", "pf", "dntpd", "sshd", "cron"} {
+		putFile("/etc/rc.d/"+rc, "#!/bin/sh\n# PROVIDE: "+rc+"\n. /etc/rc.subr\nname=\""+rc+"\"\nrun_rc_command \"$1\"\n", 0o555)
+	}
 }
 
 func (e *Env) populateConfigs(putFile func(string, string, fs.FileMode)) {

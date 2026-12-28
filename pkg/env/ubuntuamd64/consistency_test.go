@@ -192,3 +192,78 @@ func TestUbuntuSwitchUser(t *testing.T) {
 		}
 	}
 }
+
+func TestUbuntuConsistencyAuditFixes(t *testing.T) {
+	_, sh, out, errb := newTestShell(t)
+
+	// /etc/fstab exists and matches the UUIDs reported by blkid / lsblk and /swap.img.
+	fstab, err := sh.FS.ReadFile("/etc/fstab")
+	if err != nil {
+		t.Fatalf("read /etc/fstab: %v", err)
+	}
+	for _, want := range []string{
+		"UUID=a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+		"UUID=A1B2-C3D4",
+		"UUID=88d1e420-1c7a-4b92-9f11-4c22e81b9a03",
+		"/swap.img",
+	} {
+		if !strings.Contains(string(fstab), want) {
+			t.Errorf("/etc/fstab missing %q:\n%s", want, string(fstab))
+		}
+	}
+
+	// Referenced system binaries exist in VFS.
+	for _, bin := range []string{"/usr/bin/umount", "/usr/sbin/nologin", "/usr/lib/openssh/sftp-server"} {
+		if _, err := sh.FS.Stat(bin); err != nil {
+			t.Errorf("expected VFS binary %s to exist: %v", bin, err)
+		}
+	}
+
+	// dmesg BIOS version matches /sys/class/dmi/id/bios_version.
+	biosVerBytes, err := sh.FS.ReadFile("/sys/class/dmi/id/bios_version")
+	if err != nil {
+		t.Fatalf("read bios_version: %v", err)
+	}
+	biosVer := strings.TrimSpace(string(biosVerBytes))
+	_, dmesgOut, _ := run(t, sh, out, errb, "dmesg")
+	if !strings.Contains(dmesgOut, "BIOS "+biosVer) {
+		t.Errorf("dmesg BIOS version does not match /sys/class/dmi/id/bios_version (%s)", biosVer)
+	}
+
+	// Non-root read-only apt / apt-cache queries succeed and match dpkg, while mutating apt requires root.
+	code, listOut, _ := run(t, sh, out, errb, "apt list --installed")
+	if code != 0 || !strings.Contains(listOut, "curl/") {
+		t.Errorf("non-root apt list --installed = %d, %q", code, listOut)
+	}
+	code, showOut, _ := run(t, sh, out, errb, "apt show curl")
+	if code != 0 || !strings.Contains(showOut, "Package: curl") {
+		t.Errorf("non-root apt show curl = %d, %q", code, showOut)
+	}
+	code, policyOut, _ := run(t, sh, out, errb, "apt-cache policy docker-ce")
+	if code != 0 || !strings.Contains(policyOut, "Installed: 5:27.4.1-1~ubuntu.24.04~noble") {
+		t.Errorf("non-root apt-cache policy docker-ce = %d, %q", code, policyOut)
+	}
+	code, _, updateErr := run(t, sh, out, errb, "apt update")
+	if code != 100 || !strings.Contains(updateErr, "Permission denied") {
+		t.Errorf("non-root apt update = %d, %q; want 100 Permission denied", code, updateErr)
+	}
+
+	// umount enforces root and reports realistic mount status.
+	code, _, umountErr := run(t, sh, out, errb, "umount /mnt")
+	if code != 32 || !strings.Contains(umountErr, "must be superuser") {
+		t.Errorf("non-root umount /mnt = %d, %q; want 32 must be superuser", code, umountErr)
+	}
+
+	root := *sh.FS
+	root.User, root.Group = "root", "root"
+	sh.FS = &root
+
+	code, _, umountErr = run(t, sh, out, errb, "umount /srv/models")
+	if code != 32 || !strings.Contains(umountErr, "target is busy") {
+		t.Errorf("root umount /srv/models = %d, %q; want 32 target is busy", code, umountErr)
+	}
+	code, _, umountErr = run(t, sh, out, errb, "umount /mnt")
+	if code != 32 || !strings.Contains(umountErr, "not mounted") {
+		t.Errorf("root umount /mnt = %d, %q; want 32 not mounted", code, umountErr)
+	}
+}

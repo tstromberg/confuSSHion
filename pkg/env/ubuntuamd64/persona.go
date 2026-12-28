@@ -319,6 +319,15 @@ func (e *Env) populateEtc(nodes map[string]*vfs.Node, mtime time.Time) {
 	setFile(nodes, "/etc/issue", "Ubuntu 24.04.5 LTS \\n \\l\n\n", 0o644, "root", "root", mtime)
 	delete(nodes, "/etc/motd")
 	setFile(nodes, "/etc/sysctl.conf", "net.ipv4.ip_forward = 1\nvm.max_map_count = 262144\n", 0o644, "root", "root", mtime)
+	if _, ok := nodes["/etc/fstab"]; !ok {
+		setFile(nodes, "/etc/fstab",
+			"# /etc/fstab: static file system information.\n"+
+				"UUID=a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d\t/\text4\terrors=remount-ro\t0\t1\n"+
+				"UUID=A1B2-C3D4\t/boot/efi\tvfat\tumask=0077\t0\t1\n"+
+				"UUID=88d1e420-1c7a-4b92-9f11-4c22e81b9a03\t/srv/models\text4\tdefaults,noatime\t0\t2\n"+
+				"/swap.img\tnone\tswap\tsw\t0\t0\n",
+			0o644, "root", "root", mtime)
+	}
 	if _, ok := nodes["/etc/crontab"]; !ok {
 		setFile(nodes, "/etc/crontab",
 			"# /etc/crontab: system-wide crontab\n"+
@@ -444,7 +453,7 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 		"date", "whoami", "logname", "groups", "getent", "crontab", "man", "apropos", "whatis",
 		"uname", "arch", "hostname", "hostid", "nproc", "lscpu", "lsblk", "lspci", "lsusb", "lsmod",
 		"free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof", "vi", "vim", "view",
-		"who", "w", "last", "lastlog", "id", "stat", "ls", "df", "mount", "findmnt", "chattr", "lsattr",
+		"who", "w", "last", "lastlog", "id", "stat", "ls", "df", "mount", "umount", "findmnt", "chattr", "lsattr",
 		"ss", "netstat", "ping", "ping6", "traceroute", "traceroute6", "lsof", "fuser", "systemctl", "journalctl", "systemd-detect-virt",
 		"dpkg", "apt", "apt-get", "apt-cache", "passwd", "su", "sudo",
 		"nvidia-smi", "docker", "python3", "perl", "wget", "curl", "scp", "ssh", "telnet", "nc",
@@ -455,8 +464,9 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 		"fdisk", "blkid", "swapon",
 		"useradd", "adduser", "usermod", "userdel", "deluser", "groupadd", "addgroup", "groupdel", "delgroup",
 		"iptables", "ip6tables", "iptables-save", "ip6tables-save", "iptables-restore", "ip6tables-restore",
-		"nft", "ufw", "shutdown", "reboot", "halt", "poweroff", "cron", "init",
+		"nft", "ufw", "shutdown", "reboot", "halt", "poweroff", "cron", "init", "nologin",
 	})
+	install("/usr/lib/openssh", []string{"sftp-server"})
 	install("/usr/bin", []string{"gpasswd"})
 	for i := range services {
 		exe, _, _ := strings.Cut(services[i].args, " ")

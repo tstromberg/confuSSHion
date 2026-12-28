@@ -19,17 +19,18 @@
 </header>
 
 <div class="transcript">
-  <p class="toolbar"><a href="/s/{{$s.ID}}.txt">raw .txt</a><a href="/s/{{$s.ID}}.cast">asciicast</a><a href="/s/{{$s.ID}}.json">json</a></p>
-  {{$browser := webShell $s .Transcript}}
+  {{$browser := webTranscript $s .Transcript}}
+  <p class="toolbar"><a href="/s/{{$s.ID}}.txt">raw .txt</a>{{if or (not $browser) $browser.HasShell}}<a href="/s/{{$s.ID}}.cast">asciicast</a>{{end}}<a href="/s/{{$s.ID}}.json">json</a></p>
   {{$rows := .Transcript}}
   {{with $browser}}
   {{$rows = .Rows}}
-  <section class="navigator" data-browser="{{.Skin}}" aria-label="Recorded web shell in {{.Browser}}{{with .Remote}} ({{.}}){{end}}" data-desktop="{{.Desktop}}" data-toolkit="{{.Toolkit}}">
+  <section class="navigator" data-browser="{{.Skin}}" aria-label="Recorded {{if .HasShell}}web shell{{else}}HTTP requests{{end}} in {{.Browser}}{{with .Remote}} ({{.}}){{end}}" data-desktop="{{.Desktop}}" data-toolkit="{{.Toolkit}}">
     {{template "browser-chrome" .}}
-    <div class="nav-document">
+    <div class="nav-document{{if not .HasShell}} nav-http-document{{end}}">
       <header class="shell-head">
         <h2>{{template "shell-title" .}}</h2>
-        <div class="shell-host">{{if $s.User}}{{cleanLine $s.User}}{{if $s.Hostname}}@{{end}}{{end}}{{cleanLine $s.Hostname}}{{if $s.OS}} <small>{{cleanLine $s.OS}}</small>{{end}}</div>
+        {{if .HasShell}}<div class="shell-host">{{if $s.User}}{{cleanLine $s.User}}{{if $s.Hostname}}@{{end}}{{end}}{{cleanLine $s.Hostname}}{{if $s.OS}} <small>{{cleanLine $s.OS}}</small>{{end}}</div>
+        {{else}}<span class="http-only-note">No shell commands recorded</span>{{end}}
       </header>
   {{end}}
   {{range $rows}}
@@ -61,7 +62,7 @@
     {{else if .Request}}
     <article class="http-exchange{{if .Term}} has-shell{{end}}">
       {{with .Request.Gap}}<span class="http-gap" title="Time between request starts">+{{.}}</span>{{end}}
-      <details class="http-request"{{if and (not $browser) (eq (len $.Transcript) 1)}} open{{end}}>
+      <details class="http-request"{{if and (not .Term) (eq (len $rows) 1)}} open{{end}}>
         {{$shell := .Term}}
         {{with .Request}}
         <summary{{if not $shell}} class="http-pair"{{end}} title="{{.Method}} {{.Path}}{{if .Status}} → HTTP {{.Status}}{{end}}{{if .Latency}} after {{.Latency}}{{end}}">
@@ -75,8 +76,8 @@
         </summary>
         <div class="http-info">
           {{if $shell}}<span class="http-method">{{.Method}}</span> <code>{{.Path}}</code>{{if .Status}} → HTTP {{.Status}}{{end}} · {{end}}
-          {{localTime .Time "datetime-tz"}}
-          {{if .CVE}} · Suspected {{.CVE}}{{end}} {{.Name}}
+          {{if not .Time.IsZero}}{{localTime .Time "datetime-tz"}}{{if or .CVE .Name}} · {{end}}{{end}}
+          {{if .CVE}}Suspected {{.CVE}}{{end}} {{.Name}}
           {{with .Reply.MediaType}}<div>Content-Type: {{.}}</div>{{end}}
           {{if .UnresolvedCall}}{{template "unresolved-note" .}}{{end}}
           {{range .Actions}}
@@ -106,7 +107,7 @@
     {{else if .Term}}
       {{template "term" .Term}}
     {{end}}
-    {{if .Omitted}}<p class="muted">&hellip; {{.Omitted}} events omitted; see <a href="/s/{{$s.ID}}.txt">raw .txt</a> for all of them &hellip;</p>{{end}}
+    {{if .Omitted}}<p class="muted">&hellip; {{.Omitted}} event{{if ne .Omitted 1}}s{{end}} omitted. See <a href="/s/{{$s.ID}}.txt">raw .txt</a> for the full record.</p>{{end}}
   {{end}}
   {{if $browser}}
     </div>
@@ -242,7 +243,7 @@
 {{define "unresolved-note"}}<p>{{if eq .UnresolvedCall "spawnSync"}}The JavaScript requested a new process through Node.js <code>spawnSync</code>. {{end}}The recorder could not extract a command from the JavaScript expression. No shell output was recorded.</p>{{end}}
 
 {{/* The browser chrome is decorative. Captured addresses and commands are inert. */}}
-{{define "shell-title"}}{{if eq .Name "React2Shell"}}ReactShell spl0it{{else if .Name}}{{.Name}}{{else}}NullShell v1.3b{{end}}{{if .CVE}} <bdi>- {{.CVE}}</bdi>{{end}}{{end}}
+{{define "shell-title"}}{{if and .HasShell (eq .Name "React2Shell")}}ReactShell spl0it{{else if .Name}}{{.Name}}{{else if .HasShell}}NullShell v1.3b{{else}}HTTP requests{{end}}{{if .CVE}} <bdi>- {{.CVE}}</bdi>{{end}}{{end}}
 {{define "browser-chrome"}}
   <div class="nav-chrome{{if and (eq .Tabs "top") (or (eq .Skin "firefox") (eq .Skin "chromium") (eq .Skin "edge"))}} nav-integrated{{end}}" aria-hidden="true">
     <div class="nav-title">

@@ -1098,3 +1098,30 @@ func cmdMount(_ context.Context, proc *shell.Proc) int {
 	}
 	return 0
 }
+
+func cmdUmount(_ context.Context, proc *shell.Proc) int {
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("umount: Operation not permitted")
+		return 1
+	}
+	var target string
+	for _, a := range proc.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			target = a
+			break
+		}
+	}
+	if target == "" {
+		proc.Errorf("usage: umount [-f] special | node")
+		return 1
+	}
+	for idx := range freebsdMounts {
+		row := &freebsdMounts[idx]
+		if target == row.mountpoint || target == row.fsName {
+			proc.Errorf("umount: unmount of %s failed: Device busy", target)
+			return 1
+		}
+	}
+	proc.Errorf("umount: %s: unknown file system", target)
+	return 1
+}

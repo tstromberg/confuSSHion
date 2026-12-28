@@ -699,6 +699,22 @@ details[open] > .http-pair .http-question::after { content: " ▾"; }
 .http-info { padding: 3px 6px; margin-bottom: 4px; background: #eee; font: 12px/18px "Courier New", Courier, monospace; }
 .navigator .http-info { padding: 6px 8px; background: #171e1b; color: #c7d2ca; }
 .http-info code, .http-field, .http-long code { white-space: pre-wrap; }
+.nav-http-document {
+  --phosphor: #253e4d; --dim: #4b5b61; --link: #24546a;
+  background: #fbfbf6; color: #25343b;
+}
+.nav-http-document .shell-head { border-bottom: 1px solid #c8d1cf; }
+.nav-http-document .shell-head h2 { font-size: 18px; }
+.nav-http-document .shell-head h2::before { content: none; }
+.http-only-note { color: var(--dim); font-size: 12px; }
+.nav-http-document .http-exchange + .http-exchange { border-top: 1px solid #e1e5e0; }
+.nav-http-document .http-pair { padding-block: 5px; }
+.nav-http-document :is(.http-question,.http-answer) { padding-left: 0; text-indent: 0; }
+.nav-http-document .http-question::before, .nav-http-document .http-answer::before { content: none; }
+.nav-http-document .http-answer { color: #25343b; }
+.nav-http-document .http-status.err { color: #922c32; }
+.nav-http-document .http-gap { color: #79512c; }
+.nav-http-document .http-info { background: #eef2ee; color: #313f43; }
 .http-command { display: flex; align-items: flex-start; gap: 5px; }
 .http-command::before { content: ">"; color: var(--phosphor); font-weight: bold; line-height: 24px; }
 .http-field, .http-long {
@@ -730,6 +746,7 @@ details[open] > .http-pair .http-question::after { content: " ▾"; }
   .nav-document h2 { font-size: 19px; }
   .shell-host { font-size: 13px; text-align: left; }
   .shell-host small { display: inline; }
+  .nav-http-document .http-gap { display: block; float: none; line-height: 18px; }
   .has-shell .http-gap { display: block; float: none; line-height: 18px; }
 }
 @media (max-width: 359px) {

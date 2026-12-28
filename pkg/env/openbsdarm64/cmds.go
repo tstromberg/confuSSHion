@@ -52,7 +52,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdIfconfig, "/sbin/ifconfig")
 	reg(e.cmdRoute, "/sbin/route")
 	reg(e.cmdNetstat, "/usr/bin/netstat")
-	reg(cmdPfctl, "/sbin/pfctl")
+	reg(e.cmdPfctl, "/sbin/pfctl")
 	reg(cmdRcctl, "/usr/sbin/rcctl")
 	reg(cmdPkgInfo, "/usr/sbin/pkg_info")
 	reg(cmdPkgAdd, "/usr/sbin/pkg_add")
@@ -64,6 +64,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdVmstat, "/usr/bin/vmstat")
 	reg(cmdDf, "/bin/df")
 	reg(cmdMount, "/sbin/mount")
+	reg(cmdUmount, "/sbin/umount")
 	reg(cmdDisklabel, "/sbin/disklabel")
 	reg(cmdFdisk, "/sbin/fdisk")
 	reg(cmdSwapctl, "/sbin/swapctl")
@@ -369,16 +370,41 @@ func (*Env) cmdDmesg(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+func (e *Env) subnetPrefix() string {
+	parts := strings.Split(e.Config.IPv4, ".")
+	if len(parts) == 4 {
+		return strings.Join(parts[:3], ".")
+	}
+	return "10.64.4"
+}
+
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
-	p.Printf("lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 32768\n")
-	p.Printf("\tindex 3 priority 0 llprio 3\n\tgroups: lo\n")
-	p.Printf("\tinet6 ::1 prefixlen 128\n\tinet6 fe80::1%%lo0 prefixlen 64 scopeid 0x3\n\tinet 127.0.0.1 netmask 0xff000000\n")
-	p.Printf("bse0: flags=8843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n")
-	p.Printf("\tlladdr %s\n\tindex 1 priority 0 llprio 3\n\tgroups: egress\n", defaultMAC)
-	p.Printf("\tmedia: Ethernet autoselect (1000baseT full-duplex,rxpause,txpause)\n\tstatus: active\n")
-	p.Printf("\tinet %s netmask %s broadcast 10.64.4.255\n", e.Config.IPv4, defaultNetmask)
-	p.Printf("\tinet6 %s prefixlen 64 scopeid 0x1\n", defaultIPv6)
-	p.Printf("pflog0: flags=141<UP,RUNNING,PROMISC> mtu 33136\n\tindex 4 priority 0 llprio 3\n\tgroups: pflog\n")
+	target := ""
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			target = a
+			break
+		}
+	}
+	if target != "" && target != "lo0" && target != "bse0" && target != "pflog0" && target != "egress" {
+		p.Errorf("ifconfig: %s: no such interface", target)
+		return 1
+	}
+	if target == "" || target == "lo0" {
+		p.Printf("lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 32768\n")
+		p.Printf("\tindex 3 priority 0 llprio 3\n\tgroups: lo\n")
+		p.Printf("\tinet6 ::1 prefixlen 128\n\tinet6 fe80::1%%lo0 prefixlen 64 scopeid 0x3\n\tinet 127.0.0.1 netmask 0xff000000\n")
+	}
+	if target == "" || target == "bse0" || target == "egress" {
+		p.Printf("bse0: flags=8843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n")
+		p.Printf("\tlladdr %s\n\tindex 1 priority 0 llprio 3\n\tgroups: egress\n", defaultMAC)
+		p.Printf("\tmedia: Ethernet autoselect (1000baseT full-duplex,rxpause,txpause)\n\tstatus: active\n")
+		p.Printf("\tinet %s netmask %s broadcast %s.255\n", e.Config.IPv4, defaultNetmask, e.subnetPrefix())
+		p.Printf("\tinet6 %s prefixlen 64 scopeid 0x1\n", defaultIPv6)
+	}
+	if target == "" || target == "pflog0" {
+		p.Printf("pflog0: flags=141<UP,RUNNING,PROMISC> mtu 33136\n\tindex 4 priority 0 llprio 3\n\tgroups: pflog\n")
+	}
 	return 0
 }
 
@@ -386,7 +412,7 @@ func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
 	p.Printf("Routing tables\n\nInternet:\n")
 	p.Printf("Destination        Gateway            Flags   Refs      Use   Mtu  Prio Iface\n")
 	p.Printf("default            %-18s UGS        4   218490     -     8 bse0\n", e.Config.Gateway)
-	p.Printf("10.64.4/24         %-18s UCn        1        0     -     4 bse0\n", e.Config.IPv4)
+	p.Printf("%-18s %-18s UCn        1        0     -     4 bse0\n", e.subnetPrefix()+"/24", e.Config.IPv4)
 	p.Printf("127/8              127.0.0.1          UGRS       0        0 32768     8 lo0\n")
 	return 0
 }
@@ -395,6 +421,15 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	for _, arg := range p.Args[1:] {
 		if strings.HasPrefix(arg, "-") && strings.Contains(arg, "r") {
 			return e.cmdRoute(context.Background(), p) //nolint:contextcheck // pure print helper
+		}
+		if strings.HasPrefix(arg, "-") && strings.Contains(arg, "i") {
+			p.Printf("Name    Mtu   Network     Address              Ipkts Ierrs    Opkts Oerrs Colls\n")
+			p.Printf("lo0     32768 <Link>                           14210     0    14210     0     0\n")
+			p.Printf("lo0     32768 127/8       127.0.0.1            14210     0    14210     0     0\n")
+			p.Printf("bse0    1500  <Link>      %-17s   842104     0   594820     0     0\n", defaultMAC)
+			p.Printf("bse0    1500  %-11s %-17s   842104     0   594820     0     0\n", e.subnetPrefix()+"/24", e.Config.IPv4)
+			p.Printf("pflog0  33136 <Link>                               0     0        0     0     0\n")
+			return 0
 		}
 	}
 	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.64.4.2")
@@ -414,7 +449,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdPfctl(_ context.Context, proc *shell.Proc) int {
+func (e *Env) cmdPfctl(_ context.Context, proc *shell.Proc) int {
 	if proc.Sh.FS.User != "root" {
 		proc.Errorf("pfctl: /dev/pf: Permission denied")
 		return 1
@@ -462,49 +497,104 @@ func cmdPfctl(_ context.Context, proc *shell.Proc) int {
 			return 0
 		case arg == "-sa":
 			proc.Printf("FILTER RULES:\n%s\n", rules)
-			proc.Printf("INFO:\nStatus: %s\n", obsdPFStatus(enabled))
+			proc.Printf("INFO:\nStatus: %s\n", e.obsdPFStatus(enabled))
 			return 0
 		default:
 		}
 	}
-	proc.Printf("Status: %s              Debug: err\n", obsdPFStatus(enabled))
+	proc.Printf("Status: %s              Debug: err\n", e.obsdPFStatus(enabled))
 	proc.Printf("State Table                          Total             Rate\n")
 	proc.Printf("  current entries                        4\n")
 	return 0
 }
 
-func obsdPFStatus(enabled bool) string {
-	if enabled {
-		return "Enabled for 31 days 08:14:12"
+func (e *Env) obsdPFStatus(enabled bool) string {
+	if !enabled {
+		return "Disabled"
 	}
-	return "Disabled"
+	dur := max(time.Since(e.BootTime), time.Minute)
+	days := int(dur / (24 * time.Hour))
+	hours := int((dur % (24 * time.Hour)) / time.Hour)
+	mins := int((dur % time.Hour) / time.Minute)
+	secs := int((dur % time.Minute) / time.Second)
+	return fmt.Sprintf("Enabled for %d days %02d:%02d:%02d", days, hours, mins, secs)
 }
 
 func cmdRcctl(_ context.Context, p *shell.Proc) int {
+	known := []string{
+		"apache2", "cron", "geoserver", "kestra", "metabase", "ntpd",
+		"pflogd", "portal", "postgresql", "redis", "slaacd", "sshd", "syslogd",
+	}
 	if len(p.Args) >= 3 && p.Args[1] == "ls" {
-		p.Printf("apache2\ncron\ngeoserver\nkestra\nmetabase\nntpd\npflogd\nportal\npostgresql\nredis\nslaacd\nsshd\nsyslogd\n")
+		for _, s := range known {
+			p.Printf("%s\n", s)
+		}
 		return 0
 	}
-	if len(p.Args) >= 3 && p.Args[1] == "check" {
-		p.Printf("%s(ok)\n", p.Args[2])
-		return 0
+	if len(p.Args) >= 3 {
+		action, svc := p.Args[1], p.Args[2]
+		if !slices.Contains(known, svc) {
+			p.Errorf("rcctl: service %s does not exist", svc)
+			return 1
+		}
+		switch action {
+		case "check":
+			p.Printf("%s(ok)\n", svc)
+			return 0
+		case "start", "stop", "restart", "reload", "enable", "disable":
+			if p.Sh.FS.User != "root" {
+				p.Errorf("rcctl: %s: need root privileges", action)
+				return 1
+			}
+			p.Printf("%s(ok)\n", svc)
+			return 0
+		}
 	}
 	p.Printf("sshd_flags=\nntpd_flags=\n")
 	return 0
 }
 
 func cmdPkgInfo(_ context.Context, p *shell.Proc) int {
-	p.Printf("apache-httpd-%s apache HTTP server\n", apacheVersion)
-	p.Printf("bash-5.2.37         GNU Bourne Again Shell\n")
-	p.Printf("curl-8.15.0         transfer files with URL syntax\n")
-	p.Printf("jdk-17.0.13.11.1v0  OpenJDK Software Development Kit v17\n")
-	p.Printf("jdk-21.0.8.9.1v0    OpenJDK Software Development Kit v21\n")
-	p.Printf("node-%s       JavaScript runtime built on Chrome's V8 JavaScript engine\n", strings.TrimPrefix(nodeVersion, "v"))
-	p.Printf("postgresql-client-17.6 PostgreSQL RDBMS (client)\n")
-	p.Printf("postgresql-server-17.6 PostgreSQL RDBMS (server)\n")
-	p.Printf("redis-7.2.7         persistent key-value database\n")
-	p.Printf("quirks-7.82         exceptions to pkg_add rules\n")
-	p.Printf("wget-1.25.0         retrieve files from the web via HTTP, HTTPS and FTP\n")
+	pkgs := []string{
+		fmt.Sprintf("apache-httpd-%s apache HTTP server", apacheVersion),
+		"bash-5.2.37         GNU Bourne Again Shell",
+		"curl-8.15.0         transfer files with URL syntax",
+		"jdk-17.0.13.11.1v0  OpenJDK Software Development Kit v17",
+		"jdk-21.0.8.9.1v0    OpenJDK Software Development Kit v21",
+		fmt.Sprintf("node-%s       JavaScript runtime built on Chrome's V8 JavaScript engine", strings.TrimPrefix(nodeVersion, "v")),
+		"postgresql-client-17.6 PostgreSQL RDBMS (client)",
+		"postgresql-server-17.6 PostgreSQL RDBMS (server)",
+		"redis-7.2.7         persistent key-value database",
+		"quirks-7.82         exceptions to pkg_add rules",
+		"wget-1.25.0         retrieve files from the web via HTTP, HTTPS and FTP",
+	}
+	var filters []string
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			filters = append(filters, a)
+		}
+	}
+	if len(filters) > 0 {
+		matched := false
+		for _, f := range filters {
+			fl := strings.ToLower(f)
+			for _, line := range pkgs {
+				name, _, _ := strings.Cut(line, " ")
+				if strings.HasPrefix(strings.ToLower(name), fl) {
+					p.Printf("%s\n", line)
+					matched = true
+				}
+			}
+		}
+		if !matched {
+			p.Errorf("pkg_info: can't find package '%s'", filters[0])
+			return 1
+		}
+		return 0
+	}
+	for _, line := range pkgs {
+		p.Printf("%s\n", line)
+	}
 	return 0
 }
 
@@ -726,14 +816,11 @@ func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 
 func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 	return shell.RunID(p, func(name string) shell.IDInfo {
-		u, _ := e.LookupPersonaUser(name)
-		info := shell.IDInfo{User: u.Name, Group: u.Group, UID: u.UID, GID: u.GID}
-		if u.Name == "ops" {
-			info.ExtraGroups = ", 0(wheel)"
-			info.ExtraGIDs = "0"
-			info.ExtraNames = "wheel"
+		if info, ok := shell.ResolveIDFromFS(p.Sh.FS, name); ok {
+			return info
 		}
-		return info
+		u, _ := e.LookupPersonaUser(name)
+		return shell.IDInfo{User: u.Name, Group: u.Group, UID: u.UID, GID: u.GID}
 	})
 }
 

@@ -391,3 +391,86 @@ func TestFreeBSDLoginBannerMOTDAndDynamicIdentity(t *testing.T) {
 		t.Errorf("InitialEnv(daemon)[SHELL] = %q, want /bin/sh", shEnv)
 	}
 }
+
+func TestFreeBSDConsistencyAuditFixes(t *testing.T) {
+	e, err := New(nil, Config{Hostname: "beastie-01", IPv4: "10.81.3.14", Gateway: "10.81.3.1"})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "wheel"}
+
+	// 1. Seeded daemon binaries, BSD checksums, libexec helpers, and /etc/rc.d scripts exist.
+	for _, p := range []string{
+		"/sbin/init", "/sbin/umount", "/sbin/md5", "/sbin/sha256",
+		"/usr/sbin/syslogd", "/usr/sbin/ntpd", "/usr/sbin/nologin",
+		"/usr/libexec/sftp-server", "/usr/libexec/atrun",
+		"/etc/rc.d/sshd", "/etc/rc.d/pf", "/etc/rc.d/cron",
+	} {
+		if _, err := fsys.Stat(p); err != nil {
+			t.Errorf("expected %s to exist: %v", p, err)
+		}
+	}
+
+	// 2. Custom IPv4 reflected in ifconfig, route, netstat -i; interface filter & -l work.
+	if out, _, code := runShell(t, e, "root", "ifconfig igb0"); code != 0 || !strings.Contains(out, "broadcast 10.81.3.255") || strings.Contains(out, "lo0:") {
+		t.Errorf("ifconfig igb0 => code=%d out=%q", code, out)
+	}
+	if out, _, code := runShell(t, e, "root", "ifconfig -l"); code != 0 || out != "igb0 lo0 pflog0\n" {
+		t.Errorf("ifconfig -l => code=%d out=%q", code, out)
+	}
+	if _, errOut, code := runShell(t, e, "root", "ifconfig eth0"); code == 0 || !strings.Contains(errOut, "does not exist") {
+		t.Errorf("ifconfig eth0 => code=%d err=%q", code, errOut)
+	}
+	if out, _, code := runShell(t, e, "root", "route -n show"); code != 0 || !strings.Contains(out, "10.81.3.0/24") {
+		t.Errorf("route -n show => code=%d out=%q", code, out)
+	}
+	if out, _, code := runShell(t, e, "root", "netstat -i"); code != 0 || !strings.Contains(out, "10.81.3.0/24") || !strings.Contains(out, "Ipkts") {
+		t.Errorf("netstat -i => code=%d out=%q", code, out)
+	}
+
+	// 3. sockstat -4l hides connected sockets; sockstat -4c hides listening sockets.
+	if out, _, code := runShell(t, e, "root", "sockstat -4l"); code != 0 || strings.Contains(out, ":52418") || !strings.Contains(out, "*:22") {
+		t.Errorf("sockstat -4l => code=%d out=%q", code, out)
+	}
+	if out, _, code := runShell(t, e, "root", "sockstat -4c"); code != 0 || !strings.Contains(out, ":52418") || strings.Contains(out, "*:22") {
+		t.Errorf("sockstat -4c => code=%d out=%q", code, out)
+	}
+
+	// 4. service uses real PIDs, rejects unknown services, and supports -l & pf status.
+	if out, _, code := runShell(t, e, "root", "service syslogd status"); code != 0 || !strings.Contains(out, "pid 512.") {
+		t.Errorf("service syslogd status => code=%d out=%q", code, out)
+	}
+	if out, _, code := runShell(t, e, "root", "service pf status"); code != 0 || !strings.Contains(out, "Status: Enabled") {
+		t.Errorf("service pf status => code=%d out=%q", code, out)
+	}
+	if out, _, code := runShell(t, e, "root", "service -l"); code != 0 || !strings.Contains(out, "sshd") || !strings.Contains(out, "pf") {
+		t.Errorf("service -l => code=%d out=%q", code, out)
+	}
+	if _, errOut, code := runShell(t, e, "root", "service nosuch status"); code == 0 || !strings.Contains(errOut, "does not exist") {
+		t.Errorf("service nosuch status => code=%d err=%q", code, errOut)
+	}
+
+	// 5. pkg -v and pkg info <pkg> filtering.
+	if out, _, code := runShell(t, e, "root", "pkg -v"); code != 0 || out != "2.1.2\n" {
+		t.Errorf("pkg -v => code=%d out=%q", code, out)
+	}
+	if out, _, code := runShell(t, e, "root", "pkg info bash"); code != 0 || !strings.Contains(out, "bash-5.2.37") || strings.Contains(out, "wget") {
+		t.Errorf("pkg info bash => code=%d out=%q", code, out)
+	}
+	if _, errOut, code := runShell(t, e, "root", "pkg info nosuchpkg"); code == 0 || !strings.Contains(errOut, "No package(s) matching") {
+		t.Errorf("pkg info nosuchpkg => code=%d err=%q", code, errOut)
+	}
+
+	// 6. id resolves supplementary groups from /etc/group.
+	if out, _, code := runShell(t, e, "root", "id ahansen"); code != 0 || !strings.Contains(out, "0(wheel)") || !strings.Contains(out, "20(staff)") {
+		t.Errorf("id ahansen => code=%d out=%q", code, out)
+	}
+
+	// 7. umount reports Device busy for mounted ZFS datasets and unknown file system otherwise.
+	if _, errOut, code := runShell(t, e, "root", "umount /data"); code == 0 || !strings.Contains(errOut, "Device busy") {
+		t.Errorf("umount /data => code=%d err=%q", code, errOut)
+	}
+	if _, errOut, code := runShell(t, e, "root", "umount /mnt"); code == 0 || !strings.Contains(errOut, "unknown file system") {
+		t.Errorf("umount /mnt => code=%d err=%q", code, errOut)
+	}
+}

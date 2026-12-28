@@ -242,3 +242,84 @@ func TestDragonFlyPkillAndKillSessionSSHD(t *testing.T) {
 		})
 	}
 }
+
+func TestDragonFlyConsistencyAuditFixes(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "wheel"}
+	var out, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/root", e.InitialEnv("root"))
+	sh.Cmds = e.Commands()
+	sh.Stdout, sh.Stderr = &out, &errBuf
+	run := func(cmd string) (string, string, int) {
+		out.Reset()
+		errBuf.Reset()
+		rc := sh.RunCommand(t.Context(), cmd)
+		return out.String(), errBuf.String(), rc
+	}
+
+	// 1. Seeded paths referenced by fstab, passwd, sshd_config, crontab, ps, and service -e.
+	for _, p := range []string{
+		"/proc", "/var/empty", "/dev/ttyv1", "/sbin/nologin",
+		"/usr/libexec/sftp-server", "/usr/libexec/atrun",
+		"/etc/rc.d/sshd", "/etc/rc.d/pf", "/etc/rc.d/cron",
+	} {
+		if _, err := fsys.Stat(p); err != nil {
+			t.Errorf("expected %s to exist: %v", p, err)
+		}
+	}
+
+	// 2. ifconfig filters interfaces and rejects unknown ones.
+	if got, _, rc := run("ifconfig igb0"); rc != 0 || !strings.Contains(got, "igb0:") || strings.Contains(got, "lo0:") {
+		t.Errorf("ifconfig igb0 = %q (rc=%d)", got, rc)
+	}
+	if _, errStr, rc := run("ifconfig eth0"); rc == 0 || !strings.Contains(errStr, "does not exist") {
+		t.Errorf("ifconfig eth0 => rc=%d err=%q", rc, errStr)
+	}
+
+	// 3. sockstat -4l hides connected sockets; sockstat -4c hides listening sockets.
+	if got, _, rc := run("sockstat -4l"); rc != 0 || strings.Contains(got, ":53122") || !strings.Contains(got, "*:22") {
+		t.Errorf("sockstat -4l = %q (rc=%d)", got, rc)
+	}
+	if got, _, rc := run("sockstat -4c"); rc != 0 || !strings.Contains(got, ":53122") || strings.Contains(got, "*:22") {
+		t.Errorf("sockstat -4c = %q (rc=%d)", got, rc)
+	}
+
+	// 4. netstat -i, service -l, service pf status, pkg info <pkg>, umount unknown.
+	if got, _, rc := run("netstat -i"); rc != 0 || !strings.Contains(got, "igb0") || !strings.Contains(got, "Ipkts") {
+		t.Errorf("netstat -i = %q (rc=%d)", got, rc)
+	}
+	if got, _, rc := run("service -l"); rc != 0 || !strings.Contains(got, "sshd") || !strings.Contains(got, "pf") {
+		t.Errorf("service -l = %q (rc=%d)", got, rc)
+	}
+	if got, _, rc := run("service pf status"); rc != 0 || !strings.Contains(got, "Status: Enabled") {
+		t.Errorf("service pf status = %q (rc=%d)", got, rc)
+	}
+	if got, _, rc := run("pkg info bash"); rc != 0 || !strings.Contains(got, "bash-5.2.21") || strings.Contains(got, "wget") {
+		t.Errorf("pkg info bash = %q (rc=%d)", got, rc)
+	}
+	if _, errStr, rc := run("pkg info nosuchpkg"); rc == 0 || !strings.Contains(errStr, "No package(s) matching") {
+		t.Errorf("pkg info nosuchpkg => rc=%d err=%q", rc, errStr)
+	}
+	if _, errStr, rc := run("umount /no/such/mount"); rc == 0 || !strings.Contains(errStr, "unknown file system") {
+		t.Errorf("umount /no/such/mount => rc=%d err=%q", rc, errStr)
+	}
+
+	// 5. id resolves supplementary groups from /etc/group and newly created users.
+	if got, _, rc := run("id ops"); rc != 0 || !strings.Contains(got, "0(wheel)") || !strings.Contains(got, "5(operator)") {
+		t.Errorf("id ops = %q (rc=%d)", got, rc)
+	}
+
+	// 6. ps shows -csh (csh) for dillon (whose /etc/passwd shell is /bin/csh).
+	dillonFS := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "dillon", Group: "dillon"}
+	dillonSh := shell.New(dillonFS, 1205, "/home/dillon", e.InitialEnv("dillon"))
+	dillonSh.Cmds = e.Commands()
+	dillonSh.Stdout, dillonSh.Stderr = &out, &errBuf
+	out.Reset()
+	errBuf.Reset()
+	if rc := dillonSh.RunCommand(t.Context(), "ps x"); rc != 0 || !strings.Contains(out.String(), " csh\n") {
+		t.Errorf("dillon ps x = %q (rc=%d), want csh", out.String(), rc)
+	}
+}

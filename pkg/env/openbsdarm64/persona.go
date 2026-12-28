@@ -19,7 +19,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, dir := range []string{
 		"/bin", "/dev", "/etc", "/etc/ssh", "/home", "/home/ops", "/home/ops/.ssh", "/home/mellis",
 		"/mnt", "/root", "/root/.ssh", "/sbin", "/tmp",
-		"/usr", "/usr/bin", "/usr/local", "/usr/local/bin", "/usr/local/sbin", "/usr/sbin", "/usr/share",
+		"/usr", "/usr/bin", "/usr/libexec", "/usr/local", "/usr/local/bin", "/usr/local/sbin", "/usr/sbin", "/usr/share",
 		"/var", "/var/cron", "/var/cron/tabs", "/var/empty", "/var/log", "/var/mail", "/var/run", "/var/tmp",
 	} {
 		mode := fs.FileMode(0o755)
@@ -74,6 +74,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		}
 	}
 	nodes["/dev/pci0"] = &vfs.Node{
+		Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o644,
+		Owner: "root",
+		Group: "wheel",
+		MTime: now,
+	}
+	nodes["/dev/usb0"] = &vfs.Node{
 		Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o644,
 		Owner: "root",
 		Group: "wheel",
@@ -144,11 +150,11 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	image := env.CommandImage{Header: header, Loader: "/usr/libexec/ld.so", NoteOS: "OpenBSD", Group: "wheel", Mode: 0o555}
 	binTools := []string{
 		"ksh", "sh", "cat", "chmod", "cp", "date", "dd", "df", "echo", "hostname",
-		"ln", "ls", "mkdir", "mv", "ps", "pwd", "rm", "rmdir", "sleep", "tar", "test", "[",
+		"ln", "ls", "md5", "mkdir", "mv", "ps", "pwd", "rm", "rmdir", "sha1", "sha256", "sha512", "sleep", "tar", "test", "[",
 	}
 	sbinTools := []string{
-		"bioctl", "disklabel", "dmesg", "fdisk", "halt", "ifconfig", "mount", "pfctl", "ping",
-		"reboot", "route", "shutdown", "swapctl", "sysctl",
+		"bioctl", "disklabel", "dmesg", "fdisk", "halt", "ifconfig", "init", "mount", "nologin", "pfctl", "pflogd", "ping",
+		"reboot", "route", "shutdown", "swapctl", "sysctl", "umount",
 	}
 	usrBinTools := []string{
 		"awk", "basename", "crontab", "cut", "dirname", "doas", "env", "false", "file", "find",
@@ -159,7 +165,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"uname", "uniq", "unzip", "uptime", "vmstat", "w", "wc", "which", "who", "whoami", "logname", "groups", "xargs", "arch",
 	}
 	usrSbinTools := []string{
-		"chown", "config", "cron", "pcidump", "pkg_add", "pkg_info", "rcctl", "sshd", "traceroute", "traceroute6", "usbdevs",
+		"chown", "config", "cron", "ntpd", "pcidump", "pkg_add", "pkg_info", "rcctl", "sshd", "syslogd", "traceroute", "traceroute6", "usbdevs",
 		"useradd", "adduser", "usermod", "userdel", "userinfo", "user",
 		"groupadd", "groupdel", "groupinfo", "group",
 	}
@@ -182,6 +188,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	installStubs("/usr/bin", usrBinTools)
 	installStubs("/usr/sbin", usrSbinTools)
 	installStubs("/usr/local/bin", usrLocalBin)
+	installStubs("/usr/libexec", []string{"sftp-server"})
+	if nodes["/bsd"] == nil {
+		bsd := image.Node("/bsd", now)
+		bsd.Mode = 0o600
+		nodes["/bsd"] = bsd
+	}
 	env.ResolveNumericOwners(nodes)
 }
 

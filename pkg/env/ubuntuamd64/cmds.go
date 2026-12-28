@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
@@ -81,6 +82,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.ID(e.LookupPersonaUser, ""), "/usr/bin/id")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
+	reg(cmdUmount, "/usr/bin/umount", "/bin/umount")
 
 	// GPU & ML stack.
 	reg(solaris11.NewNvidiaSMICommand(solaris11.GPUConfig{
@@ -367,6 +369,32 @@ func cmdMount(_ context.Context, p *shell.Proc) int {
 	return debianriscv.RunMount(p, ubuntuMounts())
 }
 
+func cmdUmount(_ context.Context, p *shell.Proc) int {
+	if p.Sh.FS.User != "root" {
+		p.Errorf("umount: must be superuser to unmount")
+		return 32
+	}
+	var target string
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			target = a
+			break
+		}
+	}
+	if target == "" {
+		p.Errorf("umount: bad usage")
+		return 1
+	}
+	for _, m := range ubuntuMounts() {
+		if target == m.Mountpoint || target == m.Device {
+			p.Errorf("umount: %s: target is busy.", target)
+			return 32
+		}
+	}
+	p.Errorf("umount: %s: not mounted.", target)
+	return 32
+}
+
 func cmdNvcc(_ context.Context, p *shell.Proc) int {
 	p.Printf("nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2024 NVIDIA Corporation\nCuda compilation tools, release 12.4, V12.4.131\n")
 	return 0
@@ -386,6 +414,64 @@ func (e *Env) cmdSystemctl(ctx context.Context, proc *shell.Proc) int {
 }
 
 func cmdApt(_ context.Context, p *shell.Proc) int {
+	var pos []string
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			pos = append(pos, a)
+		}
+	}
+	sub := ""
+	if len(pos) > 0 {
+		sub = pos[0]
+	}
+	// Read-only queries work for unprivileged users and read dpkg's status.
+	switch sub {
+	case "list":
+		p.Printf("Listing... Done\n")
+		for _, e := range dpkgEntries(p) {
+			base, _, _ := strings.Cut(e.name, ":")
+			p.Printf("%s/noble,now %s %s [installed]\n", base, e.version, e.arch)
+		}
+		return 0
+	case "show":
+		if len(pos) < 2 {
+			p.Errorf("E: No packages found")
+			return 100
+		}
+		found := false
+		for _, name := range pos[1:] {
+			for _, e := range dpkgEntries(p) {
+				if base, _, _ := strings.Cut(e.name, ":"); base == name {
+					p.Printf("Package: %s\nVersion: %s\nArchitecture: %s\nDescription: %s\n\n", base, e.version, e.arch, e.desc)
+					found = true
+				}
+			}
+		}
+		if !found {
+			p.Errorf("N: Unable to locate package %s", pos[1])
+			return 100
+		}
+		return 0
+	case "policy":
+		if len(pos) < 2 {
+			p.Printf("Package files:\n 100 /var/lib/dpkg/status\n     release a=now\n")
+			return 0
+		}
+		for _, name := range pos[1:] {
+			ver := "(none)"
+			for _, e := range dpkgEntries(p) {
+				if base, _, _ := strings.Cut(e.name, ":"); base == name {
+					ver = e.version
+					break
+				}
+			}
+			p.Printf("%s:\n  Installed: %s\n  Candidate: %s\n  Version table:\n", name, ver, ver)
+			if ver != "(none)" {
+				p.Printf(" *** %s 500\n        500 http://archive.ubuntu.com/ubuntu noble/main amd64 Packages\n        100 /var/lib/dpkg/status\n", ver)
+			}
+		}
+		return 0
+	}
 	if p.Sh.FS.User != "root" {
 		p.Errorf("E: Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)")
 		return 100
@@ -453,7 +539,7 @@ var pciDevices = []unixcmd.PCIDevice{
 
 var dmesgLines = []string{
 	"[    0.000000] " + kernelBuildLine,
-	"[    0.000000] DMI: Supermicro SYS-740GP-TNRT/X12DPG-QT6, BIOS 2.1 08/14/2024",
+	"[    0.000000] DMI: Supermicro SYS-740GP-TNRT/X12DPG-QT6, BIOS 3.4 08/14/2024",
 	"[    1.241008] nvme0: pci function 0000:02:00.0",
 	"[    1.258412] nvme1: pci function 0000:04:00.0",
 	"[    1.312044]  nvme0n1: p1 p2",

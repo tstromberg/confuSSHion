@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -57,10 +58,10 @@ type transcriptBlock struct {
 	Unresolved []*httpRequestCard // consecutive unresolved requests in the browser view
 }
 
-type webShellView struct {
+type webTranscriptView struct {
 	browserTheme
 	Location, Name, CVE string
-	PlainHTTP           bool
+	PlainHTTP, HasShell bool
 	Rows                []transcriptBlock
 }
 
@@ -87,31 +88,55 @@ func shellRows(blocks []transcriptBlock) []transcriptBlock {
 	return rows
 }
 
-// Use the first identified shell request for the window, skipping probes
-// that didn't produce commands. Keep ordinary HTTP sessions unframed.
-func webShell(sess *store.Session, blocks []transcriptBlock) *webShellView {
-	var first *httpRequestCard
-	for _, block := range blocks {
-		req := block.Request
-		if req == nil || block.Term == nil {
-			continue
-		}
-		if first == nil {
-			first = req
-		}
-		if req.Name != "" || req.CVE != "" {
-			first = req
-			break
-		}
-	}
-	if first == nil {
+// Prefer a known exploit when naming the window. An HTTP capture without
+// commands uses the same chrome with a read-only request and response view.
+func webTranscript(sess *store.Session, blocks []transcriptBlock) *webTranscriptView {
+	if !sess.IsHTTP() {
 		return nil
 	}
-	view := &webShellView{
+
+	var firstRequest, namedRequest, firstShell, namedShell *httpRequestCard
+	var separateCommands bool
+	for _, block := range blocks {
+		req := block.Request
+		if req == nil {
+			if block.Term != nil {
+				for _, line := range block.Term.Lines {
+					if line.Kind == "cmd" {
+						separateCommands = true
+					}
+				}
+			}
+			continue
+		}
+		named := req.Name != "" || req.CVE != ""
+		if firstRequest == nil {
+			firstRequest = req
+		}
+		if named && namedRequest == nil {
+			namedRequest = req
+		}
+		if block.Term != nil {
+			if firstShell == nil {
+				firstShell = req
+			}
+			if named && namedShell == nil {
+				namedShell = req
+			}
+		}
+	}
+	if firstRequest == nil || firstShell == nil && separateCommands {
+		return nil
+	}
+
+	location := cmp.Or(namedShell, firstShell, firstRequest)
+	title := cmp.Or(namedShell, firstShell, namedRequest, firstRequest)
+	view := &webTranscriptView{
 		browserTheme: webBrowserTheme(sess.Env, sess.OS),
-		Name:         first.Name,
-		CVE:          first.CVE,
+		Name:         title.Name,
+		CVE:          title.CVE,
 		Location:     "about:blank",
+		HasShell:     firstShell != nil,
 		Rows:         shellRows(blocks),
 	}
 	host := sanitizePublicHost(sess.Hostname)
@@ -127,8 +152,8 @@ func webShell(sess *store.Session, blocks []transcriptBlock) *webShellView {
 	}
 	view.PlainHTTP = scheme == "http"
 	view.Location = scheme + "://" + host + "/"
-	if strings.HasPrefix(first.Path, "/") {
-		view.Location = scheme + "://" + host + first.Path
+	if strings.HasPrefix(location.Path, "/") {
+		view.Location = scheme + "://" + host + location.Path
 	}
 	return view
 }
@@ -244,17 +269,8 @@ func summarizeHTTPEndpoint(sess *store.Session, ev *ingest.Event) (httpEndpoint,
 	if !ok {
 		return httpEndpoint{}, false
 	}
-	target, _, _ := strings.Cut(req.target, "?")
-	target, _, _ = strings.Cut(target, "#")
-	if !strings.HasPrefix(target, "/") && target != "*" {
-		u, err := url.Parse(target)
-		if err != nil || !u.IsAbs() || u.Host == "" {
-			target = "(path unavailable)"
-		} else if target = u.EscapedPath(); target == "" {
-			target = "/"
-		}
-	}
-	e := httpEndpoint{Method: req.method, Path: sanitizeOneLine(target, 0)}
+	target := publicRequestPath(req.target)
+	e := httpEndpoint{Method: req.method, Path: target}
 	_, handler, _ := strings.Cut(sess.AuthMethod, "/")
 	switch handler {
 	case "nextjs-action", "nextjs-rsc":
@@ -268,6 +284,8 @@ func summarizeHTTPEndpoint(sess *store.Session, ev *ingest.Event) (httpEndpoint,
 		e.CVE, e.Name = "CVE-2024-36401", "GeoServer expression injection"
 	case "movabletype-xmlrpc":
 		e.CVE, e.Name = "CVE-2021-20837", "Movable Type XML-RPC injection"
+	case "php-cgi-inject":
+		e.Name = "PHP CGI argument injection"
 	case "phpunit-eval-stdin":
 		e.CVE, e.Name = "CVE-2017-9841", "PHPUnit eval-stdin"
 	case "netlink-gpon-rce":
@@ -290,6 +308,81 @@ func summarizeHTTPEndpoint(sess *store.Session, ev *ingest.Event) (httpEndpoint,
 	return e, true
 }
 
+// publicRequestPath drops query strings, fragments, and authorities from the
+// rendered address. Request targets can contain credentials or captured input.
+func publicRequestPath(target string) string {
+	target, _, _ = strings.Cut(target, "?")
+	target, _, _ = strings.Cut(target, "#")
+	if !strings.HasPrefix(target, "/") && target != "*" {
+		u, err := url.Parse(target)
+		if err != nil || !u.IsAbs() || u.Host == "" {
+			return "(path unavailable)"
+		}
+		target = u.EscapedPath()
+		if target == "" {
+			target = "/"
+		}
+	}
+	return sanitizeOneLine(target, 0)
+}
+
+// legacyHTTPVisit reads older batches that stored a single printable summary.
+// Use only the method, path, status, and request time. Latency was not recorded
+// by this format and the rest of each line can contain captured request bodies.
+func legacyHTTPVisit(ev *ingest.Event, previousRequest *time.Time) []transcriptBlock {
+	if ev.Kind != "http" {
+		return nil
+	}
+	head, list, ok := strings.Cut(ev.Output, "\n\n")
+	if !ok {
+		return nil
+	}
+	before, after, ok := strings.Cut(head, " that ran nothing, ")
+	if !ok {
+		return nil
+	}
+	start, _, _ := strings.Cut(after, " to ")
+	day, _ := time.Parse(time.DateTime, start)
+	count, _, _ := strings.Cut(before, " ")
+	total, _ := strconv.Atoi(count)
+	var rows []transcriptBlock
+	var last time.Time
+	for line := range strings.SplitSeq(list, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 || !isHTTPMethod(fields[1]) {
+			continue
+		}
+		clock, err := time.Parse(time.TimeOnly, fields[0])
+		if err != nil {
+			continue
+		}
+		status, err := strconv.Atoi(fields[3])
+		if err != nil || status < 0 || status > 599 || status > 0 && status < 100 {
+			continue
+		}
+		card := &httpRequestCard{
+			httpEndpoint: httpEndpoint{Method: fields[1], Path: publicRequestPath(fields[2])},
+			Status:       status, Reply: httpReply{Reason: http.StatusText(status)},
+		}
+		if !day.IsZero() {
+			card.Time = time.Date(day.Year(), day.Month(), day.Day(), clock.Hour(), clock.Minute(), clock.Second(), 0, time.UTC)
+			if card.Time.Before(last) {
+				day = day.AddDate(0, 0, 1)
+				card.Time = card.Time.AddDate(0, 0, 1)
+			}
+			last = card.Time
+			card.Gap = requestGap(*previousRequest, card.Time)
+		}
+		*previousRequest = card.Time
+		rows = append(rows, transcriptBlock{Request: card})
+	}
+	if len(rows) > 0 && total > len(rows) {
+		rows = append(rows, transcriptBlock{Omitted: total - len(rows)})
+		*previousRequest = time.Time{}
+	}
+	return rows
+}
+
 func transcriptBlocks(sess *store.Session) []transcriptBlock {
 	events, labels := transcriptOrder(sess)
 	return transcriptBlocksForEvents(sess, events, labels)
@@ -301,11 +394,19 @@ func transcriptBlocksForEvents(sess *store.Session, events []ingest.Event, label
 	var previousRequest time.Time
 	for start := 0; start < len(events); {
 		ev := &events[start]
+		if sess.IsHTTP() {
+			if visit := legacyHTTPVisit(ev, &previousRequest); len(visit) > 0 {
+				blocks = append(blocks, visit...)
+				start++
+				continue
+			}
+		}
 		endpoint, isRequest := summarizeHTTPEndpoint(sess, ev)
 		end := start + 1
 		for end < len(events) {
 			next := &events[end]
 			if _, isNextRequest := summarizeHTTPEndpoint(sess, next); isNextRequest ||
+				(next.Kind == "http" && strings.Contains(next.Output, " that ran nothing, ")) ||
 				(isRequest && next.LoginSID != "" && ev.LoginSID != next.LoginSID) {
 				break
 			}

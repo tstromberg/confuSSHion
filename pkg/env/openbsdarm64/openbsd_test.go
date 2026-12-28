@@ -398,3 +398,71 @@ func TestNslookup(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenBSDConsistencyAuditFixes(t *testing.T) {
+	boot := time.Now().UTC().Add(-(12*24*time.Hour + 3*time.Hour + 45*time.Minute))
+	e, err := New(nil, Config{Hostname: "puffy-arm64", IPv4: "10.91.7.12", Gateway: "10.91.7.1", BootTime: boot})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "wheel"}
+
+	// 1. Seeded kernel, device nodes, daemons, and BSD checksum binaries exist.
+	for _, p := range []string{
+		"/bsd", "/dev/usb0", "/sbin/init", "/sbin/nologin", "/sbin/pflogd", "/sbin/umount",
+		"/usr/sbin/syslogd", "/usr/sbin/ntpd", "/usr/libexec/sftp-server",
+		"/bin/md5", "/bin/sha256",
+	} {
+		if _, err := fsys.Stat(p); err != nil {
+			t.Errorf("expected %s to exist: %v", p, err)
+		}
+	}
+
+	// 2. Custom IPv4 reflected in ifconfig broadcast, route subnet, and netstat -i; unknown iface fails.
+	if out, _, code := runShell(t, e, "root", "ifconfig bse0"); code != 0 || !strings.Contains(out, "broadcast 10.91.7.255") || strings.Contains(out, "lo0:") {
+		t.Errorf("ifconfig bse0 => code=%d out=%q", code, out)
+	}
+	if _, errOut, code := runShell(t, e, "root", "ifconfig eth0"); code == 0 || !strings.Contains(errOut, "no such interface") {
+		t.Errorf("ifconfig eth0 => code=%d err=%q", code, errOut)
+	}
+	if out, _, code := runShell(t, e, "root", "route -n show"); code != 0 || !strings.Contains(out, "10.91.7/24") {
+		t.Errorf("route -n show => code=%d out=%q", code, out)
+	}
+	if out, _, code := runShell(t, e, "root", "netstat -i"); code != 0 || !strings.Contains(out, "10.91.7/24") || !strings.Contains(out, "Ipkts") {
+		t.Errorf("netstat -i => code=%d out=%q", code, out)
+	}
+
+	// 3. pfctl -si reflects dynamic BootTime.
+	if out, _, code := runShell(t, e, "root", "pfctl -si"); code != 0 || !strings.Contains(out, "Enabled for 12 days 03:45:") {
+		t.Errorf("pfctl -si => code=%d out=%q", code, out)
+	}
+
+	// 4. rcctl rejects unknown services and non-root mutating actions.
+	if _, errOut, code := runShell(t, e, "root", "rcctl check nosuch"); code == 0 || !strings.Contains(errOut, "does not exist") {
+		t.Errorf("rcctl check nosuch => code=%d err=%q", code, errOut)
+	}
+	if _, errOut, code := runShell(t, e, "ops", "rcctl restart sshd"); code == 0 || !strings.Contains(errOut, "need root privileges") {
+		t.Errorf("rcctl restart as ops => code=%d err=%q", code, errOut)
+	}
+
+	// 5. pkg_info filters by package name and rejects missing packages.
+	if out, _, code := runShell(t, e, "root", "pkg_info bash"); code != 0 || !strings.Contains(out, "bash-5.2.37") || strings.Contains(out, "wget") {
+		t.Errorf("pkg_info bash => code=%d out=%q", code, out)
+	}
+	if _, errOut, code := runShell(t, e, "root", "pkg_info nosuchpkg"); code == 0 || !strings.Contains(errOut, "can't find package") {
+		t.Errorf("pkg_info nosuchpkg => code=%d err=%q", code, errOut)
+	}
+
+	// 6. id resolves supplementary groups from /etc/group for mellis and ops.
+	if out, _, code := runShell(t, e, "root", "id mellis"); code != 0 || !strings.Contains(out, "0(wheel)") || !strings.Contains(out, "20(staff)") {
+		t.Errorf("id mellis => code=%d out=%q", code, out)
+	}
+
+	// 7. umount reports Device busy for mounted partitions and not currently mounted for others.
+	if _, errOut, code := runShell(t, e, "root", "umount /var"); code == 0 || !strings.Contains(errOut, "Device busy") {
+		t.Errorf("umount /var => code=%d err=%q", code, errOut)
+	}
+	if _, errOut, code := runShell(t, e, "root", "umount /mnt"); code == 0 || !strings.Contains(errOut, "not currently mounted") {
+		t.Errorf("umount /mnt => code=%d err=%q", code, errOut)
+	}
+}

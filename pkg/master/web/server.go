@@ -322,10 +322,10 @@ func templateFuncs(assetVer string) template.FuncMap {
 				return fmt.Sprintf("%d B", n)
 			}
 		},
-		"bar":       asciiBar,
-		"cleanTerm": sanitizeTerminal,
-		"webShell":  webShell,
-		"cleanLine": func(s string) string { return sanitizeOneLine(s, 140) },
+		"bar":           asciiBar,
+		"cleanTerm":     sanitizeTerminal,
+		"webTranscript": webTranscript,
+		"cleanLine":     func(s string) string { return sanitizeOneLine(s, 140) },
 		"shortHash": func(s string) string {
 			if len(s) > 12 {
 				return s[:12]

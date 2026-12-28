@@ -299,3 +299,81 @@ func TestHaikuDynamicUserAndProfile(t *testing.T) {
 		t.Errorf("crontab -l on Haiku => code=%d out=%q err=%q, want 127 command not found", code, out, errOut)
 	}
 }
+
+func TestHaikuConsistencyAuditFixes(t *testing.T) {
+	e, err := New(nil, Config{Hostname: "shredder", IPv4: "10.99.4.21", Gateway: "10.99.4.1"})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+
+	// 1. Custom IPv4/Gateway reflected in resolv.conf, ifconfig, route, and netstat.
+	if out, _, code := runShell(t, e, "cat /boot/system/settings/network/resolv.conf"); code != 0 || !strings.Contains(out, "nameserver 10.99.4.1") {
+		t.Errorf("resolv.conf = %q (code=%d)", out, code)
+	}
+	if out, _, code := runShell(t, e, "ifconfig /dev/net/ipro1000/0"); code != 0 || !strings.Contains(out, "Bcast: 10.99.4.255") || strings.Contains(out, "Local Loopback") {
+		t.Errorf("ifconfig /dev/net/ipro1000/0 = %q (code=%d)", out, code)
+	}
+	if _, errOut, code := runShell(t, e, "ifconfig eth0"); code == 0 || !strings.Contains(errOut, "Could not open interface") {
+		t.Errorf("ifconfig eth0 => code=%d err=%q", code, errOut)
+	}
+	if out, _, code := runShell(t, e, "route"); code != 0 || !strings.Contains(out, "10.99.4.0") || !strings.Contains(out, "10.99.4.1") {
+		t.Errorf("route = %q (code=%d)", out, code)
+	}
+	if out, _, code := runShell(t, e, "netstat"); code != 0 || !strings.Contains(out, "10.99.4.2:54112") {
+		t.Errorf("netstat = %q (code=%d)", out, code)
+	}
+
+	// 2. Haiku server binaries, Tracker/Deskbar, sftp-server, and USB device node exist on disk.
+	for _, p := range []string{
+		"/boot/system/servers/launch_daemon",
+		"/boot/system/servers/package_daemon",
+		"/boot/system/servers/app_server",
+		"/boot/system/servers/net_server",
+		"/boot/system/Tracker",
+		"/boot/system/Deskbar",
+		"/boot/system/lib/sftp-server",
+		"/dev/bus/usb/0/1",
+	} {
+		if _, errOut, code := runShell(t, e, "stat "+p); code != 0 {
+			t.Errorf("stat %s failed: code=%d err=%q", p, code, errOut)
+		}
+	}
+
+	// 3. nobody account in LookupPersonaUser matches /etc/passwd.
+	if u, ok := e.LookupPersonaUser("nobody"); !ok || u.UID != 65534 || u.GID != 65534 {
+		t.Errorf("LookupPersonaUser(nobody) = %+v (ok=%v)", u, ok)
+	}
+
+	// 4. pkgman list reflects running HaikuPorts services, and pkgman list-repos works.
+	out, _, code := runShell(t, e, "pkgman list")
+	if code != 0 {
+		t.Fatalf("pkgman list failed: code=%d", code)
+	}
+	for _, pkg := range []string{"openjdk17", "nodejs20", "apache", "postgresql15", "redis", "perl", "vim"} {
+		if !strings.Contains(out, pkg) {
+			t.Errorf("pkgman list missing %q:\n%s", pkg, out)
+		}
+	}
+	if out, _, code := runShell(t, e, "pkgman list-repos"); code != 0 || !strings.Contains(out, "HaikuPorts") {
+		t.Errorf("pkgman list-repos => code=%d out=%q", code, out)
+	}
+
+	// 5. ps includes launch_daemon; sysinfo lists all 4 CPUs and supports -mem/-cpu.
+	if out, _, code := runShell(t, e, "ps"); code != 0 || !strings.Contains(out, "launch_daemon") {
+		t.Errorf("ps missing launch_daemon: code=%d out=%q", code, out)
+	}
+	if out, _, code := runShell(t, e, "sysinfo -cpu"); code != 0 || !strings.Contains(out, "CPU #3:") || strings.Contains(out, "total memory") {
+		t.Errorf("sysinfo -cpu => code=%d out=%q", code, out)
+	}
+
+	// 6. listattr/catattr report file-type-accurate BEOS:TYPE and reject missing attributes.
+	if out, _, code := runShell(t, e, "catattr BEOS:TYPE /boot/system/bin/ls"); code != 0 || !strings.Contains(out, "application/x-vnd.be-elfexecutable") {
+		t.Errorf("catattr BEOS:TYPE ls => code=%d out=%q", code, out)
+	}
+	if out, _, code := runShell(t, e, "catattr BEOS:TYPE /boot/home"); code != 0 || !strings.Contains(out, "application/x-vnd.Be-directory") {
+		t.Errorf("catattr BEOS:TYPE /boot/home => code=%d out=%q", code, out)
+	}
+	if _, errOut, code := runShell(t, e, "catattr NO_SUCH_ATTR /boot/home/Desktop/Welcome.txt"); code == 0 || !strings.Contains(errOut, "not found") {
+		t.Errorf("catattr missing => code=%d err=%q", code, errOut)
+	}
+}
