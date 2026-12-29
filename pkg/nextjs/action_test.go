@@ -181,6 +181,11 @@ func TestActionRedirectRejectsUnsafeTargets(t *testing.T) {
 	if got := actionRedirect("NEXT_REDIRECT;replace;/login?a=x;y;307;"); got != "/login?a=x;y;replace" {
 		t.Errorf("redirect with semicolon = %q", got)
 	}
+	// Unencoded command output with spaces and pipes (e.g. React2ShellPoC `id`)
+	// must be percent-encoded like Next.js encodeURI rather than dropped to 500.
+	if got := actionRedirect("NEXT_REDIRECT;push;/login?a=uid=984(opsportal) gid=984(opsportal) | ok;307;"); got != "/login?a=uid=984(opsportal)%20gid=984(opsportal)%20%7C%20ok;push" {
+		t.Errorf("redirect with spaces = %q", got)
+	}
 }
 
 func TestActionUsesSimulatedOutputInErrorDigest(t *testing.T) {

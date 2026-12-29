@@ -293,3 +293,20 @@ func (b *redisBackend) IsDir(p string) bool {
 	_, err := b.h.ReadOverlayFile(b.ctx, b.remote, b.user, webapp.VFSPath(p))
 	return errors.Is(err, vfs.ErrIsDir)
 }
+
+func (b *redisBackend) UserExists(name string) bool {
+	if name == "" {
+		return false
+	}
+	data, err := b.h.ReadOverlayFile(b.ctx, b.remote, b.user, "/etc/passwd")
+	if err != nil {
+		return name == "root"
+	}
+	prefix := name + ":"
+	for line := range strings.Lines(string(data)) {
+		if strings.HasPrefix(line, prefix) {
+			return true
+		}
+	}
+	return false
+}

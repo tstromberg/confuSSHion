@@ -26,7 +26,7 @@ func (s sensitiveProbeSurface) handles(r *http.Request) bool {
 	switch {
 	case base == ".env" || strings.HasPrefix(base, ".env."):
 		return true
-	case strings.HasSuffix(p, "/.git/config") || base == ".git-credentials":
+	case strings.HasSuffix(p, "/.git/config") || strings.HasSuffix(p, "/.git/head") || base == ".git-credentials":
 		return true
 	case strings.HasSuffix(p, "/.aws/credentials") || strings.HasSuffix(p, "/.gcloud/application_default_credentials.json"):
 		return true
@@ -68,9 +68,14 @@ func (s sensitiveProbeSurface) respond(
 
 	token := func() string { return leak.Token(clientIP(r), leak.KindEnv, time.Now().UTC()) }
 	switch r.URL.Path {
-	case "/.git/config", "/.git-credentials":
-		return secretReply("text/plain; charset=utf-8", "[core]\n\trepositoryformatversion = 0\n[remote \"origin\"]\n"+
-			"\turl = https://deploy:"+token()+"@git.internal/ops/"+s.hostname+".git\n")
+	case "/.git/config":
+		return secretReply("text/plain; charset=utf-8", "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n[remote \"origin\"]\n"+
+			"\turl = https://deploy:"+token()+"@git.internal/ops/"+s.hostname+".git\n"+
+			"\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/main\n")
+	case "/.git/HEAD":
+		return secretReply("text/plain; charset=utf-8", "ref: refs/heads/main\n")
+	case "/.git-credentials":
+		return secretReply("text/plain; charset=utf-8", "https://deploy:"+token()+"@git.internal\n")
 	case "/.aws/credentials":
 		key := token()
 		return secretReply("text/plain; charset=utf-8", "[default]\naws_access_key_id = AKIA"+strings.ToUpper(key[:16])+"\n"+

@@ -172,13 +172,35 @@ func actionRedirect(raw string) string {
 		return ""
 	}
 	if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") ||
-		strings.ContainsAny(target, "\\") || strings.IndexFunc(target, func(r rune) bool { return r <= ' ' || r == 127 }) >= 0 {
+		strings.ContainsAny(target, "\\") || strings.IndexFunc(target, func(r rune) bool { return r < ' ' || r == 127 }) >= 0 {
 		return ""
 	}
-	if _, err := url.ParseRequestURI(target); err != nil {
+	encoded := encodeRedirectURI(target)
+	if _, err := url.ParseRequestURI(encoded); err != nil {
 		return ""
 	}
-	return target + ";" + kind
+	return encoded + ";" + kind
+}
+
+// encodeRedirectURI percent-encodes characters that Next.js's encodeURI
+// escapes in x-action-redirect headers (such as spaces from unencoded command
+// output) while leaving URI syntax and existing %XX escapes intact.
+func encodeRedirectURI(s string) string {
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := range len(s) {
+		c := s[i]
+		switch {
+		case c == ' ', c == '"', c == '<', c == '>', c == '`', c == '{', c == '}', c == '^', c == '|', c >= 0x80:
+			b.WriteByte('%')
+			b.WriteByte(hex[c>>4])
+			b.WriteByte(hex[c&0x0f])
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // runCalls runs the commands as node's account, as one command line so the

@@ -149,3 +149,31 @@ func TestLaravelTokenBypassProbe(t *testing.T) {
 		}
 	}
 }
+
+func TestGitCanaryFormatsAndConsistency(t *testing.T) {
+	surface := sensitiveProbeSurface{hostname: "sun-01"}
+
+	cfgReq := httptest.NewRequest(http.MethodGet, "/.git/config", http.NoBody)
+	cfgReq.RemoteAddr = "198.51.100.44:42000"
+	cfgResp := surface.respond(cfgReq, nil, nil, nil)
+	if cfgResp.Status != http.StatusOK || !strings.Contains(string(cfgResp.Body), "[core]") || !strings.Contains(string(cfgResp.Body), "sun-01.git") {
+		t.Fatalf("/.git/config = %d %q", cfgResp.Status, cfgResp.Body)
+	}
+
+	headReq := httptest.NewRequest(http.MethodGet, "/.git/HEAD", http.NoBody)
+	if !surface.handles(headReq) {
+		t.Fatal("/.git/HEAD not handled")
+	}
+	headResp := surface.respond(headReq, nil, nil, nil)
+	if headResp.Status != http.StatusOK || string(headResp.Body) != "ref: refs/heads/main\n" {
+		t.Fatalf("/.git/HEAD = %d %q", headResp.Status, headResp.Body)
+	}
+
+	credReq := httptest.NewRequest(http.MethodGet, "/.git-credentials", http.NoBody)
+	credReq.RemoteAddr = "198.51.100.44:42000"
+	credResp := surface.respond(credReq, nil, nil, nil)
+	if credResp.Status != http.StatusOK || strings.Contains(string(credResp.Body), "[core]") ||
+		!strings.HasPrefix(string(credResp.Body), "https://deploy:") || !strings.HasSuffix(string(credResp.Body), "@git.internal\n") {
+		t.Fatalf("/.git-credentials = %d %q", credResp.Status, credResp.Body)
+	}
+}

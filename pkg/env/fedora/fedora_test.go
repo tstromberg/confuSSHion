@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -626,5 +627,31 @@ func TestFedoraConsistencyAudit(t *testing.T) {
 	}
 	if code, stdout, _ := runCmd(nrSh, &nrOut, &nrErr, "dnf repolist"); code != 0 || !strings.Contains(stdout, "Fedora 42") {
 		t.Errorf("non-root dnf repolist => code=%d stdout=%q", code, stdout)
+	}
+}
+
+func TestIDServiceSELinuxContext(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "opsportal", Group: "opsportal"}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1205, "/home/opsportal", e.InitialEnv("opsportal"))
+	sh.Cmds = e.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+
+	fsys.SetMeta(env.MetaService, "ssh")
+	if code := sh.RunCommand(t.Context(), "id"); code != 0 || !strings.Contains(outBuf.String(), "context=unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023") {
+		t.Errorf("ssh id => code=%d out=%q", code, outBuf.String())
+	}
+
+	outBuf.Reset()
+	errBuf.Reset()
+	fsys.SetMeta(env.MetaService, "http")
+	fsys.SetMeta(env.MetaEntryApp, "nextjs")
+	if code := sh.RunCommand(t.Context(), "id"); code != 0 || !strings.Contains(outBuf.String(), "context=system_u:system_r:unconfined_service_t:s0") {
+		t.Errorf("http service id => code=%d out=%q", code, outBuf.String())
 	}
 }

@@ -339,9 +339,17 @@ func resolveHost(p *shell.Proc, h *Host) []string {
 // the full form, as an SELinux host appends " context=...".
 func ID(lookup func(name string) (env.User, bool), suffix string) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
+		s := suffix
+		if s == SELinuxContext {
+			app, _ := p.Sh.FS.Meta(env.MetaEntryApp)
+			svc, _ := p.Sh.FS.Meta(env.MetaService)
+			if app != "" || (svc != "" && svc != "ssh" && svc != "telnet") {
+				s = SELinuxServiceContext
+			}
+		}
 		return shell.RunID(p, func(name string) shell.IDInfo {
 			u, _ := lookup(name)
-			return shell.IDInfo{User: u.Name, Group: u.Group, UID: u.UID, GID: u.GID, Suffix: suffix}
+			return shell.IDInfo{User: u.Name, Group: u.Group, UID: u.UID, GID: u.GID, Suffix: s}
 		})
 	}
 }
@@ -349,6 +357,10 @@ func ID(lookup func(name string) (env.User, bool), suffix string) shell.Command 
 // SELinuxContext is the id(1) suffix of an unconfined user on a targeted
 // SELinux host such as RHEL or Fedora.
 const SELinuxContext = " context=unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023"
+
+// SELinuxServiceContext is the id(1) suffix of a systemd-launched daemon
+// process on a targeted SELinux host such as RHEL, Fedora, or openEuler.
+const SELinuxServiceContext = " context=system_u:system_r:unconfined_service_t:s0"
 
 // Power handles shutdown(8), reboot(8), halt(8), and poweroff(8): the
 // session ends as the connection would.

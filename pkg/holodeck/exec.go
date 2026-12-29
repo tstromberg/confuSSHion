@@ -361,6 +361,11 @@ func (h *Holodeck) runCmd(
 	if entryApp != "" {
 		fsys.SetMeta(env.MetaEntryApp, entryApp)
 	}
+	if !isShellSession(authMethod) {
+		if svc, _, ok := strings.Cut(authMethod, "/"); ok && svc != "" {
+			fsys.SetMeta(env.MetaService, svc)
+		}
+	}
 	h.bindSessionSampleHooks(ctx, fsys, sess)
 	h.setActiveCmd(sess.SID, cmd)
 	defer h.clearActiveCmd(sess.SID)

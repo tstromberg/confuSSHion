@@ -28,6 +28,7 @@ type testBackend struct {
 	files    map[string][]byte
 	sources  map[string]string
 	dirs     map[string]bool
+	users    map[string]bool
 	notes    []string
 	read     []string
 	upstream []string
@@ -39,6 +40,12 @@ func (b *testBackend) Note(cmd, reply string) {
 	b.locked(func() { b.notes = append(b.notes, cmd+" => "+reply) })
 }
 func (b *testBackend) IsDir(p string) bool { return b.dirs[p] }
+func (b *testBackend) UserExists(name string) bool {
+	if b.users != nil {
+		return b.users[name]
+	}
+	return name == "root" || name == "redis"
+}
 
 func (b *testBackend) locked(f func()) {
 	b.mu.Lock()
@@ -763,5 +770,41 @@ func TestRedis62HaikuInfo(t *testing.T) {
 		if kv[field] == "" {
 			t.Errorf("Redis 6.2 Haiku INFO missing %s", field)
 		}
+	}
+}
+
+func TestSystemCrontabSkipsUnknownUsers(t *testing.T) {
+	b, send := newTest(t)
+	b.dirs["/etc/cron.d"] = true
+	b.users = map[string]bool{"root": true}
+
+	send(resp("SET", "k1", "\n\n*/2 * * * * root echo ok\n\n"))
+	send(resp("SET", "k2", "\n\n@hourly python -c \"print(1)\"\n\n"))
+	send(resp("CONFIG", "SET", "dir", "/etc/cron.d"))
+	send(resp("CONFIG", "SET", "dbfilename", "zzh"))
+	if got := send(resp("SAVE")); got != "+OK" {
+		t.Fatalf("SAVE = %q", got)
+	}
+
+	if !slices.Equal(b.runs, []string{"redis cron job for root: echo ok"}) {
+		t.Errorf("system crontab runs = %q, want only valid root job", b.runs)
+	}
+}
+
+func TestCommandTableReplies(t *testing.T) {
+	_, send := newTest(t)
+
+	got := send(resp("COMMAND"))
+	if !strings.Contains(got, "config") || !strings.Contains(got, "set") {
+		t.Errorf("COMMAND reply missing core entries: %q", got[:min(len(got), 200)])
+	}
+
+	infoGot := send(resp("COMMAND", "INFO", "GET", "NOPE"))
+	if !strings.Contains(infoGot, "get") || !strings.Contains(infoGot, "readonly") {
+		t.Errorf("COMMAND INFO GET NOPE = %q", infoGot)
+	}
+
+	if cntGot := send(resp("COMMAND", "COUNT")); cntGot != ":"+strconv.Itoa(len(redisCmdTable)) {
+		t.Errorf("COMMAND COUNT = %q, want :%d", cntGot, len(redisCmdTable))
 	}
 }

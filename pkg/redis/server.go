@@ -43,6 +43,10 @@ type Backend interface {
 	// such as a replication master's redis://host:port, or "" for a SAVE.
 	WriteFile(p string, data []byte, source string) error
 	IsDir(p string) bool
+	// UserExists reports whether name is a local account on the host
+	// (e.g. in /etc/passwd), used to validate the user column in system
+	// crontabs such as /etc/crontab and /etc/cron.d/*.
+	UserExists(name string) bool
 	// Run runs cmd in the persona's shell as the server's code execution
 	// origin describes, such as a planted cron job or a module command, and
 	// returns its output.
@@ -687,10 +691,7 @@ func (c *conn) server(ctx context.Context, st *client, name string, argv []strin
 	case "client":
 		return c.clientCmd(argv), true
 	case "command":
-		if len(argv) > 0 && strings.EqualFold(argv[0], "count") {
-			return integer(204), true
-		}
-		return array(), true
+		return c.commandCmd(argv), true
 	case "time":
 		now := time.Now()
 		return array(bulk(strconv.FormatInt(now.Unix(), 10)), bulk(strconv.Itoa(now.Nanosecond()/1000))), true
@@ -949,8 +950,17 @@ func (c *conn) runCron(p string, vals []string) {
 		return
 	}
 	jobs := cronJobs(vals, user == "")
-	for _, job := range jobs[:min(maxCronCmds, len(jobs))] {
-		c.b.Run("redis cron job for "+cmp.Or(job.user, user), job.cmd)
+	ran := 0
+	for _, job := range jobs {
+		if ran >= maxCronCmds {
+			break
+		}
+		runUser := cmp.Or(job.user, user)
+		if user == "" && !c.b.UserExists(runUser) {
+			continue
+		}
+		c.b.Run("redis cron job for "+runUser, job.cmd)
+		ran++
 	}
 }
 
