@@ -65,6 +65,7 @@ Each persona runs only services it plausibly would. Injected commands land in th
 - **Credentials:** every password and public key tried, per IP
 - **Sessions:** commands and terminal output, stored in SQLite
 - **Malware:** files fetched or uploaded via scp, sftp, curl, and wget, deduplicated by SHA-256; optionally sent to Atomdrift for analysis
+- **Payload URLs:** live, hostile ones that qualify for [URLhaus](https://urlhaus.abuse.ch/) are logged when Atomdrift is enabled, but not submitted
 
 ## Evasion Resistance and Containment
 

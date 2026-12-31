@@ -74,6 +74,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/personality"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/ui"
+	"github.com/tstromberg/confuSSHion/pkg/urlhaus"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 	gossh "golang.org/x/crypto/ssh"
@@ -585,6 +586,9 @@ func buildUploader(
 	if err != nil {
 		return nil, err
 	}
+	// Logs the URLs that qualify for URLhaus; it submits nothing.
+	reporter := urlhaus.NewReporter(fetch.New(vfs.MaxBytes, 30*time.Second))
+	reporter.Start(ctx)
 	client := atomdrift.NewClient(*atomdriftURLFlag, token)
 	uploader := atomdrift.NewUploader(client, 256, 2, func(digest []byte, verdict *atomdrift.Verdict) {
 		if err := st.SetBlobVerdict(ctx, digest, verdict.RawJSON); err != nil {
@@ -593,6 +597,7 @@ func buildUploader(
 		if shipper != nil {
 			shipper.SendVerdictAsync(digest, verdict.RawJSON)
 		}
+		reporter.Enqueue(verdict.URL, digest, verdict.Severity)
 	})
 	uploader.Start(ctx)
 	go backfillPendingBlobs(ctx, st, uploader)
