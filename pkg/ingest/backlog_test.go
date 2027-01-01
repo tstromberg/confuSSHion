@@ -15,35 +15,55 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/store"
 )
 
-// fakeMaster accepts session uploads under the real master's size cap.
-// Sessions listed in refuse get that status instead.
+// fakeMaster accepts uploads under the real master's size cap. Sessions listed
+// in refuse get that status instead.
 type fakeMaster struct {
 	refuse   map[string]int
 	accepted map[string]SessionBundle
+	requests []int64 // local IDs, in arrival order
+	attempts int
 	tries    int
 }
 
 func (m *fakeMaster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/api/v1/ingest/session" {
-		w.WriteHeader(http.StatusAccepted)
-		return
-	}
-	m.tries++
 	gzr, err := gzip.NewReader(http.MaxBytesReader(w, r.Body, MaxPayloadBytes))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	var b SessionBundle
-	if err := json.NewDecoder(io.LimitReader(gzr, MaxPayloadBytes+1)).Decode(&b); err != nil {
+	dec := json.NewDecoder(io.LimitReader(gzr, MaxPayloadBytes+1))
+	switch r.URL.Path {
+	case "/api/v1/ingest/session":
+		m.tries++
+		var b SessionBundle
+		if err = dec.Decode(&b); err != nil {
+			break
+		}
+		if code := m.refuse[b.SID]; code != 0 {
+			http.Error(w, "refused", code)
+			return
+		}
+		m.accepted[b.SID] = b
+	case "/api/v1/ingest/requests":
+		var b RequestBatch
+		if err = dec.Decode(&b); err != nil {
+			break
+		}
+		for i := range b.Records {
+			m.requests = append(m.requests, b.Records[i].LocalID)
+		}
+	case "/api/v1/ingest/auth":
+		var b AuthBatch
+		if err = dec.Decode(&b); err != nil {
+			break
+		}
+		m.attempts += len(b.Attempts)
+	default:
+	}
+	if err != nil {
 		http.Error(w, "decode json: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if code := m.refuse[b.SID]; code != 0 {
-		http.Error(w, "refused", code)
-		return
-	}
-	m.accepted[b.SID] = b
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -254,5 +274,62 @@ func TestRepeatedSampleRefsCollapse(t *testing.T) {
 	}
 	if want := []string{"write", "read", "exec"}; !slices.Equal(ops, want) {
 		t.Errorf("uploaded sample ops %v, want %v", ops, want)
+	}
+}
+
+func appendRequests(ctx context.Context, t *testing.T, st *store.Store, n, bodyBytes int) {
+	t.Helper()
+	for range n {
+		if err := st.AppendRequestRecord(ctx, &store.RequestRecord{
+			Protocol: "http", RemoteAddr: "203.0.113.42:5", Method: "POST", Target: "/", Body: make([]byte, bodyBytes),
+		}); err != nil {
+			t.Fatalf("append request record: %v", err)
+		}
+	}
+}
+
+func TestBacklogsTakeTurns(t *testing.T) {
+	ctx := t.Context()
+	s, st, m := newBacklogShipper(t)
+	s.backlogSlice = time.Nanosecond // one batch of each kind per pass
+	const sessions, requests, attempts = 2*sessionBatchLimit + 1, 3*requestBatchLimit + 1, authBatchLimit + 1
+	saveSessions(ctx, t, st, sessions)
+	appendRequests(ctx, t, st, requests, 1)
+	for range attempts {
+		if err := st.RecordAuth(ctx, &store.AuthAttempt{RemoteIP: "203.0.113.42", User: "root", Method: "password"}); err != nil {
+			t.Fatalf("record auth: %v", err)
+		}
+	}
+
+	s.SyncOnce(ctx)
+	if len(m.accepted) != sessionBatchLimit || len(m.requests) != requestBatchLimit || m.attempts != authBatchLimit {
+		t.Errorf("first pass sent %d sessions, %d requests, %d attempts; want one batch of each",
+			len(m.accepted), len(m.requests), m.attempts)
+	}
+
+	// A pass that leaves work behind asks for another, and the last one does not.
+	passes := 1
+	for len(s.wake) > 0 {
+		<-s.wake
+		s.SyncOnce(ctx)
+		passes++
+		if passes > 10 {
+			t.Fatal("still asking for passes with nothing left to send")
+		}
+	}
+	if len(m.accepted) != sessions || len(m.requests) != requests || m.attempts != attempts {
+		t.Errorf("after %d passes sent %d sessions, %d requests, %d attempts; want %d, %d, %d",
+			passes, len(m.accepted), len(m.requests), m.attempts, sessions, requests, attempts)
+	}
+}
+
+func TestLargeRequestsAreSplitAcrossBatches(t *testing.T) {
+	ctx := t.Context()
+	s, st, m := newBacklogShipper(t)
+	const n = 7
+	appendRequests(ctx, t, st, n, 1<<20)
+	s.SyncOnce(ctx)
+	if len(m.requests) != n || !slices.IsSorted(m.requests) || len(slices.Compact(m.requests)) != n {
+		t.Errorf("master got request records %v, want each of %d once, in order", m.requests, n)
 	}
 }

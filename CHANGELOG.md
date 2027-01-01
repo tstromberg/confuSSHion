@@ -32,6 +32,7 @@ Breaking: `--history` and `--prompt` are gone, Gemini is gone, and the default p
 
 - A panicking session or SFTP handler no longer drags the entire honeypot down with it.
 - One oversized session no longer blocks every later upload to the master: bundles are trimmed from the middle to fit, and refused ones wait their turn.
+- A long upload backlog no longer silences a sensor: sessions, requests, logins and check-ins now take turns.
 - Deployment now works on Fedora and other SELinux hosts, with `doas` accepted alongside sudo.
 - SSH host keys now persist across restarts instead of changing and tipping off every returning client.
 

@@ -23,7 +23,12 @@ const (
 	sessionBatchLimit      = 32
 	requestBatchLimit      = 16
 	verdictQueueSize       = 128
-	authCursorKey          = "master_last_auth_id"
+
+	// defaultBacklogSlice is how long one pass spends on each kind of backlog
+	// before the others, and the checkin, get their turn.
+	defaultBacklogSlice = 15 * time.Second
+
+	authCursorKey = "master_last_auth_id"
 
 	// deferredRetryInterval is how long a session that could not be uploaded
 	// waits before the next try.
@@ -40,6 +45,9 @@ const (
 	sshRequestsBudget = 256 << 10
 	fallbacksBudget   = 256 << 10
 	unsupportedBudget = 128 << 10
+
+	// requestsBudget caps the encoded records in one request batch.
+	requestsBudget = 3 << 20
 
 	maxLoginCommandBytes = 64 << 10
 	maxSSHRequestBytes   = 4 << 10
@@ -63,6 +71,7 @@ type Shipper struct {
 	publicHost      string
 	interval        time.Duration
 	checkinInterval time.Duration
+	backlogSlice    time.Duration
 	metaGen         uint64
 	syncedGen       uint64
 	sshPort         int
@@ -87,6 +96,7 @@ func NewShipper(st *store.Store, client *Client, sensor, hostname, osName, arch 
 		arch:            arch,
 		interval:        defaultSyncInterval,
 		checkinInterval: defaultCheckinInterval,
+		backlogSlice:    defaultBacklogSlice,
 		metaGen:         1,
 	}
 }
@@ -210,7 +220,9 @@ func (s *Shipper) Close() {
 	s.wg.Wait()
 }
 
-// SyncOnce flushes pending verdicts, checkins, unsynced sessions, and auth batches once.
+// SyncOnce makes one pass over pending checkins, verdicts, sessions, request
+// records, and auth attempts. A backlog too long for one pass wakes the loop for
+// another.
 func (s *Shipper) SyncOnce(ctx context.Context) {
 	if s == nil || s.store == nil || s.client == nil {
 		return
@@ -299,6 +311,7 @@ func (s *Shipper) drainVerdicts(ctx context.Context) {
 // be built or that the master refuses is deferred, so that it never holds up
 // the sessions behind it; any other failure ends the pass.
 func (s *Shipper) syncSessions(ctx context.Context) {
+	start := time.Now()
 	for {
 		if ctx.Err() != nil {
 			return
@@ -341,10 +354,15 @@ func (s *Shipper) syncSessions(ctx context.Context) {
 		if len(sids) < limit {
 			return
 		}
+		if time.Since(start) >= s.backlogSlice {
+			s.Trigger()
+			return
+		}
 	}
 }
 
 func (s *Shipper) syncRequests(ctx context.Context) {
+	start := time.Now()
 	for {
 		if ctx.Err() != nil {
 			return
@@ -358,9 +376,10 @@ func (s *Shipper) syncRequests(ctx context.Context) {
 			return
 		}
 		batch := &RequestBatch{Sensor: s.sensor, Records: make([]RequestRecord, 0, len(records))}
+		size := 0
 		for i := range records {
 			local := records[i]
-			batch.Records = append(batch.Records, RequestRecord{
+			rec := RequestRecord{
 				LocalID: local.ID, TS: local.TS, Sensor: s.sensor, Protocol: local.Protocol,
 				Env: local.Env, Hostname: local.Hostname, OS: local.OS, Arch: local.Arch,
 				RemoteAddr: local.RemoteAddr, RemoteIP: local.RemoteIP, LocalAddr: local.LocalAddr,
@@ -370,19 +389,33 @@ func (s *Shipper) syncRequests(ctx context.Context) {
 				ResponseBytes: local.ResponseBytes, ResponseHeaders: local.ResponseHeaders,
 				ResponsePreview: local.ResponsePreview,
 				Disposition:     local.Disposition, SessionSID: local.SessionSID,
-			})
+			}
+			raw, err := json.Marshal(&rec)
+			if err != nil {
+				klog.Errorf("master shipper encode request record %d: %v", local.ID, err)
+				return
+			}
+			size += len(raw) + 1 // the separating comma
+			if size > requestsBudget && i > 0 {
+				break // the rest go in the next batch
+			}
+			batch.Records = append(batch.Records, rec)
 		}
 		if err := s.client.SendRequestBatch(ctx, batch); err != nil {
 			klog.Warningf("master upload request batch (%d records) failed: %v", len(batch.Records), err)
 			return
 		}
-		for i := range records {
+		for i := range batch.Records {
 			if err := s.store.MarkRequestRecordSynced(ctx, records[i].ID, time.Now().UTC()); err != nil {
 				klog.Errorf("master shipper mark request record %d synced: %v", records[i].ID, err)
 				return
 			}
 		}
-		if len(records) < requestBatchLimit {
+		if len(records) < requestBatchLimit && len(batch.Records) == len(records) {
+			return
+		}
+		if time.Since(start) >= s.backlogSlice {
+			s.Trigger()
 			return
 		}
 	}
@@ -402,6 +435,7 @@ func (s *Shipper) syncAuth(ctx context.Context) {
 		}
 	}
 
+	start := time.Now()
 	for {
 		if ctx.Err() != nil {
 			return
@@ -450,6 +484,10 @@ func (s *Shipper) syncAuth(ctx context.Context) {
 			return
 		}
 		if len(attempts) < authBatchLimit {
+			return
+		}
+		if time.Since(start) >= s.backlogSlice {
+			s.Trigger()
 			return
 		}
 	}
