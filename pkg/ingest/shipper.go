@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"iter"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -22,6 +24,25 @@ const (
 	requestBatchLimit      = 16
 	verdictQueueSize       = 128
 	authCursorKey          = "master_last_auth_id"
+
+	// deferredRetryInterval is how long a session that could not be uploaded
+	// waits before the next try.
+	deferredRetryInterval = time.Hour
+)
+
+// Encoded JSON budgets for the lists in a session bundle that would otherwise
+// exceed MaxPayloadBytes. They sum to 3.4 MiB, leaving room for the bundle's
+// scalar fields.
+const (
+	eventsBudget      = 2 << 20
+	samplesBudget     = 512 << 10
+	authBudget        = 256 << 10
+	sshRequestsBudget = 256 << 10
+	fallbacksBudget   = 256 << 10
+	unsupportedBudget = 128 << 10
+
+	maxLoginCommandBytes = 64 << 10
+	maxSSHRequestBytes   = 4 << 10
 )
 
 // Shipper durably syncs sessions, request records, raw auth attempts, live
@@ -33,6 +54,7 @@ type Shipper struct {
 	wake            chan struct{}
 	verdicts        chan VerdictUpdate
 	stop            chan struct{}
+	deferred        map[string]time.Time // last failed try by session ID; used only by syncSessions
 	sensor          string
 	envName         string
 	hostname        string
@@ -58,6 +80,7 @@ func NewShipper(st *store.Store, client *Client, sensor, hostname, osName, arch 
 		wake:            make(chan struct{}, 1),
 		verdicts:        make(chan VerdictUpdate, verdictQueueSize),
 		stop:            make(chan struct{}),
+		deferred:        make(map[string]time.Time),
 		sensor:          sensor,
 		hostname:        hostname,
 		osName:          osName,
@@ -272,37 +295,50 @@ func (s *Shipper) drainVerdicts(ctx context.Context) {
 	}
 }
 
+// syncSessions uploads completed sessions, oldest first. A session that cannot
+// be built or that the master refuses is deferred, so that it never holds up
+// the sessions behind it; any other failure ends the pass.
 func (s *Shipper) syncSessions(ctx context.Context) {
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-		sids, err := s.store.ListUnsyncedSessions(ctx, sessionBatchLimit)
+		// Deferred sessions stay unsynced and sort first, so look past them.
+		limit := sessionBatchLimit + len(s.deferred)
+		sids, err := s.store.ListUnsyncedSessions(ctx, limit)
 		if err != nil {
 			klog.Errorf("master shipper list unsynced sessions: %v", err)
-			return
-		}
-		if len(sids) == 0 {
 			return
 		}
 		for _, sid := range sids {
 			if ctx.Err() != nil {
 				return
 			}
+			if time.Since(s.deferred[sid]) < deferredRetryInterval {
+				continue
+			}
 			bundle, err := s.buildSessionBundle(ctx, sid)
 			if err != nil {
-				klog.Errorf("master shipper build bundle %s: %v", sid, err)
+				klog.Errorf("master shipper build bundle %s, deferred for %s: %v", sid, deferredRetryInterval, err)
+				s.deferred[sid] = time.Now()
 				continue
 			}
 			if err := s.client.SendSession(ctx, bundle); err != nil {
-				klog.Warningf("master upload session %s failed: %v", sid, err)
-				return
+				if !payloadRejected(err) {
+					klog.Warningf("master upload session %s failed: %v", sid, err)
+					return
+				}
+				klog.Errorf("master rejected session %s, deferred for %s: %v", sid, deferredRetryInterval, err)
+				s.deferred[sid] = time.Now()
+				continue
 			}
+			delete(s.deferred, sid)
 			if err := s.store.MarkSessionSynced(ctx, sid, time.Now().UTC()); err != nil {
 				klog.Errorf("master shipper mark synced %s: %v", sid, err)
+				return
 			}
 		}
-		if len(sids) < sessionBatchLimit {
+		if len(sids) < limit {
 			return
 		}
 	}
@@ -493,8 +529,16 @@ func (s *Shipper) buildSessionBundle(ctx context.Context, sid string) (*SessionB
 	}
 
 	if refs, refErr := s.store.ListSampleRefsBySession(ctx, sid); refErr == nil {
+		// A script that reads itself line by line records one ref per read.
+		type refKey struct{ sha256, op, path, command string }
+		seen := make(map[refKey]bool)
 		for i := range refs {
 			ref := refs[i]
+			key := refKey{string(ref.SHA256), ref.Op, ref.Path, ref.Command}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
 			var size int64
 			var verdict string
 			var hdr []byte
@@ -550,28 +594,111 @@ func (s *Shipper) buildSessionBundle(ctx context.Context, sid string) (*SessionB
 		}
 	}
 
+	if err := fitBundle(bundle); err != nil {
+		return nil, fmt.Errorf("fit session %s: %w", sid, err)
+	}
 	return bundle, nil
 }
 
+// fitBundle trims b to what the master accepts. A bundle already within
+// MaxPayloadBytes is left alone; otherwise each list loses its middle. The
+// opening moves identify a bot, and the last ones show what it came for.
+func fitBundle(b *SessionBundle) error {
+	raw, err := json.Marshal(b) //nolint:gosec // G117: attackers' passwords are evidence, and only the size is used here
+	if err != nil {
+		return fmt.Errorf("encode bundle: %w", err)
+	}
+	if len(raw) <= MaxPayloadBytes {
+		return nil
+	}
+	events, samples, auths, reqs := len(b.Events), len(b.Samples), len(b.AuthAttempts), len(b.SSHRequests)
+
+	b.LoginCommand = truncateUTF8(b.LoginCommand, maxLoginCommandBytes)
+	for i := range b.SSHRequests {
+		req := &b.SSHRequests[i]
+		req.Value = truncateUTF8(req.Value, maxSSHRequestBytes)
+		req.Payload = truncateUTF8(req.Payload, maxSSHRequestBytes)
+	}
+	if head, tail := headTail(b.Events, eventsBudget); len(head)+len(tail) < events {
+		// Mark the gap, or the transcript would read as if nothing were missing.
+		gap := Event{
+			TS:     b.Events[len(head)].TS,
+			Kind:   "omitted",
+			Output: fmt.Sprintf("[%d events omitted]\n", events-len(head)-len(tail)),
+		}
+		b.Events = slices.Concat(head, []Event{gap}, tail)
+	}
+	b.Samples = slices.Concat(headTail(b.Samples, samplesBudget))
+	b.AuthAttempts = slices.Concat(headTail(b.AuthAttempts, authBudget))
+	b.SSHRequests = slices.Concat(headTail(b.SSHRequests, sshRequestsBudget))
+	b.LLMFallbacks = slices.Concat(headTail(b.LLMFallbacks, fallbacksBudget))
+	b.Unsupported = slices.Concat(headTail(b.Unsupported, unsupportedBudget))
+
+	klog.Warningf("master session %s trimmed from %d bytes: kept %d/%d events, %d/%d samples, %d/%d auth attempts, %d/%d ssh requests",
+		b.SID, len(raw), len(b.Events), events, len(b.Samples), samples,
+		len(b.AuthAttempts), auths, len(b.SSHRequests), reqs)
+	return nil
+}
+
+// headTail returns the first and last items whose encoded elements together fit
+// in budget bytes. The head may use half of it, and the tail whatever is left.
+func headTail[T any](items []T, budget int) (head, tail []T) {
+	size := func(i int) int {
+		raw, err := json.Marshal(&items[i])
+		if err != nil {
+			return budget + 1
+		}
+		return len(raw) + 1 // the separating comma
+	}
+	lo, hi, used := 0, len(items), 0
+	for ; lo < hi; lo++ {
+		n := size(lo)
+		if used+n > budget/2 {
+			break
+		}
+		used += n
+	}
+	for ; hi > lo; hi-- {
+		n := size(hi - 1)
+		if used+n > budget {
+			break
+		}
+		used += n
+	}
+	return items[:lo], items[hi:]
+}
+
 // uploadedEvents reserves the shared output budget for captured requests and
-// exchanges before spending any of it on server replies. Event order is unchanged.
+// exchanges before spending any of it on server replies, and spends it from both
+// ends of the session inward. Event order is unchanged.
 func uploadedEvents(events []store.Event) []Event {
 	out := make([]Event, len(events))
-	remaining := MaxSessionOutputBytes
 	for i, ev := range events {
 		out[i] = Event{TS: ev.TS, Kind: ev.Kind, Input: truncateUTF8(ev.Input, MaxEventOutputBytes), ExitCode: ev.ExitCode}
-		if out[i].OutputEvidence() != OutputReply {
-			out[i].Output = truncateUTF8(ev.Output, min(MaxEventOutputBytes, remaining))
-			remaining -= len(out[i].Output)
-		}
 	}
-	for i, ev := range events {
-		if out[i].OutputEvidence() == OutputReply {
-			out[i].Output = truncateUTF8(ev.Output, min(MaxEventOutputBytes, remaining))
+	remaining := MaxSessionOutputBytes
+	for _, replies := range []bool{false, true} {
+		for i := range endsInward(len(events)) {
+			if (out[i].OutputEvidence() == OutputReply) != replies {
+				continue
+			}
+			out[i].Output = truncateUTF8(events[i].Output, min(MaxEventOutputBytes, remaining))
 			remaining -= len(out[i].Output)
 		}
 	}
 	return out
+}
+
+// endsInward yields every index below n, alternating from both ends: 0, n-1,
+// 1, n-2, and so on.
+func endsInward(n int) iter.Seq[int] {
+	return func(yield func(int) bool) {
+		for lo, hi := 0, n-1; lo <= hi; lo, hi = lo+1, hi-1 {
+			if !yield(lo) || (lo < hi && !yield(hi)) {
+				return
+			}
+		}
+	}
 }
 
 func truncateUTF8(src string, maxBytes int) string {

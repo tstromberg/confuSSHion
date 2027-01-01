@@ -287,6 +287,36 @@ type VerdictUpdate struct {
 	Verdict string `json:"verdict"`
 }
 
+// statusError reports a non-2xx reply from the master, or from a proxy in
+// front of it.
+type statusError struct {
+	endpoint string
+	status   string
+	body     string
+	code     int
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("post %s: %s: %s", e.endpoint, e.status, e.body)
+}
+
+// payloadRejected reports whether err is a refusal of this one payload, which
+// says nothing about whether the next payload would be accepted. A 403 counts:
+// the master never sends one, but a firewall in front of it does when a
+// payload's captured attack traffic matches a rule.
+func payloadRejected(err error) bool {
+	e, ok := errors.AsType[*statusError](err)
+	if !ok {
+		return false
+	}
+	switch e.code {
+	case http.StatusBadRequest, http.StatusForbidden, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		return true
+	default:
+		return false
+	}
+}
+
 // Client sends gzipped JSON payloads to a cmd/master ingest endpoint.
 type Client struct {
 	HTTP        *http.Client
@@ -390,7 +420,12 @@ func (c *Client) postOnce(ctx context.Context, endpoint string, gzBody []byte) (
 	}
 	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512)) //nolint:errcheck // diagnostic error snippet
 	retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
-	return retryable, fmt.Errorf("post %s: %s: %s", endpoint, resp.Status, strings.TrimSpace(string(msg)))
+	return retryable, &statusError{
+		endpoint: endpoint,
+		status:   resp.Status,
+		body:     strings.TrimSpace(string(msg)),
+		code:     resp.StatusCode,
+	}
 }
 
 func (c *Client) sleepBackoff(ctx context.Context, attempt int) error {
