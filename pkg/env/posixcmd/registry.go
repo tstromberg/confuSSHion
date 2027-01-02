@@ -157,6 +157,7 @@ func ApplyGNUCoreutils(portable map[string]shell.Command) {
 	portable["grep"] = CmdGNUGrep
 	portable["egrep"] = CmdGNUEgrepQuiet
 	portable["fgrep"] = CmdGNUFgrepQuiet
+	portable["sed"] = CmdGNUSed
 }
 
 // ApplyBSDCoreutils replaces Solaris-flavored file and text commands in
@@ -172,6 +173,7 @@ func ApplyBSDCoreutils(portable map[string]shell.Command) {
 	portable["grep"] = CmdBSDGrep
 	portable["egrep"] = CmdBSDEgrep
 	portable["fgrep"] = CmdBSDFgrep
+	portable["sed"] = CmdBSDSed
 }
 
 // ApplyBusyBoxCoreutils replaces Solaris-flavored file and text commands in
@@ -188,4 +190,5 @@ func ApplyBusyBoxCoreutils(portable map[string]shell.Command) {
 	portable["grep"] = CmdBusyBoxGrep
 	portable["egrep"] = CmdBusyBoxEgrep
 	portable["fgrep"] = CmdBusyBoxFgrep
+	portable["sed"] = CmdBusyBoxSed
 }

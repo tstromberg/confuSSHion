@@ -2,10 +2,12 @@ package posixcmd
 
 import (
 	"context"
-	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
 type sedOp struct {
@@ -19,6 +21,7 @@ type sedOp struct {
 	addrLast   bool // `$` address
 	hiLast     bool // `N,$` range
 	kind       byte // 's', 'd', 'p', 'q', 'y'
+	nth        int  // the first match that s replaces, from 1
 	global     bool
 	printAfter bool
 }
@@ -26,7 +29,20 @@ type sedOp struct {
 // cmdSed handles common sed scripts (s/// with escapes & backrefs, y///, d, p,
 // q, line/$/regex addresses, combined/long flags -n/-e/-i/-E/-r) natively and
 // delegates unfamiliar scripts to the LLM fallback.
-func cmdSed(ctx context.Context, proc *shell.Proc) int {
+func cmdSed(ctx context.Context, p *shell.Proc) int { return runSed(ctx, p, cmdFlavorSolaris) }
+
+// CmdGNUSed implements GNU sed.
+func CmdGNUSed(ctx context.Context, p *shell.Proc) int { return runSed(ctx, p, cmdFlavorGNU) }
+
+// CmdBSDSed implements the BSDs' sed, whose basic regular expressions have
+// no \+, \? and \|.
+func CmdBSDSed(ctx context.Context, p *shell.Proc) int { return runSed(ctx, p, cmdFlavorBSD) }
+
+// CmdBusyBoxSed implements BusyBox sed.
+func CmdBusyBoxSed(ctx context.Context, p *shell.Proc) int { return runSed(ctx, p, cmdFlavorBusyBox) }
+
+func runSed(ctx context.Context, proc *shell.Proc, flavor cmdFlavor) int {
+	syn := regexSyntax{sed: true, plain: flavor == cmdFlavorBSD || flavor == cmdFlavorSolaris, bsd: flavor == cmdFlavorBSD}
 	suppress := false
 	inPlace := false
 	var exprs []string
@@ -43,6 +59,7 @@ func cmdSed(ctx context.Context, proc *shell.Proc) int {
 			case arg == "--quiet" || arg == "--silent":
 				suppress = true
 			case arg == "--regexp-extended":
+				syn.extended = true
 			case arg == "--in-place" || strings.HasPrefix(arg, "--in-place="):
 				inPlace = true
 			case arg == "--expression" && i+1 < len(proc.Args):
@@ -62,6 +79,7 @@ func cmdSed(ctx context.Context, proc *shell.Proc) int {
 				case 'n':
 					suppress = true
 				case 'E', 'r':
+					syn.extended = true
 				case 'i':
 					inPlace = true
 					// Any remaining suffix on -i (e.g. -i.bak) is the backup extension.
@@ -94,8 +112,12 @@ func cmdSed(ctx context.Context, proc *shell.Proc) int {
 		proc.Errorf("sed: no script specified")
 		return 2
 	}
-	ops, ok := parseSedScripts(exprs)
-	if !ok {
+	ops, err := parseSedScripts(exprs, syn)
+	if err != nil {
+		if text := err.text(flavor); text != "" {
+			proc.Errorf("%s", text)
+			return 1
+		}
 		return proc.Delegate(ctx)
 	}
 	if len(files) == 0 {
@@ -122,80 +144,143 @@ func cmdSed(ctx context.Context, proc *shell.Proc) int {
 	return status
 }
 
-func parseSedScripts(exprs []string) ([]sedOp, bool) {
+// A sedError is why a script was not understood. Without a fault, it may
+// still be right.
+type sedError struct {
+	expr  string // the -e option it is in
+	index int    // of expr, from 1
+	end   int    // where the command it is in ends in expr
+	fault regexFault
+	regex string // the faulty one
+	blank bool   // it is empty, and there is none before it
+	gnu   string // what GNU sed says, if it is not about a regular expression
+	bsd   string // and the BSDs'
+}
+
+// text returns what the sed of flavor says of e, or "" if that is unknown.
+func (e *sedError) text(flavor cmdFlavor) string {
+	regex := e.fault != regexOK && e.fault != regexUnsupported
+	switch {
+	case flavor == cmdFlavorGNU && e.blank:
+		return fmt.Sprintf("sed: -e expression #%d, char 0: no previous regular expression", e.index)
+	case flavor == cmdFlavorBSD && e.blank:
+		return "sed: first RE may not be empty"
+	case flavor == cmdFlavorGNU && regex:
+		return fmt.Sprintf("sed: -e expression #%d, char %d: %v", e.index, e.end, e.fault.gnu())
+	case flavor == cmdFlavorGNU && e.gnu != "":
+		return fmt.Sprintf("sed: -e expression #%d, char %d: %s", e.index, e.end, e.gnu)
+	case flavor == cmdFlavorBSD && regex:
+		return fmt.Sprintf("sed: 1: \"%s\n\": RE error: %s", e.expr, e.fault.bsd())
+	case flavor == cmdFlavorBSD && e.bsd != "":
+		return fmt.Sprintf("sed: 1: \"%s\n\": %s", e.expr, e.bsd)
+	case flavor == cmdFlavorBusyBox && regex:
+		return fmt.Sprintf("sed: bad regex '%s': %s", e.regex, e.fault.gnu())
+	default:
+		return ""
+	}
+}
+
+func parseSedScripts(exprs []string, syn regexSyntax) ([]sedOp, *sedError) {
 	var ops []sedOp
-	for _, expr := range exprs {
-		for _, raw := range splitSedCommands(expr) {
-			raw = strings.TrimSpace(raw)
+	var last *regexp.Regexp // which an empty one stands for
+	for n, expr := range exprs {
+		for _, cmd := range splitSedCommands(expr) {
+			raw := strings.TrimSpace(cmd.text)
 			if raw == "" {
 				continue
 			}
-			op, ok := parseOneSedOp(raw)
-			if !ok {
-				return nil, false
+			op, err := parseOneSedOp(raw, syn, last)
+			if err != nil {
+				err.expr, err.index, err.end = expr, n+1, cmd.end
+				return nil, err
+			}
+			for _, re := range []*regexp.Regexp{op.addrRe, op.re} {
+				if re != nil {
+					last = re
+				}
 			}
 			ops = append(ops, op)
 		}
 	}
-	return ops, len(ops) > 0
+	if len(ops) == 0 {
+		return nil, &sedError{}
+	}
+	return ops, nil
+}
+
+// bracketEnd returns where the bracket expression at i of s ends, in which
+// delimiters are characters like others, or -1 if it does not.
+func bracketEnd(s string, i int) int {
+	i++
+	if i < len(s) && s[i] == '^' {
+		i++
+	}
+	for start := i; i < len(s); i++ {
+		if s[i] == ']' && i > start {
+			return i + 1
+		}
+		if s[i] == '[' && i+1 < len(s) && strings.IndexByte(".:=", s[i+1]) >= 0 {
+			n := strings.Index(s[i+2:], s[i+1:i+2]+"]")
+			if n < 0 {
+				return -1
+			}
+			i += n + 3
+		}
+	}
+	return -1
+}
+
+// A sedCommand is one of a script, and where it ends there.
+type sedCommand struct {
+	text string
+	end  int
 }
 
 // splitSedCommands splits a sed script on ';' or '\n' without splitting inside
 // s/pat/repl/ or y/src/dst/ or /addr/ delimiters.
-func splitSedCommands(expr string) []string {
-	var out []string
-	var cur strings.Builder
-	for i := 0; i < len(expr); i++ {
-		c := expr[i]
-		if c == ';' || c == '\n' {
-			out = append(out, cur.String())
-			cur.Reset()
-			continue
-		}
-		if c == '/' && strings.TrimSpace(cur.String()) == "" {
-			cur.WriteByte(c)
-			for i++; i < len(expr); i++ {
-				cur.WriteByte(expr[i])
-				if expr[i] == '\\' && i+1 < len(expr) {
-					i++
-					cur.WriteByte(expr[i])
-					continue
+func splitSedCommands(expr string) []sedCommand {
+	var out []sedCommand
+	start := 0
+	// skip returns where the text after i has had n more delimiters.
+	skip := func(i int, delim byte, n int, regex bool) int {
+		for i < len(expr) && n > 0 {
+			switch {
+			case expr[i] == '\\':
+				i++
+			case expr[i] == delim:
+				n--
+				regex = false
+			case expr[i] == '[' && regex:
+				end := bracketEnd(expr, i)
+				if end < 0 {
+					return len(expr)
 				}
-				if expr[i] == '/' {
-					break
-				}
+				i = end - 1
+			default:
 			}
-			continue
+			i++
 		}
-		if (c == 's' || c == 'y') && i+1 < len(expr) {
-			prev := strings.TrimSpace(cur.String())
-			if prev == "" || isSedAddrPrefix(prev) {
-				delim := expr[i+1]
-				cur.WriteByte(c)
-				cur.WriteByte(delim)
-				seps := 0
-				for i += 2; i < len(expr); i++ {
-					cur.WriteByte(expr[i])
-					if expr[i] == '\\' && i+1 < len(expr) {
-						i++
-						cur.WriteByte(expr[i])
-						continue
-					}
-					if expr[i] != delim {
-						continue
-					}
-					seps++
-					if seps == 2 {
-						break
-					}
-				}
-				continue
-			}
-		}
-		cur.WriteByte(c)
+		return min(i, len(expr))
 	}
-	if cur.Len() > 0 {
-		out = append(out, cur.String())
+	for i := 0; i < len(expr); {
+		c, prev := expr[i], strings.TrimSpace(expr[start:i])
+		switch {
+		case c == ';' || c == '\n':
+			out = append(out, sedCommand{expr[start:i], i})
+			i++
+			start = i
+		case c == '/' && prev == "":
+			i = skip(i+1, c, 1, true)
+		case c == '\\' && prev == "" && i+1 < len(expr):
+			i = skip(i+2, expr[i+1], 1, true)
+		case (c == 's' || c == 'y') && i+1 < len(expr) && (prev == "" || isSedAddrPrefix(prev)):
+			i = skip(i+2, expr[i+1], 2, c == 's')
+		default:
+			i++
+		}
+	}
+	if start < len(expr) {
+		out = append(out, sedCommand{expr[start:], len(expr)})
 	}
 	return out
 }
@@ -207,6 +292,9 @@ func isSedAddrPrefix(s string) bool {
 	if strings.HasPrefix(s, "/") && strings.HasSuffix(s, "/") {
 		return true
 	}
+	if len(s) > 2 && s[0] == '\\' && s[len(s)-1] == s[1] { // \,re,
+		return true
+	}
 	for i := range len(s) {
 		c := s[i]
 		if (c < '0' || c > '9') && c != ',' && c != '$' && c != ' ' {
@@ -216,31 +304,36 @@ func isSedAddrPrefix(s string) bool {
 	return true
 }
 
-func parseOneSedOp(raw string) (sedOp, bool) {
+// parseOneSedOp parses one command. last is the regular expression before it.
+func parseOneSedOp(raw string, syn regexSyntax, last *regexp.Regexp) (sedOp, *sedError) {
 	var op sedOp
+	compile := func(pat string, fold bool) (*regexp.Regexp, *sedError) {
+		if pat == "" {
+			if last == nil {
+				return nil, &sedError{blank: true}
+			}
+			return last, nil
+		}
+		re, fault := syn.compile(pat, fold)
+		if fault != regexOK {
+			return nil, &sedError{fault: fault, regex: pat}
+		}
+		return re, nil
+	}
 	rest := strings.TrimSpace(raw)
 	switch {
-	case strings.HasPrefix(rest, "/"):
-		end := -1
-		for i := 1; i < len(rest); i++ {
-			if rest[i] == '\\' && i+1 < len(rest) {
-				i++
-				continue
-			}
-			if rest[i] == '/' {
-				end = i
-				break
-			}
+	case rest[0] == '/', rest[0] == '\\' && len(rest) > 1:
+		rest = strings.TrimPrefix(rest, `\`)
+		pat, after, ok := cutSedPart(rest[1:], rest[0], true)
+		if !ok {
+			return op, &sedError{gnu: "unterminated address regex", bsd: "unterminated regular expression"}
 		}
-		if end < 0 {
-			return op, false
+		var err *sedError
+		if op.addrRe, err = compile(pat, false); err != nil {
+			return op, err
 		}
-		re, err := regexp.Compile(rest[1:end])
-		if err != nil {
-			return op, false
-		}
-		op.addrRe = re
-		rest = strings.TrimSpace(rest[end+1:])
+		last = op.addrRe
+		rest = strings.TrimSpace(after)
 	case strings.HasPrefix(rest, "$"):
 		op.addrLast = true
 		rest = strings.TrimSpace(rest[1:])
@@ -254,7 +347,7 @@ func parseOneSedOp(raw string) (sedOp, bool) {
 		loStr, hiStr, hasComma := strings.Cut(addr, ",")
 		lo, err := strconv.Atoi(loStr)
 		if err != nil {
-			return op, false
+			return op, &sedError{}
 		}
 		op.lineLo = lo
 		op.lineHi = lo
@@ -264,7 +357,7 @@ func parseOneSedOp(raw string) (sedOp, bool) {
 			} else {
 				hi, err := strconv.Atoi(hiStr)
 				if err != nil {
-					return op, false
+					return op, &sedError{}
 				}
 				op.lineHi = hi
 			}
@@ -274,74 +367,117 @@ func parseOneSedOp(raw string) (sedOp, bool) {
 	switch {
 	case rest == "d" || rest == "p" || rest == "q":
 		op.kind = rest[0]
-		return op, true
-	case len(rest) >= 4 && rest[0] == 's':
-		delim := rest[1]
-		parts, flags, ok := splitSedDelimited(rest[2:], delim)
-		pat, repl := parts[0], parts[1]
-		if !ok {
-			return op, false
+		return op, nil
+	case len(rest) >= 2 && rest[0] == 's':
+		pat, after, ok := cutSedPart(rest[2:], rest[1], true)
+		repl, flags, ok2 := cutSedPart(after, rest[1], false)
+		if !ok || !ok2 {
+			bsd := "unescaped newline inside substitute pattern"
+			if !ok && strings.Contains(rest, "[") {
+				bsd = "unbalanced brackets ([])"
+			}
+			return op, &sedError{gnu: "unterminated `s' command", bsd: bsd}
 		}
-		if strings.Contains(flags, "i") || strings.Contains(flags, "I") {
-			pat = "(?i)" + pat
+		op.nth = 1
+		fold, counted := false, false
+		for i := 0; i < len(flags); i++ {
+			switch c := flags[i]; {
+			case syn.bsd && (op.global || counted) && (c == 'g' || c >= '1' && c <= '9'):
+				return op, &sedError{bsd: "more than one number or 'g' in substitute flags"}
+			case c == 'g' && op.global:
+				return op, &sedError{gnu: "multiple `g' options to `s' command"}
+			case c == 'g':
+				op.global = true
+			case c == 'p':
+				op.printAfter = true
+			case c == 'i' || c == 'I':
+				fold = true
+			case c >= '1' && c <= '9':
+				end := i + 1
+				for end < len(flags) && flags[end] >= '0' && flags[end] <= '9' {
+					end++
+				}
+				n, err := strconv.Atoi(flags[i:end])
+				if err != nil {
+					return op, &sedError{}
+				}
+				op.nth, i, counted = n, end-1, true
+			case c == '0':
+				return op, &sedError{gnu: "number option to `s' command may not be zero", bsd: "bad flag in substitute command: '0'"}
+			case strings.IndexByte("wemM }#", c) >= 0:
+				return op, &sedError{}
+			default:
+				return op, &sedError{gnu: "unknown option to `s'", bsd: "bad flag in substitute command: '" + string(rune(c)) + "'"}
+			}
 		}
-		re, err := regexp.Compile(pat)
-		if err != nil {
-			return op, false
+		var err *sedError
+		if op.re, err = compile(pat, fold); err != nil {
+			return op, err
 		}
-		op.kind = 's'
-		op.re = re
-		op.repl = repl
-		op.global = strings.Contains(flags, "g")
-		op.printAfter = strings.Contains(flags, "p")
-		return op, true
+		for i := 0; i+1 < len(repl); i++ {
+			if repl[i] != '\\' {
+				continue
+			}
+			i++
+			c := repl[i]
+			if c >= '1' && c <= '9' && int(c-'0') > op.re.NumSubexp() {
+				return op, &sedError{gnu: "invalid reference \\" + string(rune(c)) + " on `s' command's RHS", bsd: "\\" + string(rune(c)) + " not defined in the RE"}
+			}
+			if !syn.plain && strings.IndexByte("ULEul", c) >= 0 {
+				return op, &sedError{} // GNU's change of case
+			}
+		}
+		op.kind, op.repl = 's', repl
+		return op, nil
 	case len(rest) >= 4 && rest[0] == 'y':
 		delim := rest[1]
-		parts, flags, ok := splitSedDelimited(rest[2:], delim)
-		src, dst := parts[0], parts[1]
-		if !ok || strings.TrimSpace(flags) != "" {
-			return op, false
+		src, after, ok := cutSedPart(rest[2:], delim, false)
+		dst, flags, ok2 := cutSedPart(after, delim, false)
+		if !ok || !ok2 || strings.TrimSpace(flags) != "" {
+			return op, &sedError{}
 		}
 		sr, dr := []rune(src), []rune(dst)
+		if strings.Contains(src+dst, `\`) {
+			return op, &sedError{}
+		}
 		if len(sr) != len(dr) {
-			return op, false
+			return op, &sedError{gnu: "strings for `y' command are different lengths", bsd: "transform strings are not the same length"}
 		}
 		op.kind = 'y'
 		op.ySrc = sr
 		op.yDst = dr
-		return op, true
+		return op, nil
 	default:
-		return op, false
+		return op, &sedError{}
 	}
 }
 
-// splitSedDelimited splits "PART1<d>PART2<d>FLAGS", as in s/re/repl/g,
-// unescaping \<d> within the parts.
-func splitSedDelimited(s string, delim byte) (parts [2]string, flags string, ok bool) {
-	var buf [2][]byte
-	partIdx := 0
+// cutSedPart cuts s at the first delim, as of s/re/repl/g, that is neither
+// escaped nor, in a regular expression, in brackets. It unescapes the others.
+func cutSedPart(s string, delim byte, regex bool) (part, rest string, ok bool) {
+	var out []byte
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '\\' && i+1 < len(s) {
-			next := s[i+1]
-			if next == delim {
-				buf[partIdx] = append(buf[partIdx], delim)
-			} else {
-				buf[partIdx] = append(buf[partIdx], '\\', next)
-			}
+		switch c := s[i]; {
+		case c == '\\' && i+1 < len(s):
 			i++
-			continue
-		}
-		if c == delim {
-			partIdx++
-			if partIdx == 2 {
-				return [2]string{string(buf[0]), string(buf[1])}, s[i+1:], true
+			if s[i] != delim {
+				out = append(out, c)
 			}
-			continue
+			out = append(out, s[i])
+		case c == delim:
+			return string(out), s[i+1:], true
+		case c == '[' && regex:
+			end := bracketEnd(s, i)
+			if end < 0 {
+				return "", "", false
+			}
+			out = append(out, s[i:end]...)
+			i = end - 1
+		default:
+			out = append(out, c)
 		}
-		buf[partIdx] = append(buf[partIdx], c)
 	}
-	return [2]string{}, "", false
+	return "", "", false
 }
 
 func expandSedRepl(repl, line string, match []int) string {
@@ -369,11 +505,10 @@ func expandSedRepl(repl, line string, match []int) string {
 				b.WriteByte('\t')
 				i++
 				continue
-			case next == '&' || next == '\\':
+			default:
 				b.WriteByte(next)
 				i++
 				continue
-			default:
 			}
 		}
 		b.WriteByte(repl[i])
@@ -381,23 +516,21 @@ func expandSedRepl(repl, line string, match []int) string {
 	return b.String()
 }
 
-func applySedSubst(re *regexp.Regexp, line, repl string, global bool) (string, bool) {
-	if !global {
-		m := re.FindStringSubmatchIndex(line)
-		if m == nil {
-			return line, false
-		}
-		return line[:m[0]] + expandSedRepl(repl, line, m) + line[m[1]:], true
+// applySedSubst replaces the nth match in line, and those after it if global.
+func applySedSubst(op *sedOp, line string) (string, bool) {
+	limit := op.nth
+	if op.global {
+		limit = -1
 	}
-	matches := re.FindAllStringSubmatchIndex(line, -1)
-	if len(matches) == 0 {
+	matches := op.re.FindAllStringSubmatchIndex(line, limit)
+	if len(matches) < op.nth {
 		return line, false
 	}
 	var out strings.Builder
 	last := 0
-	for _, m := range matches {
+	for _, m := range matches[op.nth-1:] {
 		out.WriteString(line[last:m[0]])
-		out.WriteString(expandSedRepl(repl, line, m))
+		out.WriteString(expandSedRepl(op.repl, line, m))
 		last = m[1]
 	}
 	out.WriteString(line[last:])
@@ -443,7 +576,7 @@ func runSedOps(input string, ops []sedOp, suppress bool) string {
 				}
 				line = b.String()
 			case 's':
-				next, changed := applySedSubst(op.re, line, op.repl, op.global)
+				next, changed := applySedSubst(op, line)
 				line = next
 				if changed && op.printAfter {
 					out.WriteString(line)

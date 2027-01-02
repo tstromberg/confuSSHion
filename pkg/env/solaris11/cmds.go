@@ -131,7 +131,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(p["uniq"], "/usr/bin/uniq", "/usr/gnu/bin/uniq")
 	reg(p["cut"], "/usr/bin/cut", "/usr/gnu/bin/cut")
 	reg(p["tr"], "/usr/bin/tr", "/usr/gnu/bin/tr")
-	reg(p["sed"], "/usr/bin/sed", "/usr/gnu/bin/sed", "/usr/xpg4/bin/sed")
+	reg(p["sed"], "/usr/bin/sed", "/usr/xpg4/bin/sed")
+	reg(posixcmd.CmdGNUSed, "/usr/gnu/bin/sed")
 	reg(p["awk"], "/usr/bin/awk", "/usr/bin/nawk", "/usr/gnu/bin/awk", "/usr/xpg4/bin/awk")
 
 	// System and Solaris recon commands.

@@ -219,6 +219,16 @@ func cmdTail(_ context.Context, proc *shell.Proc) int {
 	return status
 }
 
+// grepSyntax is how grep's patterns are written.
+type grepSyntax int
+
+const (
+	grepBasic grepSyntax = iota
+	grepExtended
+	grepFixed
+	grepPerl
+)
+
 type grepOpts struct {
 	ignoreCase bool
 	invert     bool
@@ -232,7 +242,9 @@ type grepOpts struct {
 	onlyMatch  bool
 	wordMatch  bool
 	lineMatch  bool
-	fixed      bool
+	syntax     grepSyntax
+	chosen     bool // an option gave the syntax
+	conflict   bool // and another gave a different one
 	recursive  bool
 	noMessages bool
 	maxCount   int
@@ -241,78 +253,78 @@ type grepOpts struct {
 }
 
 func cmdGrep(ctx context.Context, p *shell.Proc) int {
-	return runGrep(ctx, p, false, cmdFlavorSolaris)
+	return runGrep(ctx, p, grepBasic, cmdFlavorSolaris)
 }
 
 func cmdEgrep(ctx context.Context, p *shell.Proc) int {
-	return runGrep(ctx, p, false, cmdFlavorSolaris)
+	return runGrep(ctx, p, grepExtended, cmdFlavorSolaris)
 }
 
 func cmdFgrep(ctx context.Context, p *shell.Proc) int {
-	return runGrep(ctx, p, true, cmdFlavorSolaris)
+	return runGrep(ctx, p, grepFixed, cmdFlavorSolaris)
 }
 
 // CmdGNUGrep implements GNU grep(1) with Linux error wording ("grep: <file>: <err>").
 func CmdGNUGrep(ctx context.Context, p *shell.Proc) int {
-	return runGrep(ctx, p, false, cmdFlavorGNU)
+	return runGrep(ctx, p, grepBasic, cmdFlavorGNU)
 }
 
 // CmdGNUEgrepQuiet implements GNU grep < 3.8 egrep (no obsolescence warning).
 func CmdGNUEgrepQuiet(ctx context.Context, p *shell.Proc) int {
-	return runGrep(ctx, p, false, cmdFlavorGNU)
+	return runGrep(ctx, p, grepExtended, cmdFlavorGNU)
 }
 
 // CmdGNUFgrepQuiet implements GNU grep < 3.8 fgrep (no obsolescence warning).
 func CmdGNUFgrepQuiet(ctx context.Context, p *shell.Proc) int {
-	return runGrep(ctx, p, true, cmdFlavorGNU)
+	return runGrep(ctx, p, grepFixed, cmdFlavorGNU)
 }
 
 // CmdGNUEgrep implements GNU grep >= 3.8's egrep wrapper, which warns to stderr
 // that egrep is obsolescent before delegating to grep -E.
 func CmdGNUEgrep(ctx context.Context, p *shell.Proc) int {
 	p.Errorf("egrep: warning: egrep is obsolescent; using grep -E")
-	return runGrep(ctx, p, false, cmdFlavorGNU)
+	return runGrep(ctx, p, grepExtended, cmdFlavorGNU)
 }
 
 // CmdGNUFgrep implements GNU grep >= 3.8's fgrep wrapper, which warns to stderr
 // that fgrep is obsolescent before delegating to grep -F.
 func CmdGNUFgrep(ctx context.Context, p *shell.Proc) int {
 	p.Errorf("fgrep: warning: fgrep is obsolescent; using grep -F")
-	return runGrep(ctx, p, true, cmdFlavorGNU)
+	return runGrep(ctx, p, grepFixed, cmdFlavorGNU)
 }
 
 // CmdBSDGrep implements BSD grep(1) with BSD error wording.
 func CmdBSDGrep(ctx context.Context, p *shell.Proc) int {
-	return runGrep(ctx, p, false, cmdFlavorBSD)
+	return runGrep(ctx, p, grepBasic, cmdFlavorBSD)
 }
 
 // CmdBSDEgrep implements BSD egrep(1) with BSD error wording.
 func CmdBSDEgrep(ctx context.Context, p *shell.Proc) int {
-	return runGrep(ctx, p, false, cmdFlavorBSD)
+	return runGrep(ctx, p, grepExtended, cmdFlavorBSD)
 }
 
 // CmdBSDFgrep implements BSD fgrep(1) with BSD error wording.
 func CmdBSDFgrep(ctx context.Context, p *shell.Proc) int {
-	return runGrep(ctx, p, true, cmdFlavorBSD)
+	return runGrep(ctx, p, grepFixed, cmdFlavorBSD)
 }
 
 // CmdBusyBoxGrep implements BusyBox grep with BusyBox error wording.
 func CmdBusyBoxGrep(ctx context.Context, p *shell.Proc) int {
-	return runGrep(ctx, p, false, cmdFlavorBusyBox)
+	return runGrep(ctx, p, grepBasic, cmdFlavorBusyBox)
 }
 
 // CmdBusyBoxEgrep implements BusyBox egrep with BusyBox error wording.
 func CmdBusyBoxEgrep(ctx context.Context, p *shell.Proc) int {
-	return runGrep(ctx, p, false, cmdFlavorBusyBox)
+	return runGrep(ctx, p, grepExtended, cmdFlavorBusyBox)
 }
 
 // CmdBusyBoxFgrep implements BusyBox fgrep with BusyBox error wording.
 func CmdBusyBoxFgrep(ctx context.Context, p *shell.Proc) int {
-	return runGrep(ctx, p, true, cmdFlavorBusyBox)
+	return runGrep(ctx, p, grepFixed, cmdFlavorBusyBox)
 }
 
-func runGrep(_ context.Context, proc *shell.Proc, fixedDefault bool, flavor cmdFlavor) int {
-	opts, patterns, files := parseGrepArgs(proc.Args[1:], fixedDefault)
+func runGrep(ctx context.Context, proc *shell.Proc, syntax grepSyntax, flavor cmdFlavor) int {
+	opts, patterns, files := parseGrepArgs(proc.Args[1:], syntax)
 	if len(patterns) == 0 {
 		switch flavor {
 		case cmdFlavorGNU:
@@ -324,9 +336,22 @@ func runGrep(_ context.Context, proc *shell.Proc, fixedDefault bool, flavor cmdF
 		}
 		return 2
 	}
-	re, err := compileGrepRegex(patterns, opts)
-	if err != nil {
-		proc.Errorf("grep: %v", err)
+	re, bad, fault := compileGrepRegex(patterns, opts, flavor)
+	switch {
+	case opts.conflict && flavor == cmdFlavorGNU:
+		proc.Errorf("grep: conflicting matchers specified")
+		return 2
+	case fault == regexOK:
+	case fault == regexUnsupported:
+		return proc.Delegate(ctx)
+	case flavor == cmdFlavorBSD:
+		proc.Errorf("grep: %s", fault.bsd())
+		return 2
+	case flavor == cmdFlavorBusyBox:
+		proc.Errorf("grep: bad regex '%s': %s", bad, fault.gnu())
+		return 2
+	default:
+		proc.Errorf("grep: %s", fault.gnu())
 		return 2
 	}
 
@@ -368,8 +393,8 @@ func runGrep(_ context.Context, proc *shell.Proc, fixedDefault bool, flavor cmdF
 	return 1
 }
 
-func parseGrepArgs(args []string, fixedDefault bool) (opts grepOpts, patterns, files []string) {
-	opts = grepOpts{fixed: fixedDefault, maxCount: -1}
+func parseGrepArgs(args []string, syntax grepSyntax) (opts grepOpts, patterns, files []string) {
+	opts = grepOpts{syntax: syntax, maxCount: -1}
 	endOpts := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -392,6 +417,12 @@ func parseGrepArgs(args []string, fixedDefault bool) (opts grepOpts, patterns, f
 		}
 	}
 	return opts, patterns, files
+}
+
+// setSyntax is for the options that say how the patterns are written.
+func (o *grepOpts) setSyntax(s grepSyntax) {
+	o.conflict = o.conflict || o.chosen && o.syntax != s
+	o.syntax, o.chosen = s, true
 }
 
 func parseGrepFlagCluster(flags string, args []string, idx int, opts *grepOpts, patterns *[]string) int {
@@ -424,9 +455,13 @@ func parseGrepFlagCluster(flags string, args []string, idx int, opts *grepOpts, 
 		case 'x':
 			opts.lineMatch = true
 		case 'F':
-			opts.fixed = true
-		case 'E', 'G':
-			opts.fixed = false
+			opts.setSyntax(grepFixed)
+		case 'E':
+			opts.setSyntax(grepExtended)
+		case 'G':
+			opts.setSyntax(grepBasic)
+		case 'P':
+			opts.setSyntax(grepPerl)
 		case 'r', 'R':
 			opts.recursive = true
 		case 'e':
@@ -508,9 +543,13 @@ func parseGrepLongFlag(arg string, args []string, idx int, opts *grepOpts, patte
 	case arg == "--line-regexp":
 		opts.lineMatch = true
 	case arg == "--fixed-strings":
-		opts.fixed = true
-	case arg == "--extended-regexp" || arg == "--basic-regexp":
-		opts.fixed = false
+		opts.setSyntax(grepFixed)
+	case arg == "--extended-regexp":
+		opts.setSyntax(grepExtended)
+	case arg == "--basic-regexp":
+		opts.setSyntax(grepBasic)
+	case arg == "--perl-regexp":
+		opts.setSyntax(grepPerl)
 	case arg == "--recursive":
 		opts.recursive = true
 	case strings.HasPrefix(arg, "--regexp="):
@@ -554,25 +593,43 @@ func setGrepContext(opts *grepOpts, flag byte, n int) {
 	}
 }
 
-func compileGrepRegex(patterns []string, opts grepOpts) (*regexp.Regexp, error) {
-	parts := make([]string, 0, len(patterns))
-	for _, pat := range patterns {
-		if opts.fixed {
-			pat = regexp.QuoteMeta(pat)
+// compileGrepRegex returns what matches any line of patterns, or the first
+// that is faulty.
+func compileGrepRegex(patterns []string, opts grepOpts, flavor cmdFlavor) (re *regexp.Regexp, bad string, fault regexFault) {
+	syn := regexSyntax{extended: opts.syntax == grepExtended, plain: flavor == cmdFlavorSolaris, bsd: flavor == cmdFlavorBSD}
+	var parts []string
+	for _, pat := range strings.Split(strings.Join(patterns, "\n"), "\n") {
+		expr := pat
+		switch opts.syntax {
+		case grepFixed:
+			expr = regexp.QuoteMeta(pat)
+		case grepPerl:
+		default:
+			if expr, fault = syn.translate(pat); fault != regexOK {
+				return nil, pat, fault
+			}
 		}
-		if opts.wordMatch {
-			pat = `\b(?:` + pat + `)\b`
-		}
-		if opts.lineMatch {
-			pat = `^(?:` + pat + `)$`
-		}
-		parts = append(parts, "(?:"+pat+")")
+		parts = append(parts, "(?:"+expr+")")
 	}
 	expr := strings.Join(parts, "|")
-	if opts.ignoreCase {
-		expr = "(?i)" + expr
+	switch {
+	case opts.lineMatch:
+		expr = `^(?:` + expr + `)$`
+	case opts.wordMatch: // grepMatches takes the group
+		expr = `(?:^|\W)(` + expr + `)(?:\W|$)`
+	default:
 	}
-	return regexp.Compile(expr)
+	if opts.ignoreCase {
+		expr = "(?i:" + expr + ")"
+	}
+	re, err := regexp.Compile(expr)
+	if err != nil {
+		return nil, "", regexUnsupported
+	}
+	if opts.syntax != grepPerl {
+		re.Longest()
+	}
+	return re, "", regexOK
 }
 
 func expandGrepFiles(p *shell.Proc, roots []string) []string {
@@ -642,8 +699,10 @@ func grepFile(p *shell.Proc, name string, data []byte, re *regexp.Regexp, opts g
 				}
 			}
 			if opts.onlyMatch && !opts.invert {
-				for _, m := range re.FindAllString(line, -1) {
-					printGrepLine(p, name, idx+1, m, showName, opts.lineNum, ':')
+				for _, m := range grepMatches(re, line, opts) {
+					if m != "" {
+						printGrepLine(p, name, idx+1, m, showName, opts.lineNum, ':')
+					}
 				}
 			} else {
 				printGrepLine(p, name, idx+1, line, showName, opts.lineNum, ':')
@@ -672,6 +731,22 @@ func grepFile(p *shell.Proc, name string, data []byte, re *regexp.Regexp, opts g
 		p.Printf("%s\n", name)
 	}
 	return count > 0
+}
+
+// grepMatches returns the parts of line that match, for -o.
+func grepMatches(re *regexp.Regexp, line string, opts grepOpts) []string {
+	if !opts.wordMatch || opts.lineMatch {
+		return re.FindAllString(line, -1)
+	}
+	var out []string
+	for {
+		m := re.FindStringSubmatchIndex(line)
+		if m == nil || m[3] == 0 {
+			return out
+		}
+		out = append(out, line[m[2]:m[3]])
+		line = line[m[3]:] // what ends one word may be before the next
+	}
 }
 
 // printGrepLine prints one output line: sep is ':' after a match and '-'

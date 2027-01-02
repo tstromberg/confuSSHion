@@ -925,15 +925,26 @@ func exprBinary(p *shell.Proc, lhs, op, rhs string) int {
 // exprMatch evaluates `expr STRING : REGEX`, anchored at the start: the first
 // group if there is one, else the length of the match.
 func exprMatch(p *shell.Proc, lhs, rhs string) int {
-	re, err := regexp.Compile("^" + rhs)
-	if err != nil {
-		p.Errorf("expr: %v", err)
+	expr, fault := regexSyntax{}.translate(rhs)
+	if fault != regexOK {
+		p.Errorf("expr: %s", fault.gnu())
 		return 2
 	}
+	re, err := regexp.Compile("^(?:" + expr + ")")
+	if err != nil {
+		p.Errorf("expr: %s", regexUnsupported.gnu())
+		return 2
+	}
+	re.Longest()
 	m := re.FindStringSubmatch(lhs)
-	if m == nil {
+	switch {
+	case m == nil && re.NumSubexp() > 0:
+		p.Printf("\n")
+		return 1
+	case m == nil:
 		p.Printf("0\n")
 		return 1
+	default:
 	}
 	if len(m) > 1 {
 		p.Printf("%s\n", m[1])
