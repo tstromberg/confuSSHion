@@ -353,8 +353,8 @@ func TestShellCommand(t *testing.T) {
 		{[]string{"chroot", "/mnt"}, nil, ""},
 		{nil, nil, ""},
 	} {
-		if got := shellCommand(tt.argv, tt.env); got != tt.want {
-			t.Errorf("shellCommand(%q, %q) = %q, want %q", tt.argv, tt.env, got, tt.want)
+		if got := ShellCommand(tt.argv, tt.env); got != tt.want {
+			t.Errorf("ShellCommand(%q, %q) = %q, want %q", tt.argv, tt.env, got, tt.want)
 		}
 	}
 }
@@ -428,7 +428,7 @@ func TestFormats(t *testing.T) {
 	if got := binarySize(65812480 * 1024); got != "62.76GiB" {
 		t.Errorf("binarySize = %q", got)
 	}
-	if got := normalizeRef("docker.io/library/alpine"); got != "alpine:latest" {
+	if got := NormalizeRef("docker.io/library/alpine"); got != "alpine:latest" {
 		t.Errorf("normalizeRef = %q", got)
 	}
 	if remote, tag := splitRemote("ghcr.io/x/y:1"); remote != "x/y" || tag != "1" {
@@ -475,22 +475,24 @@ func TestImagePURL(t *testing.T) {
 		{"169.254.169.254/x", ""},
 		{"[::1]:5000/x", ""},
 		{"[fd00::1]/x", ""},
+		{"123456789012.dkr.ecr.us-east-1.amazonaws.com/ci/runner:1", ""},
+		{"public.ecr.aws/docker/library/alpine:3.20", "pkg:docker/public.ecr.aws/docker/library/alpine@3.20"},
 	} {
-		ref := normalizeRef(tt.ref)
-		if !validRef(ref) {
-			t.Errorf("validRef(%q) = false", ref)
+		ref := NormalizeRef(tt.ref)
+		if !ValidRef(ref) {
+			t.Errorf("ValidRef(%q) = false", ref)
 			continue
 		}
-		if got := imagePURL(ref); got != tt.want {
-			t.Errorf("imagePURL(%q) = %q, want %q", ref, got, tt.want)
+		if got := ImagePURL(ref); got != tt.want {
+			t.Errorf("ImagePURL(%q) = %q, want %q", ref, got, tt.want)
 		}
 	}
 	for _, ref := range []string{
 		"Alpine", "MyUser/img", "LOCALHOST/miner", "[::1/x", "[zz::1]/x", "alpine:", "alpine:-x", "a//b", "a..b", "-a", "a b", "a@sha256:1234",
 		"x/y?purl=evil", "a:b:c", "a@md5:" + strings.Repeat("0", 32), "evil.test:80x/a", strings.Repeat("a", 256),
 	} {
-		if n := normalizeRef(ref); validRef(n) {
-			t.Errorf("validRef(%q) = true", n)
+		if n := NormalizeRef(ref); ValidRef(n) {
+			t.Errorf("ValidRef(%q) = true", n)
 		}
 	}
 }

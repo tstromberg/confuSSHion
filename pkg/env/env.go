@@ -141,8 +141,17 @@ type ExecRequest struct {
 type ContainerConfig struct {
 	Image, Hostname, WorkDir string
 	Argv                     []string
+	Env                      []string          // NAME=value, beyond the image's own
+	Files                    map[string]string // by path, such as a pod's service account
+	Stdin                    []byte
 	Mounts                   []ContainerMount
+	IP                       string       // its address; empty for one the runtime would pick
+	Layer                    *vfs.Overlay // what it has written, kept by its runtime; nil for nothing yet
 	HostPID, HostNetwork     bool
+	Privileged               bool
+	Pod                      bool // whether Kubernetes runs it, rather than Docker
+	Exec                     bool // whether the command joins Argv, rather than being it
+	Script                   bool // whether Stdin is a script for a shell
 }
 
 // ContainerMount maps a path in the persona's VFS into the container's VFS.
@@ -156,7 +165,9 @@ type ContainerView struct {
 	FS       *vfs.FS
 	Commands map[string]shell.Command
 	Env      map[string]string
-	PID      int // zero uses the persona's PID allocator
+	Shell    string // the shell commands run in; SHELL in Env if empty
+	BusyBox  string // the version of BusyBox its shell is, if it is
+	PID      int    // zero uses the persona's PID allocator
 }
 
 // ContainerProvider builds the execution view for supported container images.
@@ -178,6 +189,22 @@ type Fallback func(ctx context.Context, path string, args []string, stdin io.Rea
 // start rather than freezing timestamps at process startup.
 type LoginBannerProvider interface {
 	LoginBanner(now time.Time) string
+}
+
+// Login describes an interactive login, for its greeting.
+type Login struct {
+	FS     *vfs.FS // as the user logging in
+	Now    time.Time
+	Last   time.Time // the user's previous login
+	From   string    // the address that came from
+	Telnet bool      // whether login(1) prints the greeting, rather than sshd
+}
+
+// SessionBannerProvider is optionally implemented by personas whose greeting
+// depends on more than the time. It takes precedence over
+// LoginBannerProvider.
+type SessionBannerProvider interface {
+	SessionBanner(l *Login) string
 }
 
 // TimeZoneProvider is optionally implemented by personas whose local system

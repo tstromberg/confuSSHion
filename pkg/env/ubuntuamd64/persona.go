@@ -154,6 +154,7 @@ func (*Env) populateDev(nodes map[string]*vfs.Node, mtime time.Time) {
 	}{
 		{"/dev/null", 0o666, 1, 3},
 		{"/dev/zero", 0o666, 1, 5},
+		{"/dev/full", 0o666, 1, 7},
 		{"/dev/random", 0o666, 1, 8},
 		{"/dev/urandom", 0o666, 1, 9},
 		{"/dev/tty", 0o666, 5, 0},
@@ -444,7 +445,7 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 	}
 	install("/usr/bin", []string{
 		"bash", "sh", "dash", "true", "false", "echo", "test", "[",
-		"sleep", "nohup", "setsid", "nice", "ionice", "timeout", "screen", "tmux",
+		"sleep", "nohup", "setsid", "nice", "ionice", "timeout", "printf", "stdbuf", "screen", "tmux",
 		"pwd", "env", "which", "basename", "dirname", "readlink", "seq", "xargs", "renice", "strip", "expr",
 		"cat", "more", "less", "rm", "mkdir", "mkfifo", "rmdir", "cp", "mv", "touch", "chmod", "chown", "ln",
 		"find", "file", "strings", "dd", "tar", "gzip", "gunzip", "unzip",

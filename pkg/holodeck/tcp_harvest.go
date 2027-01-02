@@ -42,13 +42,7 @@ func (h *Holodeck) harvestInputTCP(
 		act.sid = sess.SID
 		remoteIP = sess.RemoteIP
 	}
-	captureFS := *fsys
-	captureFS.OnSampleWrite = func(p string, data []byte, appended bool) {
-		h.noteSampleWrite(baseCtx, remoteIP, fsys.Over, p, data, act, appended)
-	}
-	captureFS.OnTransfer = func(t vfs.Transfer) {
-		h.recordTransferForSID(baseCtx, act.sid, t)
-	}
+	over := fsys.Over
 
 	var localWG *waitSignal
 	if waitFor > 0 {
@@ -83,7 +77,19 @@ func (h *Holodeck) harvestInputTCP(
 				h.urlFetchWg.Done()
 			}()
 
-			conn, err := h.openTCP(baseCtx, act.sid, &captureFS, "nc-harvest", call.host, call.port)
+			captureFS := &vfs.FS{Over: over}
+			captureFS.OnSampleWrite = func(p string, data []byte, appended bool) {
+				h.noteSampleWrite(baseCtx, remoteIP, over, p, data, act, appended)
+			}
+			captureFS.OnPartialSample = func(p string, data []byte) {
+				cut := act
+				cut.partial = true
+				h.noteSampleWrite(baseCtx, remoteIP, over, p, data, cut, false)
+			}
+			captureFS.OnTransfer = func(t vfs.Transfer) {
+				h.recordTransferForSID(baseCtx, act.sid, t)
+			}
+			conn, err := h.openTCP(baseCtx, act.sid, captureFS, "nc-harvest", call.host, call.port)
 			if err != nil {
 				h.releaseTCPFetch(address, claimedAt)
 				return
@@ -157,14 +163,36 @@ func canonicalTCPAddress(address string) string {
 // extractInputTCPCalls returns literal nc connect-mode calls from a shell
 // command. Dynamic $host/$port expressions remain with the authentic simulator.
 func extractInputTCPCalls(text string) []ncCall {
-	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "")
-	if err != nil {
-		return nil
-	}
 	seen := make(map[string]bool)
 	var calls []ncCall
+	walkLiteralCalls(text, func(name string, args []string) bool {
+		if !isNetcatName(name) {
+			return true
+		}
+		parsed, ok := parseNC(args)
+		if !ok {
+			return true
+		}
+		address := canonicalTCPAddress(net.JoinHostPort(parsed.host, parsed.port))
+		if address != "" && !seen[address] {
+			seen[address] = true
+			calls = append(calls, parsed)
+		}
+		return len(calls) < maxTCPCallsPerInput
+	})
+	return calls
+}
+
+// walkLiteralCalls calls fn, until it returns false, with the name and
+// arguments of each program text runs whose words are all literal.
+func walkLiteralCalls(text string, fn func(name string, args []string) bool) {
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "")
+	if err != nil {
+		return
+	}
+	more := true
 	syntax.Walk(f, func(n syntax.Node) bool {
-		if len(calls) >= maxTCPCallsPerInput || n == nil {
+		if !more || n == nil {
 			return false
 		}
 		call, ok := n.(*syntax.CallExpr)
@@ -179,28 +207,9 @@ func extractInputTCPCalls(text string) []ncCall {
 			}
 			argv = append(argv, lit)
 		}
-		name := portableBase(argv[0])
-		args := argv[1:]
-		if name == "busybox" {
-			if len(args) == 0 || portableBase(args[0]) != "nc" {
-				return true
-			}
-			args = args[1:]
-		} else if !isNetcatName(name) {
-			return true
-		}
-		parsed, ok := parseNC(args)
-		if !ok {
-			return true
-		}
-		address := canonicalTCPAddress(net.JoinHostPort(parsed.host, parsed.port))
-		if address != "" && !seen[address] {
-			seen[address] = true
-			calls = append(calls, parsed)
-		}
-		return true
+		more = fn(netTool(argv[0], argv))
+		return more
 	})
-	return calls
 }
 
 func portableBase(name string) string {

@@ -328,8 +328,14 @@ func (b Blob) HexSHA256() string {
 	return hex.EncodeToString(b.SHA256)
 }
 
+// OpPartial is the SampleRef operation of a write cut short by a lost
+// connection. The blob is a fragment, so it must not be shared as a sample of
+// the whole file.
+const OpPartial = "partial"
+
 // SampleRef associates a captured blob with a session, file operation
-// ("write", "read", "scp", "sftp"), path, and the command that referenced it.
+// ("write", OpPartial, "read", "scp", "sftp"), path, and the command that
+// referenced it.
 type SampleRef struct {
 	TS      time.Time
 	SID     string
@@ -964,11 +970,12 @@ func (s *Store) RecordSampleRef(ctx context.Context, ref *SampleRef) error {
 	return nil
 }
 
-// HasSampleWrite reports whether digest has been recorded as a written sample.
+// HasSampleWrite reports whether digest has been recorded as a written sample,
+// whole or partial.
 func (s *Store) HasSampleWrite(ctx context.Context, digest []byte) (bool, error) {
 	var one int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT 1 FROM sample_refs WHERE sha256 = ? AND op = 'write' LIMIT 1`, digest,
+		`SELECT 1 FROM sample_refs WHERE sha256 = ? AND op IN ('write', ?) LIMIT 1`, digest, OpPartial,
 	).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -1081,7 +1088,7 @@ func (s *Store) DeleteNode(ctx context.Context, env, ip, p string) error {
 }
 
 // LoadNodes loads all persisted overlay entries for (env, ip) and updates the
-// overlay's last-used timestamp.
+// overlay's last-used timestamp. Files with the same content share its Data.
 func (s *Store) LoadNodes(ctx context.Context, env, ip string) ([]Node, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT n.path, n.kind, n.mode, n.uid, n.gid, n.mtime, n.target, n.sha256, b.data
@@ -1095,6 +1102,7 @@ func (s *Store) LoadNodes(ctx context.Context, env, ip string) ([]Node, error) {
 	defer rows.Close() //nolint:errcheck // read-only query
 
 	var out []Node
+	contents := make(map[string][]byte) // by SHA-256
 	for rows.Next() {
 		var node Node
 		var mtimeSec int64
@@ -1105,6 +1113,11 @@ func (s *Store) LoadNodes(ctx context.Context, env, ip string) ([]Node, error) {
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan node: %w", err)
+		}
+		if data, ok := contents[string(node.SHA256)]; ok {
+			node.Data = data
+		} else if len(node.SHA256) > 0 {
+			contents[string(node.SHA256)] = node.Data
 		}
 		node.MTime = time.Unix(mtimeSec, 0).UTC()
 		node.Target = target.String

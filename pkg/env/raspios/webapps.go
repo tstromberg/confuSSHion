@@ -328,7 +328,7 @@ func (e *Env) GeoServer() *geoserver.App { return e.geo }
 
 // WebSites routes GeoServer by context path on the default HTTP port.
 func (e *Env) WebSites() []webapp.Site {
-	return e.geo.WithSites(slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), e.mt.Sites(), e.docker.Sites(), e.vite.Sites()))
+	return e.geo.WithSites(slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), e.mt.Sites(), e.docker.Sites(), e.k3s.Sites(), e.vite.Sites()))
 }
 
 func (e *Env) webDaemons() []webapp.Daemon {
@@ -337,7 +337,7 @@ func (e *Env) webDaemons() []webapp.Daemon {
 	for i := range ds {
 		ds[i].Args = "/usr/sbin/apache2 -k start"
 	}
-	ds = slices.Concat(ds, e.docker.Daemons(), e.pg.Daemons(), e.redis.Daemons(),
+	ds = slices.Concat(ds, e.docker.Daemons(), e.k3s.Daemons(), e.pg.Daemons(), e.redis.Daemons(),
 		[]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon(), e.geo.Daemon(), e.vite.Daemon()})
 	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })
 	return ds

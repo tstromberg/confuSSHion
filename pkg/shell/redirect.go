@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,6 +37,11 @@ type fileWriter struct {
 	name string // as the user wrote it
 	path string
 	buf  limitedBuffer
+
+	full    bool   // the file takes no data at all
+	seen    int    // the length of buf when the last program to write ended
+	by      string // that program
+	builtin bool   // whether the shell itself ran it
 }
 
 func (w *fileWriter) Write(p []byte) (int, error) {
@@ -46,7 +52,77 @@ func (w *fileWriter) close() error {
 	if w.buf.Len() == 0 {
 		return nil
 	}
-	return w.fs.WriteFile(w.path, w.buf.Bytes(), 0o644, true)
+	data := bytes.Clone(w.buf.Bytes())
+	w.buf.Reset() // exec may keep the file open
+	w.seen = 0
+	return w.fs.WriteFile(w.path, data, 0o644, true)
+}
+
+// wrote notes that the program by, or the shell's builtin of that name, has
+// ended with status. If its output went to a full device, wrote reports that
+// as by does and returns the status by then ends with.
+func (s *Shell) wrote(f fds, by string, builtin bool, status int) int {
+	w, ok := f.out.(*fileWriter)
+	if !ok || w.buf.Len() == w.seen {
+		return status
+	}
+	w.seen, w.by, w.builtin = w.buf.Len(), path.Base(by), builtin
+	if !w.full {
+		return status
+	}
+	w.buf.Reset()
+	w.seen = 0
+	return s.writeError(f.err, w, vfs.ErrNoSpace)
+}
+
+// writeError reports that the output w holds could not be stored, in the
+// words of the program that wrote it, and returns its exit status.
+func (s *Shell) writeError(errs io.Writer, w *fileWriter, err error) int {
+	why := Strerror(err)
+	if w.builtin {
+		switch s.Dialect {
+		case DialectDash:
+			s.errorf(errs, "%s: %[1]s: I/O error", w.by)
+		case DialectAsh: // FreeBSD's
+			printf(errs, "%s: write error on stdout\n", w.by)
+			return 2
+		case DialectBusyBox:
+			printf(errs, "%s: write error: %s\n", s.Params[0], why)
+		default:
+			s.errorf(errs, "%s: write error: %s", w.by, why)
+		}
+		return 1
+	}
+	switch _, busyBox := s.FS.Stat("/bin/busybox"); {
+	case busyBox == nil:
+		printf(errs, "%s: write error: %s\n", w.by, why)
+		return 1
+	case freeBSDFamily(s.FS) && w.by == "ls": // does not look
+		return 0
+	case freeBSDFamily(s.FS):
+		printf(errs, "%s: stdout: %s\n", w.by, why)
+		return 1
+	case w.by == "curl": // says so only without -s
+		return 23
+	case w.by == "sed":
+		printf(errs, "sed: couldn't flush stdout: %s\n", why)
+		return 4
+	case w.by == "awk" || w.by == "gawk":
+		printf(errs, "%s: warning: error writing standard output: %s\n", w.by, why)
+		return 1
+	case w.by == "sort":
+		printf(errs, "sort: fflush failed: 'standard output': %s\nsort: write error\n", why)
+		return 2
+	case w.by == "gzip" || w.by == "zcat" || w.by == "gunzip":
+		printf(errs, "\ngzip: stdout: %s\n", why)
+		return 1
+	case w.by == "ls" || w.by == "grep":
+		printf(errs, "%s: write error: %s\n", w.by, why)
+		return 2
+	default:
+		printf(errs, "%s: write error: %s\n", w.by, why)
+		return 1
+	}
 }
 
 // socket is a TCP connection a bash /dev/tcp/HOST/PORT redirection opened.
@@ -94,8 +170,11 @@ func (s *Shell) tcpTarget(name string) (host, port string, ok bool) {
 func (s *Shell) connect(ctx context.Context, op *opened, f fds, name, host, port string) (*socket, error) {
 	conn, err := s.OpenTCP(ctx, s.FS, host, port)
 	if err != nil {
-		// bash reports connect(2) failing, then the redirection.
-		s.errorf(f.err, "connect: %v", err)
+		// bash reports connect(2) failing, without a line, and then the
+		// redirection.
+		if s.Dialect == DialectBash {
+			printf(f.err, "%s: connect: %v\n", s.Params[0], err)
+		}
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	sk := &socket{conn}
@@ -261,6 +340,9 @@ func (s *Shell) output(ctx context.Context, op *opened, f fds, rop syntax.RedirO
 			return nil, false, s.redirCreateError(name, err)
 		}
 		fw := &fileWriter{fs: s.FS, name: name, path: absPath, buf: limitedBuffer{max: vfs.MaxBytes}}
+		if _, err := s.FS.Stat(absPath); err == nil && absPath == "/dev/full" {
+			fw.full = true
+		}
 		op.files = append(op.files, fw)
 		out = fw
 	default:

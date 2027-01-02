@@ -511,7 +511,7 @@ func TestTelnetRedStarSimulationAccuracy(t *testing.T) {
 	fsys := &vfs.FS{Base: rsEnv.Base, Over: vfs.NewOverlay(nil), User: "pi", Group: "pi"}
 	prevUTC := time.Date(2026, 12, 6, 12, 21, 44, 0, time.UTC)
 	fsys.SetMeta("last_login:pi", prevUTC.Format(time.RFC3339)+"|198.51.100.77")
-	repeatBanner := renderLoginBanner(rsEnv, fsys, "/home/pi", true, "198.51.100.78")
+	repeatBanner := renderLoginBanner(rsEnv, fsys, "/home/pi", true, false, "198.51.100.78")
 	if !strings.Contains(repeatBanner, "Sun Dec  6 21:21:44 2026 from 198.51.100.77") {
 		t.Errorf("repeat login banner should use KST (21:21:44), got:\n%s", repeatBanner)
 	}

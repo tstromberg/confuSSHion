@@ -2,6 +2,7 @@ package holodeck
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -284,7 +285,8 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 	}
 	if req.SubmittedCommand != "" {
 		h.recordEvent(ctx, sess, "http-submission", "", req.SubmittedCommand, 0)
-		h.harvestInputURLs(ctx, sess, req.SubmittedCommand, req.SubmittedCommand, urlHarvestExecWait)
+		// Once Cmd has run, as what it downloads is not harvested as well.
+		defer h.harvestInputURLs(ctx, sess, req.SubmittedCommand, req.SubmittedCommand, urlHarvestExecWait)
 	}
 	if strings.TrimSpace(req.Cmd) == "" {
 		return res
@@ -356,6 +358,7 @@ func (h *Holodeck) runCmd(
 			dir = "/"
 		}
 	}
+	fsys.SetMeta(env.MetaPeer, sess.RemoteAddr)
 	transfers := newTransferCollector(fsys)
 	entryApp := webapp.EntryApp(authMethod)
 	if entryApp != "" {
@@ -395,7 +398,7 @@ func (h *Holodeck) runCmd(
 		var pid int
 		if view != nil {
 			initEnv, cmds, pid = view.Env, view.Commands, view.PID
-			shellPath = initEnv["SHELL"]
+			shellPath = cmp.Or(view.Shell, initEnv["SHELL"])
 		} else if host, ok := curEnv.(webapp.Host); ok && entryApp != "" && container == nil {
 			if inherited, workDir := webapp.ServiceCommandEnvironment(host, curBase, entryApp, usr); inherited != nil {
 				initEnv = inherited
@@ -427,6 +430,9 @@ func (h *Holodeck) runCmd(
 		sh.Stderr = errBuf
 		sh.Cmds = cmds
 		setBash(curEnv, sh, shellPath)
+		if view != nil && view.BusyBox != "" {
+			sh.BusyBox = view.BusyBox
+		}
 		sh.OnUnsupported = func(kind, detail string) {
 			if h.store == nil || unsupportedCount.Add(1) > 64 {
 				return

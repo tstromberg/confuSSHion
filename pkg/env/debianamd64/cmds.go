@@ -164,6 +164,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		{Command: "smartctl_export", User: "root", Proto: "TCP", Addr: "*:9633", Port: 9633, PID: 17967},
 		{Command: "redis-server", User: "root", Proto: "TCP", Addr: "*:6379", Port: redis.Port, PID: redisPID},
 	}
+	listeners = append(listeners, e.k3s.Listeners()...)
 	reg(posixcmd.NewLsofCommand(listeners), "/usr/bin/lsof")
 	reg(posixcmd.NewFuserCommand(listeners), "/usr/bin/fuser")
 	reg(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/usr/bin/ping6")
@@ -206,6 +207,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(linuxcmd.NewPerlCmd("5.40.2"), "/usr/bin/perl")
 	reg(cmdToolchain, "/usr/bin/gcc", "/usr/bin/clang", "/usr/bin/go", "/usr/bin/git")
 
+	e.k3s.Wrap(cmds)
 	return cmds
 }
 
@@ -253,7 +255,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 		{PID: 18494, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", Cmd: "alloy", Args: "/usr/bin/alloy run --server.http.listen-addr=127.0.0.1:12346 /etc/alloy/config.alloy", VSZKB: 2148200, RSSKB: 182440, CPU: up / 350, Start: boot.Add(14 * time.Second)},
 	}
 	if e.docker != nil {
-		daemons := slices.Concat(e.docker.Daemons(), e.redis.Daemons())
+		daemons := slices.Concat(e.docker.Daemons(), e.redis.Daemons(), e.k3s.Daemons())
 		for i := range daemons {
 			d := &daemons[i]
 			procs = append(procs, unixcmd.Proc{

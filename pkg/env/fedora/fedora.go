@@ -15,6 +15,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/k3s"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
@@ -72,6 +73,7 @@ type Env struct {
 	kestra     *kestra.App
 	mt         *movabletype.App
 	docker     *dockerapi.App
+	k3s        *k3s.Node
 	pg         *pgsql.Instance
 	redis      *redis.Instance
 	Config     Config
@@ -139,6 +141,9 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e.addPostgres(nodes)
 	e.addRedis(nodes)
 	e.Users = parseUsers(nodes)
+	if err := e.addKubernetes(nodes); err != nil {
+		return nil, fmt.Errorf("fedora: %w", err)
+	}
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
 		return nil, fmt.Errorf("fedora: build base vfs: %w", err)
@@ -414,7 +419,7 @@ VARIANT_ID=server
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
 		"readlink", "basename", "dirname", "seq", "file", "strings", "sync",
 		"true", "false", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum", "crontab", "nohup", "setsid",
-		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr", "chroot", "getcap", "perl",
+		"nice", "ionice", "timeout", "test", "[", "stdbuf", "screen", "tmux", "unzip", "chattr", "lsattr", "chroot", "getcap", "perl",
 		"systemctl", "systemd-detect-virt", "dnf", "dnf5", "yum", "rpm", "podman", "firewall-cmd", "nologin",
 		"ss", "netstat", "ping", "ping6", "traceroute", "traceroute6", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
 	} {
@@ -440,6 +445,7 @@ func populateDev(nodes map[string]*vfs.Node, now time.Time) {
 	}{
 		{"/dev/null", 0o666, 1, 3},
 		{"/dev/zero", 0o666, 1, 5},
+		{"/dev/full", 0o666, 1, 7},
 		{"/dev/random", 0o666, 1, 8},
 		{"/dev/urandom", 0o666, 1, 9},
 		{"/dev/tty", 0o666, 5, 0},

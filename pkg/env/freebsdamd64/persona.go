@@ -210,7 +210,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"apropos", "whatis", "md5sum", "more", "nc", "netstat", "nice", "nohup", "nproc", "openssl", "passwd", "pgrep", "pkill",
 		"readlink", "renice", "scp", "sed", "seq", "setsid", "sha1sum", "sha256sum", "sha512sum",
 		"sockstat", "sort", "ssh", "stat", "strings", "strip", "su", "tail", "tar", "telnet",
-		"timeout", "top", "touch", "tr", "true", "uname", "uniq", "unzip", "uptime", "vi", "view", "vmstat", "w", "wc", "which",
+		"timeout", "printf", "stdbuf", "top", "touch", "tr", "true", "uname", "uniq", "unzip", "uptime", "vi", "view", "vmstat", "w", "wc", "which",
 		"who", "whoami", "logname", "groups", "xargs",
 	})
 	installStubs("/usr/sbin", []string{
@@ -302,7 +302,7 @@ func seedFreeBSDDevices(nodes map[string]*vfs.Node, now time.Time) {
 			MTime: now,
 		}
 	}
-	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", "/dev/tty"} {
+	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/full", "/dev/urandom", "/dev/random", "/dev/tty"} {
 		putChar(dev, 0o666, "wheel")
 	}
 	putChar("/dev/console", 0o600, "wheel")

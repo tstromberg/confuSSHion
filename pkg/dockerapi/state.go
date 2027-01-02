@@ -251,7 +251,7 @@ func (a *App) hasImage(cl *client, ref string) (Image, bool) {
 	if im, ok := a.image(ref); ok {
 		return im, true
 	}
-	im, ok := cl.pulled[normalizeRef(ref)]
+	im, ok := cl.pulled[NormalizeRef(ref)]
 	return im, ok
 }
 

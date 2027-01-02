@@ -11,6 +11,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
 
@@ -30,8 +31,8 @@ func (s *cmdSession) downloadToVFS(ctx context.Context, rawURL, outPath, userAge
 	if s.env.offline(rawURL) {
 		return 0, errors.New("network unavailable")
 	}
-	resp, err := s.env.download(ctx, s.fsys, rawURL, userAgent)
-	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
+	resp, err := s.download(ctx, rawURL, userAgent)
+	if resp == nil && err != nil {
 		return 0, err
 	}
 	if resp == nil || resp.Code >= 400 {
@@ -42,11 +43,36 @@ func (s *cmdSession) downloadToVFS(ctx context.Context, rawURL, outPath, userAge
 		return 0, fmt.Errorf("HTTP status %d", code)
 	}
 	vfsTarget := winToVFS(s.fsys, s.cwd, outPath)
-	if err := s.fsys.WriteFile(vfsTarget, resp.Body, 0o644, false); err != nil {
+	if writeErr := s.fsys.WriteDownload(vfsTarget, rawURL, resp.Body, err != nil); writeErr != nil {
+		return 0, writeErr
+	}
+	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 		return 0, err
 	}
-	s.fsys.SetSourceURL(vfsTarget, rawURL)
 	return len(resp.Body), nil
+}
+
+// download fetches rawURL, recording the attempt. It returns no response if
+// it failed before any of the body arrived, and one along with an error if
+// it was cut short after that.
+func (s *cmdSession) download(ctx context.Context, rawURL, userAgent string) (*fetch.Response, error) {
+	start := time.Now()
+	resp, err := s.env.download(ctx, s.fsys, rawURL, userAgent)
+	t := vfs.Transfer{Tool: "download", Target: rawURL, Duration: time.Since(start)}
+	if err != nil && (resp == nil || len(resp.Body) == 0) {
+		t.Status = "failed"
+		if ctx.Err() != nil {
+			t.Status = vfs.TransferAbandoned
+		}
+		s.fsys.RecordTransfer(t)
+		return nil, err
+	}
+	t.Received, t.Status = int64(len(resp.Body)), resp.Status
+	if err != nil && ctx.Err() != nil {
+		t.Status = vfs.TransferAbandoned
+	}
+	s.fsys.RecordTransfer(t)
+	return resp, err
 }
 
 func (s *cmdSession) cmdCertutil(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -139,12 +165,17 @@ func (s *cmdSession) cmdCurl(ctx context.Context, args []string, stdout, stderr 
 		wprint(stderr, "curl: (7) Failed to connect\r\n")
 		return 7
 	}
-	resp, err := s.env.download(ctx, s.fsys, rawURL, curlUA)
-	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
+	resp, err := s.download(ctx, rawURL, curlUA)
+	if resp == nil && err != nil {
 		wprintf(stderr, "curl: (7) %v\r\n", err)
 		return 7
 	}
 	if resp != nil {
+		capture := s.fsys.CaptureSample
+		if err != nil {
+			capture = s.fsys.CapturePartial
+		}
+		capture("/dev/stdout/"+path.Base(rawURL), rawURL, resp.Body)
 		_, _ = stdout.Write(resp.Body) //nolint:errcheck // best-effort
 		if _, terminal := stdout.(*shell.TerminalWriter); showProgress && !terminal {
 			printCurlProgress(stderr, len(resp.Body), time.Since(start))

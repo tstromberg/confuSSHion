@@ -885,11 +885,10 @@ func (s *rcSession) cmdHget(ctx context.Context, args []string, stdout, stderr i
 	}
 	if outFile != "" {
 		dst := resolvePath(s.cwd, outFile)
-		if err := s.fsys.WriteFile(dst, resp.Body, 0o644, false); err != nil {
+		if err := s.fsys.WriteDownload(dst, rawURL, resp.Body, err != nil); err != nil {
 			wprintf(stderr, "hget: %v\n", err)
 			return 1
 		}
-		s.fsys.SetSourceURL(dst, rawURL)
 		return 0
 	}
 	_, _ = stdout.Write(resp.Body) //nolint:errcheck // best-effort hget

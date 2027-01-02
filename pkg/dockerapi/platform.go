@@ -11,8 +11,11 @@ import (
 // pull only these; any other image has no manifest for it. The list is a
 // conservative subset: an image missing here is refused, as most are.
 var officialImages = map[string][]string{
-	"386":     {"alpine", "busybox", "centos", "debian", "golang", "hello-world", "nginx", "python", "redis", "ubuntu"},
-	"riscv64": {"alpine", "busybox", "buildpack-deps", "debian", "golang", "hello-world", "ubuntu"},
+	"386": {"alpine", "busybox", "centos", "debian", "golang", "hello-world", "nginx", "python", "redis", "ubuntu"},
+	"riscv64": {
+		"alpine", "busybox", "buildpack-deps", "debian", "docker", "golang", "hello-world", "httpd", "memcached", "nginx", "postgres", "python",
+		"redis", "ubuntu",
+	},
 }
 
 // platform returns the daemon's platform as dockerd names it in pull errors,

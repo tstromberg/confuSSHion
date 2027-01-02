@@ -210,7 +210,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"systemd-detect-virt", "apt", "apt-get", "apt-cache", "dpkg", "dpkg-query",
 		"zpool", "zfs", "python3", "gcc", "clang", "go", "git", "vim", "vi", "nano",
 		"tmux", "less", "more", "diff", "patch", "chattr", "lsattr", "clear", "reset",
-		"nohup", "timeout", "nice", "renice", "ionice", "watch", "dd", "mktemp", "realpath",
+		"nohup", "timeout", "[", "stdbuf", "nice", "renice", "ionice", "watch", "dd", "mktemp", "realpath",
 	} {
 		p := "/usr/bin/" + name
 		if nodes[p] == nil {

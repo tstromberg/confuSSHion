@@ -1,0 +1,1024 @@
+### setup: kubectl create serviceaccount sa1
+### kubectl create deployment dd --image=nginx:1.27-alpine --replicas=2
+deployment.apps/dd created
+[0]
+### kubectl expose deployment dd --port=80 --type=NodePort
+service/dd exposed
+[0]
+### kubectl create configmap cm1 --from-literal=a=b --from-literal=c=d
+configmap/cm1 created
+[0]
+### kubectl create secret generic se1 --from-literal=p=q
+secret/se1 created
+[0]
+### kubectl create namespace nn1
+namespace/nn1 created
+[0]
+### kubectl create role r1 --verb=get --resource=pods
+role.rbac.authorization.k8s.io/r1 created
+[0]
+### kubectl create rolebinding rb1 --role=r1 --serviceaccount=default:sa1
+rolebinding.rbac.authorization.k8s.io/rb1 created
+[0]
+### kubectl create clusterrole cr1 --verb=* --resource=*
+clusterrole.rbac.authorization.k8s.io/cr1 created
+[0]
+### kubectl create job jb --image=alpine:3.20 -- echo hi
+job.batch/jb created
+[0]
+### kubectl create cronjob cj9 --image=alpine:3.20 --schedule='* * * * *' -- echo hi
+cronjob.batch/cj9 created
+[0]
+### kubectl describe deploy dd
+Name:                   dd
+Namespace:              default
+CreationTimestamp:      Fri, 01 Jan 2027 20:14:34 -0500
+Labels:                 app=dd
+Annotations:            deployment.kubernetes.io/revision: 1
+Selector:               app=dd
+Replicas:               2 desired | 2 updated | 2 total | 2 available | 0 unavailable
+StrategyType:           RollingUpdate
+MinReadySeconds:        0
+RollingUpdateStrategy:  25% max unavailable, 25% max surge
+Pod Template:
+  Labels:  app=dd
+  Containers:
+   nginx:
+    Image:         nginx:1.27-alpine
+    Port:          <none>
+    Host Port:     <none>
+    Environment:   <none>
+    Mounts:        <none>
+  Volumes:         <none>
+  Node-Selectors:  <none>
+  Tolerations:     <none>
+Conditions:
+  Type           Status  Reason
+  ----           ------  ------
+  Available      True    MinimumReplicasAvailable
+  Progressing    True    NewReplicaSetAvailable
+OldReplicaSets:  <none>
+NewReplicaSet:   dd-6d489cf4b (2/2 replicas created)
+Events:
+  Type    Reason             Age   From                   Message
+  ----    ------             ----  ----                   -------
+  Normal  ScalingReplicaSet  9s    deployment-controller  Scaled up replica set dd-6d489cf4b from 0 to 2
+[0]
+### kubectl describe rs -l app=dd
+Name:           dd-6d489cf4b
+Namespace:      default
+Selector:       app=dd,pod-template-hash=6d489cf4b
+Labels:         app=dd
+                pod-template-hash=6d489cf4b
+Annotations:    deployment.kubernetes.io/desired-replicas: 2
+                deployment.kubernetes.io/max-replicas: 3
+                deployment.kubernetes.io/revision: 1
+Controlled By:  Deployment/dd
+Replicas:       2 current / 2 desired
+Pods Status:    2 Running / 0 Waiting / 0 Succeeded / 0 Failed
+Pod Template:
+  Labels:  app=dd
+           pod-template-hash=6d489cf4b
+  Containers:
+   nginx:
+    Image:         nginx:1.27-alpine
+    Port:          <none>
+    Host Port:     <none>
+    Environment:   <none>
+    Mounts:        <none>
+  Volumes:         <none>
+  Node-Selectors:  <none>
+  Tolerations:     <none>
+Events:
+  Type    Reason            Age   From                   Message
+  ----    ------            ----  ----                   -------
+  Normal  SuccessfulCreate  9s    replicaset-controller  Created pod: dd-6d489cf4b-x95bg
+  Normal  SuccessfulCreate  9s    replicaset-controller  Created pod: dd-6d489cf4b-7z74q
+[0]
+### kubectl describe svc dd
+Name:                     dd
+Namespace:                default
+Labels:                   app=dd
+Annotations:              <none>
+Selector:                 app=dd
+Type:                     NodePort
+IP Family Policy:         SingleStack
+IP Families:              IPv4
+IP:                       10.43.193.167
+IPs:                      10.43.193.167
+Port:                     <unset>  80/TCP
+TargetPort:               80/TCP
+NodePort:                 <unset>  30912/TCP
+Endpoints:                10.42.0.112:80,10.42.0.111:80
+Session Affinity:         None
+External Traffic Policy:  Cluster
+Internal Traffic Policy:  Cluster
+Events:                   <none>
+[0]
+### kubectl describe cm cm1
+Name:         cm1
+Namespace:    default
+Labels:       <none>
+Annotations:  <none>
+
+Data
+====
+a:
+----
+b
+
+c:
+----
+d
+
+
+BinaryData
+====
+
+Events:  <none>
+[0]
+### kubectl describe secret se1
+Name:         se1
+Namespace:    default
+Labels:       <none>
+Annotations:  <none>
+
+Type:  Opaque
+
+Data
+====
+p:  1 bytes
+[0]
+### kubectl describe ns nn1
+Name:         nn1
+Labels:       kubernetes.io/metadata.name=nn1
+Annotations:  <none>
+Status:       Active
+
+No resource quota.
+
+No LimitRange resource.
+[0]
+### kubectl describe sa sa1
+Name:                sa1
+Namespace:           default
+Labels:              <none>
+Annotations:         <none>
+Image pull secrets:  <none>
+Mountable secrets:   <none>
+Tokens:              <none>
+Events:              <none>
+[0]
+### kubectl describe role r1
+Name:         r1
+Labels:       <none>
+Annotations:  <none>
+PolicyRule:
+  Resources  Non-Resource URLs  Resource Names  Verbs
+  ---------  -----------------  --------------  -----
+  pods       []                 []              [get]
+[0]
+### kubectl describe rolebinding rb1
+Name:         rb1
+Labels:       <none>
+Annotations:  <none>
+Role:
+  Kind:  Role
+  Name:  r1
+Subjects:
+  Kind            Name  Namespace
+  ----            ----  ---------
+  ServiceAccount  sa1   default
+[0]
+### kubectl describe clusterrole cr1
+Name:         cr1
+Labels:       <none>
+Annotations:  <none>
+PolicyRule:
+  Resources  Non-Resource URLs  Resource Names  Verbs
+  ---------  -----------------  --------------  -----
+  *          []                 []              [*]
+[0]
+### kubectl describe clusterrolebinding anonymous-admin
+Name:         anonymous-admin
+Labels:       <none>
+Annotations:  <none>
+Role:
+  Kind:  ClusterRole
+  Name:  cluster-admin
+Subjects:
+  Kind  Name              Namespace
+  ----  ----              ---------
+  User  system:anonymous  
+[0]
+### kubectl describe job jb
+Name:             jb
+Namespace:        default
+Selector:         batch.kubernetes.io/controller-uid=d0858744-5385-4dd3-9fc5-0b9222202306
+Labels:           batch.kubernetes.io/controller-uid=d0858744-5385-4dd3-9fc5-0b9222202306
+                  batch.kubernetes.io/job-name=jb
+                  controller-uid=d0858744-5385-4dd3-9fc5-0b9222202306
+                  job-name=jb
+Annotations:      <none>
+Parallelism:      1
+Completions:      1
+Completion Mode:  NonIndexed
+Suspend:          false
+Backoff Limit:    6
+Start Time:       Fri, 01 Jan 2027 20:14:35 -0500
+Completed At:     Fri, 01 Jan 2027 20:14:38 -0500
+Duration:         3s
+Pods Statuses:    0 Active (0 Ready) / 1 Succeeded / 0 Failed
+Pod Template:
+  Labels:  batch.kubernetes.io/controller-uid=d0858744-5385-4dd3-9fc5-0b9222202306
+           batch.kubernetes.io/job-name=jb
+           controller-uid=d0858744-5385-4dd3-9fc5-0b9222202306
+           job-name=jb
+  Containers:
+   jb:
+    Image:      alpine:3.20
+    Port:       <none>
+    Host Port:  <none>
+    Command:
+      echo
+      hi
+    Environment:   <none>
+    Mounts:        <none>
+  Volumes:         <none>
+  Node-Selectors:  <none>
+  Tolerations:     <none>
+Events:
+  Type    Reason            Age   From            Message
+  ----    ------            ----  ----            -------
+  Normal  SuccessfulCreate  9s    job-controller  Created pod: jb-qhxwp
+  Normal  Completed         6s    job-controller  Job completed
+[0]
+### kubectl describe sc
+Name:                  local-path
+IsDefaultClass:        Yes
+Annotations:           defaultVolumeType=local,objectset.rio.cattle.io/applied=H4sIAAAAAAAA/4yRz47UMAyHXwX53JYpnamqSBxg0V4QEhJoObuJOzVN4ypxi0areXeUMqDhwJ9j8ov9xZ+fARd+ophYAhhIKhHPVE1dqlhebjUUMHFwYODTj+jBY0pQwEyKDhXBPAOGIIrKElI+Ohpw9fokfp3p82UhMODFoocCpP9KVhNpFVkqi6qeMokz4i+5fAsUy/M2gYGpSXfJVhcv3nNwr984J+GfLQLOv/5T3sb9r6K0oM2V09pTmS5JaYbipzCbrVQ5ioGUdnmcypuJco/BgMaV4FqAx5787upP3BHTCAbqrhmak21Pw9Db5tAe20MzHJuhPnUH19m2w1cOe3fMTX+bbEEd8+USZeO8XIpgIGKwI8UMuHtWQMwD8PxRPNsLGHhHnjRr2fYdvuXgOJw/iMuAL8j6KPGRY9IHCWmdKcL1ewAAAP//KQ1Ko0kCAAA,objectset.rio.cattle.io/id=,objectset.rio.cattle.io/owner-gvk=k3s.cattle.io/v1, Kind=Addon,objectset.rio.cattle.io/owner-name=local-storage,objectset.rio.cattle.io/owner-namespace=kube-system,storageclass.kubernetes.io/is-default-class=true
+Provisioner:           rancher.io/local-path
+Parameters:            <none>
+AllowVolumeExpansion:  <unset>
+MountOptions:          <none>
+ReclaimPolicy:         Delete
+VolumeBindingMode:     WaitForFirstConsumer
+Events:                <none>
+[0]
+### kubectl rollout restart deploy dd
+deployment.apps/dd restarted
+[0]
+### kubectl rollout history deploy dd
+deployment.apps/dd 
+REVISION  CHANGE-CAUSE
+1         <none>
+2         <none>
+
+[0]
+### kubectl rollout undo deploy dd
+deployment.apps/dd rolled back
+[0]
+### kubectl set image deploy/dd nginx=nginx:1.27-alpine
+[0]
+### kubectl patch deploy dd -p '{"spec":{"replicas":1}}'
+deployment.apps/dd patched
+[0]
+### kubectl patch deploy dd -p '{"spec":{"replicas":1}}'
+deployment.apps/dd patched (no change)
+[0]
+### kubectl cordon lima-k3sref
+node/lima-k3sref cordoned
+[0]
+### kubectl uncordon lima-k3sref
+node/lima-k3sref uncordoned
+[0]
+### kubectl taint nodes lima-k3sref a=b:NoSchedule
+node/lima-k3sref tainted
+[0]
+### kubectl taint nodes lima-k3sref a-
+node/lima-k3sref untainted
+[0]
+### kubectl label node lima-k3sref zz-
+label "zz" not found.
+node/lima-k3sref not labeled
+[0]
+### kubectl get deploy dd -o custom-columns='N:.metadata.name,R:.spec.replicas'
+N     R
+dd    1
+[0]
+### kubectl get deploy dd -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'
+[0]
+### kubectl get deploy/dd svc/dd
+NAME                 READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/dd   1/1     1            1           17s
+
+NAME         TYPE       CLUSTER-IP      EXTERNAL-IP   PORT(S)        AGE
+service/dd   NodePort   10.43.193.167   <none>        80:30912/TCP   17s
+[0]
+### kubectl get -o wat pods
+error: unable to match a printer suitable for the output format "wat", allowed formats are: custom-columns,custom-columns-file,go-template,go-template-file,json,jsonpath,jsonpath-as-json,jsonpath-file,name,template,templatefile,wide,yaml
+[1]
+### kubectl get
+You must specify the type of resource to get. Use "kubectl api-resources" for a complete list of supported resources.
+
+error: Required resource not specified.
+Use "kubectl explain <resource>" for a detailed description of that resource (e.g. kubectl explain pods).
+See 'kubectl get -h' for help and examples
+[1]
+### kubectl get pod -n kube-system -l k8s-app=kube-dns -o name
+pod/coredns-768dc8cf9b-t8zrf
+[0]
+### kubectl delete deploy,svc -l app=dd
+deployment.apps "dd" deleted from default namespace
+service "dd" deleted from default namespace
+[0]
+### kubectl delete cm/cm1 secret/se1
+configmap "cm1" deleted from default namespace
+secret "se1" deleted from default namespace
+[0]
+### kubectl delete ns nn1
+namespace "nn1" deleted
+[0]
+### kubectl delete
+error: You must provide one or more resources by argument or filename.
+Example resource specifications include:
+   '-f rsrc.yaml'
+   '--filename=rsrc.json'
+   '<resource> <name>'
+   '<resource>'
+[1]
+### kubectl delete pod
+error: resource(s) were provided, but no name was specified
+[1]
+### kubectl scale deploy nope --replicas=1
+error: no objects passed to scale deployments.apps "nope" not found
+[1]
+### kubectl run r9 -it --rm --image=alpine:3.20 --restart=Never -- echo hey
+hey
+pod "r9" deleted from default namespace
+[0]
+### kubectl run r9 --image=alpine:3.20 --dry-run=client -o yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    run: r9
+  name: r9
+spec:
+  containers:
+  - image: alpine:3.20
+    name: r9
+    resources: {}
+  dnsPolicy: ClusterFirst
+  restartPolicy: Always
+status: {}
+[0]
+### kubectl run r8 --image=alpine:3.20 --privileged --restart=Never --command -- sleep 1
+pod/r8 created
+[0]
+### kubectl run r8 --image=alpine:3.20
+Error from server (AlreadyExists): pods "r8" already exists
+[1]
+### kubectl run Bad_Name --image=alpine
+The Pod "Bad_Name" is invalid: 
+* metadata.name: Invalid value: "Bad_Name": a lowercase RFC 1123 subdomain must consist of lower case alphanumeric characters, '-' or '.', and must start and end with an alphanumeric character (e.g. 'example.com', regex used for validation is '[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*')
+* spec.containers[0].name: Invalid value: "Bad_Name": a lowercase RFC 1123 label must consist of lower case alphanumeric characters or '-', and must start and end with an alphanumeric character (e.g. 'my-name',  or '123-abc', regex used for validation is '[a-z0-9]([-a-z0-9]*[a-z0-9])?')
+[1]
+### kubectl logs nope
+error: error from server (NotFound): pods "nope" not found in namespace "default"
+[1]
+### kubectl logs -n kube-system deploy/coredns --tail=2
+[WARNING] No files matching import glob pattern: /etc/coredns/custom/*.override
+[WARNING] No files matching import glob pattern: /etc/coredns/custom/*.server
+[0]
+### kubectl logs
+error: expected 'logs [-f] [-p] (POD | TYPE/NAME) [-c CONTAINER]'.
+POD or TYPE/NAME is a required argument for the logs command
+See 'kubectl logs -h' for help and examples
+[1]
+### kubectl get pods --kubeconfig=/nope
+error: stat /nope: no such file or directory
+[1]
+### kubectl apply -f https://127.0.0.1:1/x.yaml
+The connection to the server 127.0.0.1:1 was refused - did you specify the right host or port?
+[1]
+### kubectl auth can-i create pods --as=system:anonymous
+yes
+[0]
+### kubectl auth can-i list nodes --as=nobody
+Warning: resource 'nodes' is not namespace scoped
+
+no
+[1]
+### kubectl get pods --as=nobody
+Error from server (Forbidden): pods is forbidden: User "nobody" cannot list resource "pods" in API group "" in the namespace "default"
+[1]
+### kubectl config current-context
+default
+[0]
+### kubectl config get-clusters
+NAME
+default
+[0]
+### kubectl config use-context zz
+error: no context exists with the name: "zz"
+[1]
+### kubectl config set-context --current --namespace=kube-system
+Context "default" modified.
+[0]
+### kubectl config set-context --current --namespace=default
+Context "default" modified.
+[0]
+### kubectl config foo
+error: unknown command "foo"
+See 'kubectl config -h' for help and examples
+[1]
+### kubectl version --client
+Client Version: v1.34.9+k3s1
+Kustomize Version: v5.7.1
+[0]
+### kubectl version -o json
+{
+  "clientVersion": {
+    "major": "1",
+    "minor": "34",
+    "gitVersion": "v1.34.9+k3s1",
+    "gitCommit": "5f72184f2d188f75171bbd21953b1c16268e425f",
+    "gitTreeState": "clean",
+    "buildDate": "2026-06-24T22:52:17Z",
+    "goVersion": "go1.25.11",
+    "compiler": "gc",
+    "platform": "linux/arm64"
+  },
+  "kustomizeVersion": "v5.7.1",
+  "serverVersion": {
+    "major": "1",
+    "minor": "34",
+    "emulationMajor": "1",
+    "emulationMinor": "34",
+    "minCompatibilityMajor": "1",
+    "minCompatibilityMinor": "33",
+    "gitVersion": "v1.34.9+k3s1",
+    "gitCommit": "5f72184f2d188f75171bbd21953b1c16268e425f",
+    "gitTreeState": "clean",
+    "buildDate": "2026-06-24T22:52:17Z",
+    "goVersion": "go1.25.11",
+    "compiler": "gc",
+    "platform": "linux/arm64"
+  }
+}
+[0]
+### kubectl get pods --foo
+error: unknown flag: --foo
+See 'kubectl get --help' for usage.
+[1]
+### kubectl create deployment
+error: required flag(s) "image" not set
+[1]
+### kubectl create deployment zz
+error: required flag(s) "image" not set
+[1]
+### kubectl create foo
+error: Unexpected args: [foo]
+See 'kubectl create -h' for help and examples
+[1]
+### kubectl debug node/lima-k3sref --image=alpine:3.20 -- id
+--profile=legacy is deprecated and will be removed in the future. It is recommended to explicitly specify a profile, for example "--profile=general".
+Creating debugging pod node-debugger-lima-k3sref-qhmmv with container debugger on node lima-k3sref.
+[0]
+### kubectl wait --for=condition=Ready node --all
+node/lima-k3sref condition met
+[0]
+### kubectl cluster-info dump --help
+Dump cluster information out suitable for debugging and diagnosing cluster problems.  By default, dumps everything to stdout. You can optionally specify a directory with --output-directory.  If you specify a directory, Kubernetes will build a set of files in that directory.  By default, only dumps things in the current namespace and 'kube-system' namespace, but you can switch to a different namespace with the --namespaces flag, or specify --all-namespaces to dump all namespaces.
+
+ The command also dumps the logs of all of the pods in the cluster; these logs are dumped into different directories based on namespace and pod name.
+
+Examples:
+  # Dump current cluster state to stdout
+  kubectl cluster-info dump
+  
+  # Dump current cluster state to /path/to/cluster-state
+  kubectl cluster-info dump --output-directory=/path/to/cluster-state
+  
+  # Dump all namespaces to stdout
+  kubectl cluster-info dump --all-namespaces
+  
+  # Dump a set of namespaces to /path/to/cluster-state
+  kubectl cluster-info dump --namespaces default,kube-system --output-directory=/path/to/cluster-state
+
+Options:
+    -A, --all-namespaces=false:
+	If true, dump all namespaces.  If true, --namespaces is ignored.
+
+    --allow-missing-template-keys=true:
+	If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats.
+
+    --namespaces=[]:
+	A comma separated list of namespaces to dump.
+
+    -o, --output='json':
+	Output format. One of: (json, yaml, name, go-template, go-template-file, template, templatefile, jsonpath, jsonpath-as-json, jsonpath-file).
+
+    --output-directory='':
+	Where to output the files.  If empty or '-' uses stdout, otherwise creates a directory hierarchy in that directory
+
+    --pod-running-timeout=20s:
+	The length of time (like 5s, 2m, or 3h, higher than zero) to wait until at least one pod is running
+
+    --show-managed-fields=false:
+	If true, keep the managedFields when printing objects in JSON or YAML format.
+
+    --template='':
+	Template string or path to template file to use when -o=go-template, -o=go-template-file. The template format is golang templates [http://golang.org/pkg/text/template/#pkg-overview].
+
+Usage:
+  kubectl cluster-info dump [flags] [options]
+
+Use "kubectl options" for a list of global command-line options (applies to all commands).
+[0]
+### kubectl get --help
+Display one or many resources.
+
+ Prints a table of the most important information about the specified resources. You can filter the list using a label selector and the --selector flag. If the desired resource type is namespaced you will only see results in the current namespace if you don't specify any namespace.
+
+ By specifying the output as 'template' and providing a Go template as the value of the --template flag, you can filter the attributes of the fetched resources.
+
+Use "kubectl api-resources" for a complete list of supported resources.
+
+Examples:
+  # List all pods in ps output format
+  kubectl get pods
+  
+  # List all pods in ps output format with more information (such as node name)
+  kubectl get pods -o wide
+  
+  # List a single replication controller with specified NAME in ps output format
+  kubectl get replicationcontroller web
+  
+  # List deployments in JSON output format, in the "v1" version of the "apps" API group
+  kubectl get deployments.v1.apps -o json
+  
+  # List a single pod in JSON output format
+  kubectl get -o json pod web-pod-13je7
+  
+  # List a pod identified by type and name specified in "pod.yaml" in JSON output format
+  kubectl get -f pod.yaml -o json
+  
+  # List resources from a directory with kustomization.yaml - e.g. dir/kustomization.yaml
+  kubectl get -k dir/
+  
+  # Return only the phase value of the specified pod
+  kubectl get -o template pod/web-pod-13je7 --template={{.status.phase}}
+  
+  # List resource information in custom columns
+  kubectl get pod test-pod -o custom-columns=CONTAINER:.spec.containers[0].name,IMAGE:.spec.containers[0].image
+  
+  # List all replication controllers and services together in ps output format
+  kubectl get rc,services
+  
+  # List one or more resources by their type and names
+  kubectl get rc/web service/frontend pods/web-pod-13je7
+  
+  # List the 'status' subresource for a single pod
+  kubectl get pod web-pod-13je7 --subresource status
+  
+  # List all deployments in namespace 'backend'
+  kubectl get deployments.apps --namespace backend
+  
+  # List all pods existing in all namespaces
+  kubectl get pods --all-namespaces
+
+Options:
+    -A, --all-namespaces=false:
+	If present, list the requested object(s) across all namespaces. Namespace in current context is ignored even if specified with --namespace.
+
+    --allow-missing-template-keys=true:
+	If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats.
+
+    --chunk-size=500:
+	Return large lists in chunks rather than all at once. Pass 0 to disable. This flag is beta and may change in the future.
+
+    --field-selector='':
+	Selector (field query) to filter on, supports '=', '==', and '!='.(e.g. --field-selector key1=value1,key2=value2). The server only supports a limited number of field queries per type.
+
+    -f, --filename=[]:
+	Filename, directory, or URL to files identifying the resource to get from a server.
+
+    --ignore-not-found=false:
+	If set to true, suppresses NotFound error for specific objects that do not exist. Using this flag with commands that query for collections of resources has no effect when no resources are found.
+
+    -k, --kustomize='':
+	Process the kustomization directory. This flag can't be used together with -f or -R.
+
+    -L, --label-columns=[]:
+	Accepts a comma separated list of labels that are going to be presented as columns. Names are case-sensitive. You can also use multiple flag options like -L label1 -L label2...
+
+    --no-headers=false:
+	When using the default or custom-column output format, don't print headers (default print headers).
+
+    -o, --output='':
+	Output format. One of: (json, yaml, name, go-template, go-template-file, template, templatefile, jsonpath, jsonpath-as-json, jsonpath-file, custom-columns, custom-columns-file, wide). See custom columns [https://kubernetes.io/docs/reference/kubectl/#custom-columns], golang template [http://golang.org/pkg/text/template/#pkg-overview] and jsonpath template [https://kubernetes.io/docs/reference/kubectl/jsonpath/].
+
+    --output-watch-events=false:
+	Output watch event objects when --watch or --watch-only is used. Existing objects are output as initial ADDED events.
+
+    --raw='':
+	Raw URI to request from the server.  Uses the transport specified by the kubeconfig file.
+
+    -R, --recursive=false:
+	Process the directory used in -f, --filename recursively. Useful when you want to manage related manifests organized within the same directory.
+
+    -l, --selector='':
+	Selector (label query) to filter on, supports '=', '==', '!=', 'in', 'notin'.(e.g. -l key1=value1,key2=value2,key3 in (value3)). Matching objects must satisfy all of the specified label constraints.
+
+    --server-print=true:
+	If true, have the server return the appropriate table output. Supports extension APIs and CRDs.
+
+    --show-kind=false:
+	If present, list the resource type for the requested object(s).
+
+    --show-labels=false:
+	When printing, show all labels as the last column (default hide labels column)
+
+    --show-managed-fields=false:
+	If true, keep the managedFields when printing objects in JSON or YAML format.
+
+    --sort-by='':
+	If non-empty, sort list types using this field specification.  The field specification is expressed as a JSONPath expression (e.g. '{.metadata.name}'). The field in the API resource specified by this JSONPath expression must be an integer or a string.
+
+    --subresource='':
+	If specified, gets the subresource of the requested object.
+
+    --template='':
+	Template string or path to template file to use when -o=go-template, -o=go-template-file. The template format is golang templates [http://golang.org/pkg/text/template/#pkg-overview].
+
+    -w, --watch=false:
+	After listing/getting the requested object, watch for changes.
+
+    --watch-only=false:
+	Watch for changes to the requested object(s), without listing/getting first.
+
+Usage:
+  kubectl get [(-o|--output=)json|yaml|name|go-template|go-template-file|template|templatefile|jsonpath|jsonpath-as-json|jsonpath-file|custom-columns|custom-columns-file|wide] (TYPE[.VERSION][.GROUP] [NAME | -l label] | TYPE[.VERSION][.GROUP]/NAME ...) [flags] [options]
+
+Use "kubectl options" for a list of global command-line options (applies to all commands).
+[0]
+### kubectl run --help
+Create and run a particular image in a pod.
+
+Examples:
+  # Start a nginx pod
+  kubectl run nginx --image=nginx
+  
+  # Start a hazelcast pod and let the container expose port 5701
+  kubectl run hazelcast --image=hazelcast/hazelcast --port=5701
+  
+  # Start a hazelcast pod and set environment variables "DNS_DOMAIN=cluster" and "POD_NAMESPACE=default" in the container
+  kubectl run hazelcast --image=hazelcast/hazelcast --env="DNS_DOMAIN=cluster" --env="POD_NAMESPACE=default"
+  
+  # Start a hazelcast pod and set labels "app=hazelcast" and "env=prod" in the container
+  kubectl run hazelcast --image=hazelcast/hazelcast --labels="app=hazelcast,env=prod"
+  
+  # Dry run; print the corresponding API objects without creating them
+  kubectl run nginx --image=nginx --dry-run=client
+  
+  # Start a nginx pod, but overload the spec with a partial set of values parsed from JSON
+  kubectl run nginx --image=nginx --overrides='{ "apiVersion": "v1", "spec": { ... } }'
+  
+  # Start a busybox pod and keep it in the foreground, don't restart it if it exits
+  kubectl run -i -t busybox --image=busybox --restart=Never
+  
+  # Start the nginx pod using the default command, but use custom arguments (arg1 .. argN) for that command
+  kubectl run nginx --image=nginx -- <arg1> <arg2> ... <argN>
+  
+  # Start the nginx pod using a different command and custom arguments
+  kubectl run nginx --image=nginx --command -- <cmd> <arg1> ... <argN>
+
+Options:
+    --allow-missing-template-keys=true:
+	If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats.
+
+    --annotations=[]:
+	Annotations to apply to the pod.
+
+    --attach=false:
+	If true, wait for the Pod to start running, and then attach to the Pod as if 'kubectl attach ...' were called.  Default false, unless '-i/--stdin' is set, in which case the default is true. With '--restart=Never' the exit code of the container process is returned.
+
+    --cascade='background':
+	Must be "background", "orphan", or "foreground". Selects the deletion cascading strategy for the dependents (e.g. Pods created by a ReplicationController). Defaults to background.
+
+    --command=false:
+	If true and extra arguments are present, use them as the 'command' field in the container, rather than the 'args' field which is the default.
+
+    --dry-run='none':
+	Must be "none", "server", or "client". If client strategy, only print the object that would be sent, without sending it. If server strategy, submit server-side request without persisting the resource.
+
+    --env=[]:
+	Environment variables to set in the container.
+
+    --expose=false:
+	If true, create a ClusterIP service associated with the pod.  Requires `--port`.
+
+    --field-manager='kubectl-run':
+	Name of the manager used to track field ownership.
+
+    -f, --filename=[]:
+	to use to replace the resource.
+
+    --force=false:
+	If true, immediately remove resources from API and bypass graceful deletion. Note that immediate deletion of some resources may result in inconsistency or data loss and requires confirmation.
+
+    --grace-period=-1:
+	Period of time in seconds given to the resource to terminate gracefully. Ignored if negative. Set to 1 for immediate shutdown. Can only be set to 0 when --force is true (force deletion).
+
+    --image='':
+	The image for the container to run.
+
+    --image-pull-policy='':
+	The image pull policy for the container.  If left empty, this value will not be specified by the client and defaulted by the server.
+
+    -k, --kustomize='':
+	Process a kustomization directory. This flag can't be used together with -f or -R.
+
+    -l, --labels='':
+	Comma separated labels to apply to the pod. Will override previous values.
+
+    --leave-stdin-open=false:
+	If the pod is started in interactive mode or with stdin, leave stdin open after the first attach completes. By default, stdin will be closed after the first attach completes.
+
+    -o, --output='':
+	Output format. One of: (json, yaml, name, go-template, go-template-file, template, templatefile, jsonpath, jsonpath-as-json, jsonpath-file).
+
+    --override-type='merge':
+	The method used to override the generated object: json, merge, or strategic.
+
+    --overrides='':
+	An inline JSON override for the generated object. If this is non-empty, it is used to override the generated object. Requires that the object supply a valid apiVersion field.
+
+    --pod-running-timeout=1m0s:
+	The length of time (like 5s, 2m, or 3h, higher than zero) to wait until at least one pod is running
+
+    --port='':
+	The port that this container exposes.
+
+    --privileged=false:
+	If true, run the container in privileged mode.
+
+    -q, --quiet=false:
+	If true, suppress prompt messages.
+
+    -R, --recursive=false:
+	Process the directory used in -f, --filename recursively. Useful when you want to manage related manifests organized within the same directory.
+
+    --restart='Always':
+	The restart policy for this Pod.  Legal values [Always, OnFailure, Never].
+
+    --rm=false:
+	If true, delete the pod after it exits.  Only valid when attaching to the container, e.g. with '--attach' or with '-i/--stdin'.
+
+    --save-config=false:
+	If true, the configuration of current object will be saved in its annotation. Otherwise, the annotation will be unchanged. This flag is useful when you want to perform kubectl apply on this object in the future.
+
+    --show-managed-fields=false:
+	If true, keep the managedFields when printing objects in JSON or YAML format.
+
+    -i, --stdin=false:
+	Keep stdin open on the container in the pod, even if nothing is attached.
+
+    --template='':
+	Template string or path to template file to use when -o=go-template, -o=go-template-file. The template format is golang templates [http://golang.org/pkg/text/template/#pkg-overview].
+
+    --timeout=0s:
+	The length of time to wait before giving up on a delete, zero means determine a timeout from the size of the object
+
+    -t, --tty=false:
+	Allocate a TTY for the container in the pod.
+
+    --wait=false:
+	If true, wait for resources to be gone before returning. This waits for finalizers.
+
+Usage:
+  kubectl run NAME --image=image [--env="key=value"] [--port=port] [--dry-run=server|client] [--overrides=inline-json] [--command] -- [COMMAND] [args...] [options]
+
+Use "kubectl options" for a list of global command-line options (applies to all commands).
+[0]
+### kubectl exec --help
+Execute a command in a container.
+
+Examples:
+  # Get output from running the 'date' command from pod mypod, using the first container by default
+  kubectl exec mypod -- date
+  
+  # Get output from running the 'date' command in ruby-container from pod mypod
+  kubectl exec mypod -c ruby-container -- date
+  
+  # Switch to raw terminal mode; sends stdin to 'bash' in ruby-container from pod mypod
+  # and sends stdout/stderr from 'bash' back to the client
+  kubectl exec mypod -c ruby-container -i -t -- bash -il
+  
+  # List contents of /usr from the first container of pod mypod and sort by modification time
+  # If the command you want to execute in the pod has any flags in common (e.g. -i),
+  # you must use two dashes (--) to separate your command's flags/arguments
+  # Also note, do not surround your command and its flags/arguments with quotes
+  # unless that is how you would execute it normally (i.e., do ls -t /usr, not "ls -t /usr")
+  kubectl exec mypod -i -t -- ls -t /usr
+  
+  # Get output from running 'date' command from the first pod of the deployment mydeployment, using the first container by default
+  kubectl exec deploy/mydeployment -- date
+  
+  # Get output from running 'date' command from the first pod of the service myservice, using the first container by default
+  kubectl exec svc/myservice -- date
+
+Options:
+    -c, --container='':
+	Container name. If omitted, use the kubectl.kubernetes.io/default-container annotation for selecting the container to be attached or the first container in the pod will be chosen
+
+    -f, --filename=[]:
+	to use to exec into the resource
+
+    --pod-running-timeout=1m0s:
+	The length of time (like 5s, 2m, or 3h, higher than zero) to wait until at least one pod is running
+
+    -q, --quiet=false:
+	Only print output from the remote session
+
+    -i, --stdin=false:
+	Pass stdin to the container
+
+    -t, --tty=false:
+	Stdin is a TTY
+
+Usage:
+  kubectl exec (POD | TYPE/NAME) [-c CONTAINER] [flags] -- COMMAND [args...] [options]
+
+Use "kubectl options" for a list of global command-line options (applies to all commands).
+[0]
+### kubectl top
+Display resource (CPU/memory) usage.
+
+ This command provides a view of recent resource consumption for nodes and pods. It fetches metrics from the Metrics Server, which aggregates this data from the kubelet on each node. The Metrics Server must be installed and running in the cluster for this command to work.
+
+ The metrics shown are specifically optimized for Kubernetes autoscaling decisions, such as those made by the Horizontal Pod Autoscaler (HPA) and Vertical Pod Autoscaler (VPA). Because of this, the values may not match those from standard OS tools like 'top', as the metrics are designed to provide a stable signal for autoscalers rather than for pinpoint accuracy.
+
+ When to use this command:
+
+  *  For on-the-fly spot-checks of resource usage (e.g. identify which pods are consuming the most resources at a glance, or get a quick sense of the load on your nodes)
+  *  Understand current resource consumption patterns
+  *  Validate the behavior of your HPA or VPA configurations by seeing the metrics they use for scaling decisions.
+
+ It is not intended to be a replacement for full-featured monitoring solutions. Its primary design goal is to provide a low-overhead signal for autoscalers, not to be a perfectly accurate monitoring tool. For high-accuracy reporting, historical analysis, dashboarding, or alerting, you should use a dedicated monitoring solution.
+
+Available Commands:
+  node          Display resource (CPU/memory) usage of nodes
+  pod           Display resource (CPU/memory) usage of pods
+
+Usage:
+  kubectl top [flags] [options]
+
+Use "kubectl top <command> --help" for more information about a given command.
+Use "kubectl options" for a list of global command-line options (applies to all commands).
+[1]
+### kubectl top pod nope
+Error from server (NotFound): pods "nope" not found
+[1]
+### kubectl create token nope
+error: failed to create token: serviceaccounts "nope" not found
+[1]
+### crictl exec nope id
+E0101 20:15:42.767284   83509 log.go:32] "Exec cmd from runtime service failed" err="rpc error: code = NotFound desc = failed to find container \"nope\" in store: not found" containerID="nope" cmd=["id"]
+execing command in container nope: rpc error: code = NotFound desc = failed to find container "nope" in store: not found
+[1]
+### crictl logs nope
+E0101 20:15:42.846119   83525 log.go:32] "ContainerStatus from runtime service failed" err="rpc error: code = NotFound desc = an error occurred when try to find container \"nope\": not found" containerID="nope"
+time="2027-01-01T20:15:42-05:00" level=fatal msg="rpc error: code = NotFound desc = an error occurred when try to find container \"nope\": not found"
+[1]
+### crictl inspect nope
+E0101 20:15:42.921190   83541 log.go:32] "ContainerStatus from runtime service failed" err="rpc error: code = NotFound desc = an error occurred when try to find container \"nope\": not found" containerID="nope"
+time="2027-01-01T20:15:42-05:00" level=fatal msg="get the status of containers: get container status: rpc error: code = NotFound desc = an error occurred when try to find container \"nope\": not found"
+[1]
+### crictl rmi nope
+no such image nope
+[1]
+### crictl foo
+No help topic for 'foo'
+[3]
+### crictl
+NAME:
+   crictl - client for CRI
+
+USAGE:
+   crictl [global options] command [command options]
+
+VERSION:
+   v1.34.0-k3s2
+
+COMMANDS:
+   attach                 Attach to a running container
+   checkpoint             Checkpoint one or more running containers
+   completion             Output shell completion code
+   config                 Get, set and list crictl configuration options
+   create                 Create a new container
+   events, event          Stream the events of containers
+   exec                   Run a command in a running container
+   imagefsinfo            Return image filesystem info
+   images, image, img     List images
+   info                   Display information of the container runtime
+   inspect                Display the status of one or more containers
+   inspecti               Return the status of one or more images
+   inspectp               Display the status of one or more pods
+   logs                   Fetch the logs of a container
+   metricdescs            List metric descriptors. Returns information about the metrics available through the CRI.
+   metricsp               List pod metrics. Metrics are unstructured key/value pairs gathered by CRI meant to replace cAdvisor's /metrics/cadvisor endpoint.
+   pods                   List pods
+   port-forward           Forward local port to a pod
+   ps                     List containers
+   pull                   Pull an image from a registry
+   rm                     Remove one or more containers
+   rmi                    Remove one or more images
+   rmp                    Remove one or more pods
+   run                    Run a new container inside a sandbox
+   runp                   Run a new pod
+   runtime-config         Retrieve the container runtime configuration
+   start                  Start one or more created containers
+   stats                  List container(s) resource usage statistics
+   statsp                 List pod statistics. Stats represent a structured API that will fulfill the Kubelet's /stats/summary endpoint.
+   stop                   Stop one or more running containers
+   stopp                  Stop one or more running pods
+   update                 Update one or more running containers
+   update-runtime-config  Update the runtime configuration
+   version                Display runtime version information
+   help, h                Shows a list of commands or help for one command
+
+GLOBAL OPTIONS:
+   --config value, -c value                   Location of the client config file. If not specified and the default does not exist, the program's directory is searched as well (default: "/etc/crictl.yaml") [$CRI_CONFIG_FILE]
+   --debug, -D                                Enable debug mode (default: false)
+   --enable-tracing                           Enable OpenTelemetry tracing. (default: false)
+   --image-endpoint value, -i value           Endpoint of CRI image manager service (default: uses 'runtime-endpoint' setting) [$IMAGE_SERVICE_ENDPOINT]
+   --profile-cpu value                        Write a pprof CPU profile to the provided path.
+   --profile-mem value                        Write a pprof memory profile to the provided path.
+   --runtime-endpoint value, -r value         Endpoint of CRI container runtime service (default: uses in order the first successful one of [unix:///run/k3s/containerd/containerd.sock unix:///var/run/dockershim.sock unix:///run/containerd/containerd.sock unix:///run/crio/crio.sock unix:///var/run/cri-dockerd.sock]). Default is now deprecated and the endpoint should be set instead. [$CONTAINER_RUNTIME_ENDPOINT]
+   --timeout value, -t value                  Timeout of connecting to the server in seconds (e.g. 2s, 20s.). 0 or less is set to default (default: 2s)
+   --tracing-endpoint value                   Address to which the gRPC tracing collector will send spans to. (default: "127.0.0.1:4317")
+   --tracing-sampling-rate-per-million value  Number of samples to collect per million OpenTelemetry spans. Set to 1000000 or -1 to always sample. (default: -1)
+   --help, -h                                 Show help (default: false)
+   --version, -v                              Print the version (default: false)
+[0]
+### ctr
+NAME:
+   ctr - 
+                 __
+           _____/ /______
+          / ___/ __/ ___/
+         / /__/ /_/ /
+         \___/\__/_/
+
+         containerd CLI
+
+
+USAGE:
+   ctr [global options] command [command options]
+
+VERSION:
+   v2.2.5-k3s2
+
+DESCRIPTION:
+   
+   ctr is an unsupported debug and administrative client for interacting
+   with the containerd daemon. Because it is unsupported, the commands,
+   options, and operations are not guaranteed to be backward compatible or
+   stable from release to release of the containerd project.
+
+COMMANDS:
+   plugins, plugin            Provides information about containerd plugins
+   version                    Print the client and server versions
+   containers, c, container   Manage containers
+   content                    Manage content
+   events, event              Display containerd events
+   images, image, i           Manage images
+   leases                     Manage leases
+   namespaces, namespace, ns  Manage namespaces
+   pprof                      Provide golang pprof outputs for containerd
+   run                        Run a container
+   snapshots, snapshot        Manage snapshots
+   tasks, t, task             Manage tasks
+   install                    Install a new package
+   oci                        OCI tools
+   sandboxes, sandbox, sb, s  Manage sandboxes
+   info                       Print the server info
+   deprecations               
+   shim                       Interact with a shim directly
+   help, h                    Shows a list of commands or help for one command
+
+GLOBAL OPTIONS:
+   --debug                      Enable debug output in logs (default: false)
+   --address value, -a value    Address for containerd's GRPC server (default: "/run/k3s/containerd/containerd.sock") [$CONTAINERD_ADDRESS]
+   --timeout value              Total timeout for ctr commands (default: 0s)
+   --connect-timeout value      Timeout for connecting to containerd (default: 0s)
+   --namespace value, -n value  Namespace to use with commands (default: "k8s.io") [$CONTAINERD_NAMESPACE]
+   --help, -h                   Show help (default: false)
+   --version, -v                Print the version (default: false)
+[0]
+### ctr foo
+No help topic for 'foo'
+[3]

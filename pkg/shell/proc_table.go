@@ -61,7 +61,7 @@ func ExtractCmdName(cmdline string) string {
 	fields := strings.Fields(clause)
 	wrappers := map[string]bool{
 		"nohup": true, "setsid": true, "sudo": true, "doas": true, "pfexec": true,
-		"nice": true, "ionice": true, "timeout": true, "env": true,
+		"nice": true, "ionice": true, "timeout": true, "env": true, "stdbuf": true,
 	}
 	for _, field := range fields {
 		tok := strings.Trim(field, `"'`)
@@ -77,6 +77,9 @@ func ExtractCmdName(cmdline string) string {
 		}
 		if strings.HasPrefix(tok, "-") {
 			continue
+		}
+		if _, err := strconv.ParseFloat(strings.TrimRight(tok, "smhd"), 64); err == nil {
+			continue // such as nice's increment or timeout's limit
 		}
 		return base
 	}

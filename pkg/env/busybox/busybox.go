@@ -78,14 +78,16 @@ type Config struct {
 	Applets           []string
 	Processes         []Process
 	Sites             []webapp.Site
-	ShellPPID         int // PPID shown for the interactive shell in ps/top
-	SSHPID            int // optional PPID override for SSH sessions (when SSH_CLIENT/SSH_CONNECTION is set)
+	Peers             map[string][]webapp.Site // of other machines simulated here, by name and address
+	ShellPPID         int                      // PPID shown for the interactive shell in ps/top
+	SSHPID            int                      // optional PPID override for SSH sessions (when SSH_CLIENT/SSH_CONNECTION is set)
 	Load              [3]float64
 	Mem               Memory
 	StrictUname       bool // reject unknown uname flags with BusyBox error
 	StrictFree        bool // BusyBox < 1.24 free(1) takes no unit flags (-b/-k/-m/-g)
 	CompactID         bool // use shell.RunIDCompact (OpenWrt) instead of shell.RunID
 	TopShowCPUColumn  bool // BusyBox 1.36+ top shows a CPU column before %CPU
+	TopRSS            bool // BusyBox 1.37+ top shows resident memory rather than virtual
 	TopAllProcs       bool // show full process table in top (vs top 3 daemons)
 	// The options below follow the BusyBox build configuration.
 	PsTime      bool // CONFIG_DESKTOP + FEATURE_PS_TIME: ps prints PID USER TIME COMMAND
@@ -123,9 +125,10 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 	reg(linuxcmd.CmdWhich, "/bin/which", "/usr/bin/which")
 	reg(linuxcmd.CmdBusyBoxLs, "/bin/ls", "/usr/bin/ls")
 	reg(linuxcmd.CmdStat, "/bin/stat", "/usr/bin/stat")
-	reg(linuxcmd.CmdGNUTar, "/bin/tar", "/usr/bin/tar")
+	reg(linuxcmd.BusyBoxTar(cfg.Version, cfg.BuildDate), "/bin/tar", "/usr/bin/tar")
 	reg(posixcmd.CmdGNUDD, "/bin/dd", "/usr/bin/dd")
 	reg(posixcmd.CmdBusyBoxCat, "/bin/cat", "/usr/bin/cat")
+	reg(posixcmd.CmdBusyBoxBase64, "/bin/base64", "/usr/bin/base64")
 	reg(posixcmd.CmdBusyBoxChmod, "/bin/chmod", "/usr/bin/chmod")
 	reg(linuxcmd.CmdLsmod, "/sbin/lsmod", "/usr/sbin/lsmod", "/bin/lsmod", "/usr/bin/lsmod")
 	reg(linuxcmd.CmdSysctl, "/sbin/sysctl", "/usr/sbin/sysctl")
@@ -173,6 +176,7 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 		CurlUA:      curlUA,
 		BusyBoxWget: true,
 		Sites:       cfg.Sites,
+		Peers:       cfg.Peers,
 		LocalHosts:  []string{cfg.Hostname, cfg.IPv4},
 	}
 	if cfg.Version == "1.22.1" {
@@ -205,8 +209,13 @@ func NewCommand(cfg *Config, cmds map[string]shell.Command) shell.Command {
 	// missing answers an applet with no handler: one this build has goes to
 	// the shell's fallback, any other is not compiled in.
 	missing := func(ctx context.Context, p *shell.Proc, name string) int {
-		if _, ok := slices.BinarySearch(applets, name); ok && p.Sh.Unknown != nil {
-			return p.Delegate(ctx)
+		if _, ok := slices.BinarySearch(applets, name); ok {
+			if code, ok := p.Netcat(ctx); ok { // such as ftpget
+				return code
+			}
+			if p.Sh.Unknown != nil {
+				return p.Delegate(ctx)
+			}
 		}
 		p.Errorf("%s: applet not found", name)
 		return 127
@@ -609,6 +618,11 @@ func renderBusyBoxTopFrame(cfg *Config, p *shell.Proc, st unixcmd.MonitorState) 
 	} else {
 		sb.WriteString("  PID  PPID USER     STAT   VSZ %VSZ %CPU COMMAND\n")
 	}
+	if cfg.TopRSS {
+		frame := strings.Replace(sb.String(), "  VSZ %VSZ", "  RSS %RSS", 1)
+		sb.Reset()
+		sb.WriteString(frame)
+	}
 	display := slices.Clone(rows)
 	if !cfg.TopAllProcs && len(cfg.Processes) > 0 {
 		display = slices.Clone(cfg.Processes)
@@ -903,8 +917,9 @@ func obscure(old, pw, user, gecos, hostname string) string {
 	return ""
 }
 
-// OutboundStub blocks outbound network clients (nc, tftp, telnet, ssh) while
-// reporting every attempt via cfg.OnOutbound.
+// OutboundStub runs the outbound network clients the shell's Netcat hook
+// simulates (nc, tftp), and blocks the rest (telnet, ssh), reporting each
+// blocked attempt via cfg.OnOutbound.
 func OutboundStub(cfg *Config) shell.Command {
 	errFmt := cfg.OutboundErrFormat
 	if errFmt == "" {
@@ -912,11 +927,11 @@ func OutboundStub(cfg *Config) shell.Command {
 	}
 	return func(ctx context.Context, p *shell.Proc) int {
 		tool := path.Base(p.Args[0])
-		if cfg.OnOutbound != nil {
-			cfg.OnOutbound(tool, p.Args[1:])
-		}
 		if code, ok := p.Netcat(ctx); ok {
 			return code
+		}
+		if cfg.OnOutbound != nil {
+			cfg.OnOutbound(tool, p.Args[1:])
 		}
 		p.Errorf(errFmt, tool)
 		return 1

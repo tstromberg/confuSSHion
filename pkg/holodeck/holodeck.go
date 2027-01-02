@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"net"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 	"sync"
@@ -131,6 +132,9 @@ type Config struct {
 	Auth      auth.Authenticator
 	OnCommand func(sess *store.Session, cmd string)
 	OnSample  func(path, sourceURL string, sha256, data []byte)
+	// OnPackage, if set, receives the package URL of each artifact, such as
+	// a container image, that a session's commands download.
+	OnPackage func(purl string)
 	// Net opens the outbound connections nc makes; nil keeps nc offline.
 	Net             Dialer
 	Fetcher         URLFetcher
@@ -166,8 +170,9 @@ type lockedCred struct {
 }
 
 type activeCmd struct {
-	sid string
-	cmd string
+	sid     string
+	cmd     string
+	partial bool // the connection was lost before the whole file arrived
 }
 
 // Holodeck manages SSH session interactions, per-IP VFS overlays, auth
@@ -181,6 +186,7 @@ type Holodeck struct {
 	base            *vfs.Base
 	onCommand       func(sess *store.Session, cmd string)
 	onSample        func(path, sourceURL string, sha256, data []byte)
+	onPackage       func(purl string)
 	net             Dialer
 	fetcher         URLFetcher
 	onSessionEnd    func(sess *store.Session)
@@ -275,6 +281,7 @@ func New(cfg Config) *Holodeck { //nolint:gocritic // value-typed Config preserv
 		base:            seededBase,
 		onCommand:       cfg.OnCommand,
 		onSample:        cfg.OnSample,
+		onPackage:       cfg.OnPackage,
 		net:             cfg.Net,
 		fetcher:         fetcher,
 		onSessionEnd:    cfg.OnSessionEnd,
@@ -435,6 +442,7 @@ func (h *Holodeck) clearActiveCmd(sid string) {
 func (h *Holodeck) bindSessionSampleHooks(ctx context.Context, fsys *vfs.FS, sess *store.Session) {
 	ctx = context.WithoutCancel(ctx)
 	remoteIP, sid, overlay := sess.RemoteIP, sess.SID, fsys.Over
+	fsys.OnPackage = h.onPackage
 	fsys.OnSampleRead = func(p string, data []byte) {
 		act := h.getActiveCmd(sid)
 		act.sid = sid
@@ -443,7 +451,13 @@ func (h *Holodeck) bindSessionSampleHooks(ctx context.Context, fsys *vfs.FS, ses
 	fsys.OnSampleWrite = func(p string, data []byte, appended bool) {
 		act := h.getActiveCmd(sid)
 		act.sid = sid
+		act.partial = fsys.Interrupted
 		h.noteSampleWrite(ctx, remoteIP, overlay, p, data, act, appended)
+	}
+	fsys.OnPartialSample = func(p string, data []byte) {
+		act := h.getActiveCmd(sid)
+		act.sid, act.partial = sid, true
+		h.noteSampleWrite(ctx, remoteIP, overlay, p, data, act, false)
 	}
 }
 
@@ -556,8 +570,12 @@ func (h *Holodeck) recordSampleWrite(ctx context.Context, remoteIP string, ov *v
 	if sourceURL == "" {
 		sourceURL = deriveSourceURL(act.cmd, remoteIP, p)
 	}
-	if sourceURL != "" {
+	if !act.partial { // the whole of one may still be harvested
 		h.markURLFetched(sourceURL)
+	}
+	op := "write"
+	if act.partial {
+		op = store.OpPartial
 	}
 	if h.store != nil {
 		var err error
@@ -569,7 +587,7 @@ func (h *Holodeck) recordSampleWrite(ctx context.Context, remoteIP string, ov *v
 				SHA256:  digest,
 				SID:     act.sid,
 				TS:      time.Now().UTC(),
-				Op:      "write",
+				Op:      op,
 				Path:    p,
 				Command: act.cmd,
 			}
@@ -582,8 +600,8 @@ func (h *Holodeck) recordSampleWrite(ctx context.Context, remoteIP string, ov *v
 	if sourceURL != "" {
 		urlPart = fmt.Sprintf(" url=%q", sourceURL)
 	}
-	klog.Infof("session[%s] sample write from=%s path=%q size=%d sha256=%s cmd=%q%s%s https://sha256.is/%s",
-		act.sid, remoteIP, p, len(data), hexHash, act.cmd, urlPart, h.formatCachedVerdict(ctx, digest), hexHash)
+	klog.Infof("session[%s] sample %s from=%s path=%q size=%d sha256=%s cmd=%q%s%s https://sha256.is/%s",
+		act.sid, op, remoteIP, p, len(data), hexHash, act.cmd, urlPart, h.formatCachedVerdict(ctx, digest), hexHash)
 	if h.onSample != nil {
 		uploadPath, uploadDigest, uploadData := p, digest, data
 		if decoded, ok := webapp.DecodeBase64Blob(p, data); ok {
@@ -597,8 +615,10 @@ func (h *Holodeck) recordSampleWrite(ctx context.Context, remoteIP string, ov *v
 var cmdURLRe = regexp.MustCompile(`(?i)\b(?:https?|ftp|scp|sftp)://[^\s'"<>|;&)]+`)
 
 // deriveSourceURL infers the observed provenance URL for a captured write when
-// the transfer tool did not register one explicitly on the VFS overlay (e.g.
-// inbound SCP/SFTP uploads or `curl <url> > file` shell redirects).
+// the transfer tool did not register one explicitly on the VFS overlay, as
+// for inbound SCP and SFTP uploads. A file gets a URL from cmd only if it is
+// named like it: others, such as one a downloaded script unpacks, are not
+// what that URL serves.
 func deriveSourceURL(cmd, remoteIP, vfsPath string) string {
 	trimmed := strings.TrimSpace(cmd)
 	switch {
@@ -608,9 +628,9 @@ func deriveSourceURL(cmd, remoteIP, vfsPath string) string {
 		return formatPeerURL("scp", remoteIP, vfsPath)
 	default:
 	}
-	if raw := cmdURLRe.FindString(trimmed); raw != "" {
+	for _, raw := range cmdURLRe.FindAllString(trimmed, -1) {
 		u, err := url.Parse(raw)
-		if err == nil && u.Hostname() != "" {
+		if err == nil && u.Hostname() != "" && path.Base(u.Path) == path.Base(vfsPath) {
 			u.User = nil
 			return u.String()
 		}

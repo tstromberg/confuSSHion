@@ -20,6 +20,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/kubeapi"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -77,6 +78,10 @@ type llmExecReply struct {
 	Exit   int                `json:"exit"`
 }
 
+// kubectlPath is in the build information Go puts in every kubectl, and in no
+// other program.
+var kubectlPath = []byte("path\tk8s.io/kubernetes/cmd/kubectl\n")
+
 var (
 	errInvalidExecReply  = errors.New("invalid structured execution response")
 	errDeclinedExecReply = errors.New("model declined execution response")
@@ -117,6 +122,19 @@ func (h *Holodeck) handleUnknownProgramEnv(
 	}
 	node, statErr := proc.Sh.FS.Stat(proc.Path)
 	isBaseBinary := statErr == nil && node.Data == nil
+	if _, mod, found := bytes.Cut(data, kubectlPath); native == nil && !isBaseBinary && found {
+		if cluster, ok := curEnv.(interface{ Kubernetes() *kubeapi.App }); ok {
+			// Recent ones say which version they are; others may have come from
+			// an address that does.
+			source := proc.Sh.FS.Over.SourceURL(proc.Path)
+			if line, _, _ := bytes.Cut(mod, []byte("\n")); bytes.HasPrefix(line, []byte("mod\tk8s.io/kubernetes\tv")) {
+				source = string(line)
+			}
+			klog.Infof("session[%s] downloaded kubectl path=%q source=%q args=%q answered by the cluster",
+				sessionID(sess), proc.Path, source, proc.Args)
+			return cluster.Kubernetes().Kubectl(ctx, proc, source)
+		}
+	}
 	if native == nil && !isBaseBinary && h.isDroppedBot(ctx, data) {
 		klog.Infof("session[%s] dropped bot path=%q args=%q answered locally: silent, in the background",
 			sessionID(sess), proc.Path, proc.Args)

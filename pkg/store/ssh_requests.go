@@ -45,11 +45,36 @@ func (s *Store) SessionConnection(ctx context.Context, sid string) (string, erro
 	return connectionID, err
 }
 
+// SSHRequestBytes returns the total size of the values and hex-encoded
+// payloads of the requests received on connectionID, without reading them.
+func (s *Store) SSHRequestBytes(ctx context.Context, connectionID string) (int64, error) {
+	var total int64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(octet_length(value) + 2 * octet_length(payload)), 0)
+		FROM ssh_requests WHERE connection_id = ?`, connectionID).Scan(&total)
+	return total, err
+}
+
+// ListSSHRequestEnds returns the first and last n channel requests received on
+// connectionID in arrival order. Values are cut to maxValue characters and
+// payloads to maxPayload bytes before they are read into memory.
+func (s *Store) ListSSHRequestEnds(ctx context.Context, connectionID string, n, maxValue, maxPayload int) ([]SSHRequest, error) {
+	return s.querySSHRequests(ctx, `
+		SELECT ts, type, substr(value, 1, ?2), substr(payload, 1, ?3), want_reply FROM ssh_requests
+		WHERE id IN (SELECT id FROM (SELECT id FROM ssh_requests WHERE connection_id = ?1 ORDER BY id LIMIT ?4))
+		   OR id IN (SELECT id FROM (SELECT id FROM ssh_requests WHERE connection_id = ?1 ORDER BY id DESC LIMIT ?4))
+		ORDER BY id`, connectionID, maxValue, maxPayload, n)
+}
+
 // ListSSHRequests returns the channel requests received on connectionID in
 // arrival order.
-func (s *Store) ListSSHRequests(ctx context.Context, connectionID string) (out []SSHRequest, err error) {
-	rows, err := s.db.QueryContext(ctx,
+func (s *Store) ListSSHRequests(ctx context.Context, connectionID string) ([]SSHRequest, error) {
+	return s.querySSHRequests(ctx,
 		`SELECT ts, type, value, payload, want_reply FROM ssh_requests WHERE connection_id = ? ORDER BY id`, connectionID)
+}
+
+func (s *Store) querySSHRequests(ctx context.Context, query string, args ...any) (out []SSHRequest, err error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

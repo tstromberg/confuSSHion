@@ -117,6 +117,9 @@ type redisBackend struct {
 	recorded  int // transcript bytes kept
 	exchanges int
 	mu        sync.Mutex
+	// running is held while a command runs: a cron job and a module command
+	// that fetch the same file would otherwise interleave their writes.
+	running sync.Mutex
 	// privileged is set when the server may write anywhere; otherwise a
 	// SAVE needs write and search permission on its directory, as the
 	// temporary file Redis renames into place does.
@@ -183,6 +186,8 @@ func (b *redisBackend) takePending() (input, transcript string) {
 // Run runs cmd in the persona's shell as the server's account, after
 // recording the commands that led to it, and returns its output.
 func (b *redisBackend) Run(origin, cmd string) string {
+	b.running.Lock()
+	defer b.running.Unlock()
 	ss := b.sessionFlushed(cmd)
 	klog.Infof("redis from=%s code execution origin=%q cmd=%q", b.remote, origin, truncateSQL(cmd))
 	// The "rce" event marks the command as code execution the Redis server

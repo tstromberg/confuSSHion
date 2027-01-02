@@ -25,11 +25,11 @@ func (e *Env) cmdSSH(_ context.Context, p *shell.Proc) int {
 
 func (e *Env) cmdRemoteStub(ctx context.Context, p *shell.Proc) int {
 	tool := path.Base(p.Args[0])
-	if e.OnOutbound != nil {
-		e.OnOutbound(tool, p.Args[1:])
-	}
 	if code, ok := p.Netcat(ctx); ok {
 		return code
+	}
+	if e.OnOutbound != nil {
+		e.OnOutbound(tool, p.Args[1:])
 	}
 	p.Errorf("%s: unable to connect to remote host: Connection timed out", tool)
 	return 1

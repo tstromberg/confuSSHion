@@ -233,8 +233,10 @@ RESOLVED_STYX_PORT="${LAST_REGISTERED_PORT}"
 
 # The persona's other web applications listen on their own ports: Next.js on
 # 3000, Apache with Movable Type on 8000, GeoServer and Kestra sharing 8080 by path,
-# the Docker Engine API on 2375 (feasible Linux and modern Windows personas), and the
-# Ubuntu and Raspberry Pi personas' Vite dev server on 5173 (all plain HTTP). By default
+# the Docker Engine API on 2375 (feasible Linux and modern Windows personas),
+# k3s's API server on 6443 and kubelet on 10250 (mainstream Linux personas, TLS; Wolfi's
+# EKS cluster is only reachable from within its pods), and the
+# Ubuntu and Raspberry Pi personas' Vite dev server on 5173 (the others plain HTTP). By default
 # (on port 22) open the ones this persona runs — or all of them when rotation
 # is enabled so any rotated persona's web apps are reachable.
 # WEB_EXTRA_PORTS overrides the list (space-separated; empty disables).
@@ -246,15 +248,21 @@ if [ "${WEB_EXTRA_PORTS}" = "unset" ]; then
             if [ "${PERSONA_POOL}" = "windows" ]; then
                 WEB_EXTRA_PORTS="2375 3000 8000 8080"
             else
-                WEB_EXTRA_PORTS="2375 3000 5173 8000 8080"
+                WEB_EXTRA_PORTS="2375 3000 5173 6443 8000 8080 10250"
             fi
         else
             case "${PERSONA}" in
                 ubuntu-amd64|raspios|random)
-                    WEB_EXTRA_PORTS="2375 3000 5173 8000 8080" ;;
-                debian-riscv|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux|windows11|windows-server-2022|windows-server-2025)
+                    WEB_EXTRA_PORTS="2375 3000 5173 6443 8000 8080 10250" ;;
+                fedora|opensuse-leap|almalinux-ua|astra-linux)
+                    WEB_EXTRA_PORTS="2375 3000 6443 8000 8080 10250" ;;
+                debian-riscv|openeuler-loongarch)
+                    WEB_EXTRA_PORTS="2375 3000 6443 8000 8080 10250" ;;
+                windows11|windows-server-2022|windows-server-2025)
                     WEB_EXTRA_PORTS="2375 3000 8000 8080" ;;
-                debian-amd64|endeavouros|nixos|wolfi|openwrt)
+                debian-amd64|endeavouros|nixos)
+                    WEB_EXTRA_PORTS="2375 6443 10250" ;;
+                wolfi|openwrt)
                     WEB_EXTRA_PORTS="2375" ;;
                 redstar)
                     WEB_EXTRA_PORTS="2375 8000 8080" ;;

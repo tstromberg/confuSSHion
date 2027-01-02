@@ -16,6 +16,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/aiapi"
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/k3s"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
@@ -80,6 +81,7 @@ type Env struct {
 	mt         *movabletype.App
 	pg         *pgsql.Instance
 	docker     *dockerapi.App
+	k3s        *k3s.Node
 	laravel    *laravel.App
 	redis      *redis.Instance
 	traefik    *traefik.App
@@ -142,6 +144,9 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e.applyLinuxFS(nodes)
 	addPackages(nodes, e.BootTime.AddDate(0, 0, -44))
 	e.settleDirs(nodes)
+	if err := e.addKubernetes(nodes); err != nil {
+		return nil, fmt.Errorf("ubuntuamd64: %w", err)
+	}
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
 		return nil, fmt.Errorf("ubuntuamd64: build base vfs: %w", err)

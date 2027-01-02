@@ -19,6 +19,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/k3s"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
@@ -81,6 +82,7 @@ type Env struct {
 	kestra     *kestra.App
 	mt         *movabletype.App
 	docker     *dockerapi.App
+	k3s        *k3s.Node
 	pg         *pgsql.Instance
 	redis      *redis.Instance
 	Config     Config
@@ -155,6 +157,9 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e.addWebApps(nodes)
 	e.addRedis(nodes)
 	e.Users = parseUsers(nodes)
+	if err := e.addKubernetes(nodes); err != nil {
+		return nil, fmt.Errorf("raspios: %w", err)
+	}
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
 		return nil, fmt.Errorf("raspios: build base vfs: %w", err)
@@ -382,7 +387,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
 		"readlink", "basename", "dirname", "seq", "file", "strings",
 		"true", "false", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum", "crontab", "nohup", "setsid",
-		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr",
+		"nice", "ionice", "timeout", "test", "[", "stdbuf", "screen", "tmux", "unzip", "chattr", "lsattr",
 		"systemctl", "systemd-detect-virt", "journalctl", "hostnamectl", "timedatectl", "loginctl",
 		"apt", "apt-get", "apt-cache", "dpkg",
 		"vcgencmd", "raspi-config", "pinctrl", "gpiodetect", "gpioinfo", "rpi-eeprom-update", "nmcli",
@@ -498,6 +503,7 @@ func populateDev(nodes map[string]*vfs.Node, now time.Time) {
 	}{
 		{"/dev/null", fs.ModeDevice | fs.ModeCharDevice | 0o666, 1, 3},
 		{"/dev/zero", fs.ModeDevice | fs.ModeCharDevice | 0o666, 1, 5},
+		{"/dev/full", fs.ModeDevice | fs.ModeCharDevice | 0o666, 1, 7},
 		{"/dev/random", fs.ModeDevice | fs.ModeCharDevice | 0o666, 1, 8},
 		{"/dev/urandom", fs.ModeDevice | fs.ModeCharDevice | 0o666, 1, 9},
 		{"/dev/tty", fs.ModeDevice | fs.ModeCharDevice | 0o666, 5, 0},

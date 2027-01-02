@@ -17,8 +17,10 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/busybox"
+	"github.com/tstromberg/confuSSHion/pkg/env/container"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/kubeapi"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
@@ -62,6 +64,10 @@ type Env struct {
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
 	docker     *dockerapi.App
+	cluster    *kubeapi.App
+	node       func() *container.Node // the one the pod is on
+	image      map[string]*vfs.Node   // what containers of wolfi-base take from this one
+	busybox    *vfs.Node
 	Config     Config
 	Users      []env.User
 }
@@ -87,8 +93,20 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	if nodes == nil {
 		nodes = make(map[string]*vfs.Node)
 	}
-	e.applyPersona(nodes)
+	if err := e.addCluster(); err != nil {
+		return nil, fmt.Errorf("wolfi: %w", err)
+	}
+	files, environ, err := e.cluster.Pod()
+	if err != nil {
+		return nil, fmt.Errorf("wolfi: %w", err)
+	}
+	e.applyPersona(nodes, environ)
+	e.account(nodes, files)
 	e.addDocker(nodes)
+	e.busybox, e.image = nodes["/usr/bin/busybox"], map[string]*vfs.Node{}
+	for _, p := range []string{"/etc/os-release", "/etc/passwd", "/etc/group", "/etc/resolv.conf"} {
+		e.image[p] = nodes[p]
+	}
 	e.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
@@ -227,7 +245,7 @@ func parseUsers(nodes map[string]*vfs.Node) []env.User {
 	return users
 }
 
-func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
+func (e *Env) applyPersona(nodes map[string]*vfs.Node, environ []string) {
 	now := e.BootTime.Add(-2 * time.Minute) // the image's layers predate the pod
 	putDir := func(p string, mode fs.FileMode) {
 		if nodes[p] == nil {
@@ -317,7 +335,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/krb5.conf", etcKrb5Conf, 0o644)
 	putFile("/etc/ssl/openssl.cnf", etcOpenSSLConf, 0o644)
 	putFile("/etc/ssl/ca.cnf", etcCAConf, 0o644)
-	putFile("/etc/ssl/certs/ca-certificates.crt", clusterCA, 0o644)
+	putFile("/etc/ssl/certs/ca-certificates.crt", caBundle, 0o644)
 	putFile("/etc/ssl/certs/.ca-certificates.crt.sha256",
 		"156a69a7e43e6196526c2df75a46163eae8dc97e94f0d19ee28a9ddffc221e3e  ca-certificates.crt\n", 0o444)
 	for name, body := range pamFiles {
@@ -326,14 +344,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 
 	// The kubelet writes these into every container.
 	putFile("/etc/hostname", host+"\n", 0o644)
-	putFile("/etc/hosts", "# Kubernetes-managed hosts file.\n127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n"+
-		"fe00::0\tip6-localnet\nfe00::0\tip6-mcastprefix\nfe00::1\tip6-allnodes\nfe00::2\tip6-allrouters\n"+
-		e.Config.IPv4+"\t"+host+"\n", 0o644)
+	putFile("/etc/hosts", podHosts(e.Config.IPv4, host), 0o644)
 	putFile("/etc/resolv.conf", "search ci.svc.cluster.local svc.cluster.local cluster.local ec2.internal\n"+
 		"nameserver "+clusterDNS+"\noptions ndots:5\n", 0o644)
-	putFile("/run/secrets/kubernetes.io/serviceaccount/namespace", "ci", 0o644)
-	putFile("/run/secrets/kubernetes.io/serviceaccount/token", serviceAccountToken(host), 0o644)
-	putFile("/run/secrets/kubernetes.io/serviceaccount/ca.crt", clusterCA, 0o644)
 
 	putFile("/etc/apk/repositories", repository+"\n", 0o644)
 	putFile("/etc/apk/world", "curl\nopenssh-server\nwolfi-base\n", 0o644)
@@ -374,9 +387,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/proc/loadavg", "0.21 0.17 0.11 2/1184 58\n", 0o444)
 	nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{0.21, 0.17, 0.11}, e.BootTime, 2, 1184, 58)
 	putFile("/proc/cpuinfo", cpuinfo(), 0o444)
-	putFile("/proc/meminfo", fmt.Sprintf("MemTotal:       %d kB\nMemFree:         8711204 kB\nMemAvailable:   13209876 kB\n"+
-		"Buffers:          219412 kB\nCached:          4310128 kB\nSwapCached:            0 kB\n"+
-		"SwapTotal:             0 kB\nSwapFree:              0 kB\n", memTotalKB), 0o444)
+	putFile("/proc/meminfo", meminfo(), 0o444)
 	putFile("/proc/mounts", mounts(), 0o444)
 	putFile("/proc/1/cgroup", "0::/\n", 0o444)
 	putFile("/proc/1/cmdline", "/usr/bin/sshd\x00-D\x00-e\x00", 0o444)
@@ -430,7 +441,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		ELFHeader:     x86,
 		InitComm:      "sshd",
 		InitCmdline:   "/usr/bin/sshd\x00-D\x00-e\x00",
-		InitEnviron:   "PATH=" + containerPath + "\x00HOSTNAME=" + host + "\x00HOME=/root\x00",
+		InitEnviron:   "PATH=" + containerPath + "\x00HOSTNAME=" + host + "\x00" + strings.Join(environ, "\x00") + "\x00HOME=/root\x00",
 		InitExe:       "/usr/bin/sshd",
 		InitCgroup:    "0::/",
 		SelfComm:      "ash",
@@ -522,7 +533,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		ContainerPIDNS: true,
 		DMI: map[string]string{
 			"sys_vendor":   "Amazon EC2",
-			"product_name": "c6i.xlarge",
+			"product_name": "m6i.xlarge",
 			"bios_vendor":  "Amazon EC2",
 			"board_vendor": "Amazon EC2",
 		},
@@ -535,6 +546,18 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	nodes["/proc/self/root"] = nodes["/proc/1/root"]
 	nodes["/proc/self/mountinfo"] = info
+}
+
+// podHosts is the /etc/hosts the kubelet gives a pod.
+func podHosts(ip, name string) string {
+	return "# Kubernetes-managed hosts file.\n127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n" +
+		"fe00::0\tip6-localnet\nfe00::0\tip6-mcastprefix\nfe00::1\tip6-allnodes\nfe00::2\tip6-allrouters\n" + ip + "\t" + name + "\n"
+}
+
+func meminfo() string {
+	return fmt.Sprintf("MemTotal:       %d kB\nMemFree:         8711204 kB\nMemAvailable:   13209876 kB\n"+
+		"Buffers:          219412 kB\nCached:          4310128 kB\nSwapCached:            0 kB\n"+
+		"SwapTotal:             0 kB\nSwapFree:              0 kB\n", memTotalKB)
 }
 
 func cpuinfo() string {

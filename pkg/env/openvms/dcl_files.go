@@ -720,9 +720,7 @@ func (s *dclSession) cmdFetch(ctx context.Context, args []string, stdout, stderr
 	}
 	if outFile != "" {
 		dst := vmsToVFS(s.cwd, outFile, s.logicals)
-		if err := s.fsys.WriteFile(dst, resp.Body, 0o644, false); err == nil {
-			s.fsys.SetSourceURL(dst, rawURL)
-		}
+		_ = s.fsys.WriteDownload(dst, rawURL, resp.Body, err != nil) //nolint:errcheck // best-effort fetch
 		return 0
 	}
 	_, _ = stdout.Write(resp.Body) //nolint:errcheck // best-effort fetch

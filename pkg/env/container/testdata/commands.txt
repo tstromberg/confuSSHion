@@ -1,0 +1,1353 @@
+### alpine:3.25|df
+Filesystem           1K-blocks      Used Available Use% Mounted on
+overlay               29378688   4487780  24874524  15% /
+tmpfs                    65536         0     65536   0% /dev
+/dev/vda1             29378688   4487780  24874524  15% /etc/hosts
+/dev/vda1             29378688   4487780  24874524  15% /dev/termination-log
+/dev/vda1             29378688   4487780  24874524  15% /etc/hostname
+/dev/vda1             29378688   4487780  24874524  15% /etc/resolv.conf
+shm                      65536         0     65536   0% /dev/shm
+tmpfs                  6044064        12   6044052   0% /run/secrets/kubernetes.io/serviceaccount
+tmpfs                  3022032         0   3022032   0% /proc/acpi
+tmpfs                    65536         0     65536   0% /proc/interrupts
+tmpfs                    65536         0     65536   0% /proc/kcore
+tmpfs                    65536         0     65536   0% /proc/keys
+tmpfs                    65536         0     65536   0% /proc/latency_stats
+tmpfs                    65536         0     65536   0% /proc/timer_list
+tmpfs                  3022032         0   3022032   0% /proc/scsi
+tmpfs                  3022032         0   3022032   0% /sys/firmware
+[0]
+### alpine:3.25|df -h /
+Filesystem                Size      Used Available Use% Mounted on
+overlay                  28.0G      4.3G     23.7G  15% /
+[0]
+### alpine:3.25|ip r
+default via 10.42.0.1 dev eth0 
+10.42.0.0/24 dev eth0 scope link  src 10.42.0.78 
+10.42.0.0/16 via 10.42.0.1 dev eth0 
+[0]
+### alpine:3.25|ip -4 addr
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN qlen 1000
+    inet 127.0.0.1/8 scope host lo
+       valid_lft forever preferred_lft forever
+2: eth0@if81: <BROADCAST,MULTICAST,UP,LOWER_UP,M-DOWN> mtu 1450 qdisc noqueue state UP qlen 1000
+    inet 10.42.0.78/24 brd 10.42.0.255 scope global eth0
+       valid_lft forever preferred_lft forever
+[0]
+### alpine:3.25|route -n
+Kernel IP routing table
+Destination     Gateway         Genmask         Flags Metric Ref    Use Iface
+0.0.0.0         10.42.0.1       0.0.0.0         UG    0      0        0 eth0
+10.42.0.0       0.0.0.0         255.255.255.0   U     0      0        0 eth0
+10.42.0.0       10.42.0.1       255.255.0.0     UG    0      0        0 eth0
+[0]
+### alpine:3.25|netstat -tulpn
+Active Internet connections (only servers)
+Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name    
+[0]
+### alpine:3.25|netstat -rn
+Kernel IP routing table
+Destination     Gateway         Genmask         Flags   MSS Window  irtt Iface
+0.0.0.0         10.42.0.1       0.0.0.0         UG        0 0          0 eth0
+10.42.0.0       0.0.0.0         255.255.255.0   U         0 0          0 eth0
+10.42.0.0       10.42.0.1       255.255.0.0     UG        0 0          0 eth0
+[0]
+### alpine:3.25|free -m
+              total        used        free      shared  buff/cache   available
+Mem:           5902        1354        1682          38        2867        4314
+Swap:             0           0           0
+[0]
+### alpine:3.25|nproc
+4
+[0]
+### alpine:3.25|busybox wget
+BusyBox v1.38.0 (2026-12-01 09:52:13 UTC) multi-call binary.
+
+Usage: wget [-cqS] [--spider] [-O FILE] [-o LOGFILE] [--header STR]
+	[--post-data STR | --post-file FILE] [-Y on/off]
+	[-P DIR] [-U AGENT] [-T SEC] URL...
+
+Retrieve files via HTTP or FTP
+
+	--spider	Only check URL existence: $? is 0 if exists
+	--header STR	Add STR (of form 'header: value') to headers
+	--post-data STR	Send STR using POST method
+	--post-file FILE	Send FILE using POST method
+	-c		Continue retrieval of aborted transfer
+	-q		Quiet
+	-P DIR		Save to DIR (default .)
+	-S    		Show server response
+	-T SEC		Network read timeout is SEC seconds
+	-O FILE		Save to FILE ('-' for stdout)
+	-o LOGFILE	Log messages to FILE
+	-U STR		Use STR for User-Agent header
+	-Y on/off	Use proxy
+command terminated with exit code 1
+[1]
+### alpine:3.25|ls -la /run/secrets/kubernetes.io/serviceaccount /var/run/secrets/kubernetes.io/serviceaccount
+/run/secrets/kubernetes.io/serviceaccount:
+total 4
+drwxrwxrwt    3 root     root           140 Jan  2 00:46 .
+drwxr-xr-x    3 root     root          4096 Jan  2 00:46 ..
+drwxr-xr-x    2 root     root           100 Jan  2 00:46 ..2027_01_02_00_46_34.1090042577
+lrwxrwxrwx    1 root     root            32 Jan  2 00:46 ..data -> ..2027_01_02_00_46_34.1090042577
+lrwxrwxrwx    1 root     root            13 Jan  2 00:46 ca.crt -> ..data/ca.crt
+lrwxrwxrwx    1 root     root            16 Jan  2 00:46 namespace -> ..data/namespace
+lrwxrwxrwx    1 root     root            12 Jan  2 00:46 token -> ..data/token
+
+/var/run/secrets/kubernetes.io/serviceaccount:
+total 4
+drwxrwxrwt    3 root     root           140 Jan  2 00:46 .
+drwxr-xr-x    3 root     root          4096 Jan  2 00:46 ..
+drwxr-xr-x    2 root     root           100 Jan  2 00:46 ..2027_01_02_00_46_34.1090042577
+lrwxrwxrwx    1 root     root            32 Jan  2 00:46 ..data -> ..2027_01_02_00_46_34.1090042577
+lrwxrwxrwx    1 root     root            13 Jan  2 00:46 ca.crt -> ..data/ca.crt
+lrwxrwxrwx    1 root     root            16 Jan  2 00:46 namespace -> ..data/namespace
+lrwxrwxrwx    1 root     root            12 Jan  2 00:46 token -> ..data/token
+[0]
+### alpine:3.25|nc
+BusyBox v1.38.0 (2026-12-01 09:52:13 UTC) multi-call binary.
+
+Usage: nc [OPTIONS] HOST PORT  - connect
+nc [OPTIONS] -l -p PORT [HOST] [PORT]  - listen
+
+	-e PROG	Run PROG after connect (must be last)
+	-l	Listen mode, for inbound connects
+	-lk	With -e, provides persistent server
+	-p PORT	Local port
+	-s ADDR	Local address
+	-w SEC	Timeout for connects and final net reads
+	-i SEC	Delay interval for lines sent
+	-n	Don't do DNS resolution
+	-u	UDP mode
+	-b	Allow broadcasts
+	-v	Verbose
+	-o FILE	Hex dump traffic
+	-z	Zero-I/O mode (scanning)
+command terminated with exit code 1
+[1]
+### alpine:3.25|nslookup kubernetes.default
+Server:		10.43.0.10
+Address:	10.43.0.10:53
+
+** server can't find kubernetes.default: NXDOMAIN
+
+** server can't find kubernetes.default: NXDOMAIN
+
+command terminated with exit code 1
+[1]
+### alpine:3.25|hostname -i
+10.42.0.78
+[0]
+### alpine:3.25|who
+[0]
+### alpine:3.25|cat /proc/self/cgroup
+0::/
+[0]
+### alpine:3.25|dmesg
+dmesg: klogctl: Operation not permitted
+command terminated with exit code 1
+[1]
+### alpine:3.25|sysctl kernel.hostname
+kernel.hostname = p25
+[0]
+### alpine:3.25|reboot
+reboot: : Permission denied
+command terminated with exit code 1
+[1]
+### alpine:3.20|df
+Filesystem           1K-blocks      Used Available Use% Mounted on
+overlay               29378688   4479924  24882380  15% /
+tmpfs                    65536         0     65536   0% /dev
+/dev/vda1             29378688   4479924  24882380  15% /etc/hosts
+/dev/vda1             29378688   4479924  24882380  15% /dev/termination-log
+/dev/vda1             29378688   4479924  24882380  15% /etc/hostname
+/dev/vda1             29378688   4479924  24882380  15% /etc/resolv.conf
+shm                      65536         0     65536   0% /dev/shm
+tmpfs                  6044064        12   6044052   0% /run/secrets/kubernetes.io/serviceaccount
+tmpfs                  3022032         0   3022032   0% /proc/acpi
+tmpfs                    65536         0     65536   0% /proc/interrupts
+tmpfs                    65536         0     65536   0% /proc/kcore
+tmpfs                    65536         0     65536   0% /proc/keys
+tmpfs                    65536         0     65536   0% /proc/latency_stats
+tmpfs                    65536         0     65536   0% /proc/timer_list
+tmpfs                  3022032         0   3022032   0% /proc/scsi
+tmpfs                  3022032         0   3022032   0% /sys/firmware
+[0]
+### alpine:3.20|df -h /
+Filesystem                Size      Used Available Use% Mounted on
+overlay                  28.0G      4.3G     23.7G  15% /
+[0]
+### alpine:3.20|ip r
+default via 10.42.0.1 dev eth0 
+10.42.0.0/24 dev eth0 scope link  src 10.42.0.77 
+10.42.0.0/16 via 10.42.0.1 dev eth0 
+[0]
+### alpine:3.20|ip -4 addr
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN qlen 1000
+    inet 127.0.0.1/8 scope host lo
+       valid_lft forever preferred_lft forever
+2: eth0@if80: <BROADCAST,MULTICAST,UP,LOWER_UP,M-DOWN> mtu 1450 qdisc noqueue state UP qlen 1000
+    inet 10.42.0.77/24 brd 10.42.0.255 scope global eth0
+       valid_lft forever preferred_lft forever
+[0]
+### alpine:3.20|route -n
+Kernel IP routing table
+Destination     Gateway         Genmask         Flags Metric Ref    Use Iface
+0.0.0.0         10.42.0.1       0.0.0.0         UG    0      0        0 eth0
+10.42.0.0       0.0.0.0         255.255.255.0   U     0      0        0 eth0
+10.42.0.0       10.42.0.1       255.255.0.0     UG    0      0        0 eth0
+[0]
+### alpine:3.20|netstat -tulpn
+Active Internet connections (only servers)
+Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name    
+[0]
+### alpine:3.20|netstat -rn
+Kernel IP routing table
+Destination     Gateway         Genmask         Flags   MSS Window  irtt Iface
+0.0.0.0         10.42.0.1       0.0.0.0         UG        0 0          0 eth0
+10.42.0.0       0.0.0.0         255.255.255.0   U         0 0          0 eth0
+10.42.0.0       10.42.0.1       255.255.0.0     UG        0 0          0 eth0
+[0]
+### alpine:3.20|free -m
+              total        used        free      shared  buff/cache   available
+Mem:           5902        1410        1623          38        2870        4257
+Swap:             0           0           0
+[0]
+### alpine:3.20|nproc
+4
+[0]
+### alpine:3.20|busybox wget
+BusyBox v1.36.1 (2025-11-23 14:32:18 UTC) multi-call binary.
+
+Usage: wget [-cqS] [--spider] [-O FILE] [-o LOGFILE] [--header STR]
+	[--post-data STR | --post-file FILE] [-Y on/off]
+	[-P DIR] [-U AGENT] [-T SEC] URL...
+
+Retrieve files via HTTP or FTP
+
+	--spider	Only check URL existence: $? is 0 if exists
+	--header STR	Add STR (of form 'header: value') to headers
+	--post-data STR	Send STR using POST method
+	--post-file FILE	Send FILE using POST method
+	-c		Continue retrieval of aborted transfer
+	-q		Quiet
+	-P DIR		Save to DIR (default .)
+	-S    		Show server response
+	-T SEC		Network read timeout is SEC seconds
+	-O FILE		Save to FILE ('-' for stdout)
+	-o LOGFILE	Log messages to FILE
+	-U STR		Use STR for User-Agent header
+	-Y on/off	Use proxy
+command terminated with exit code 1
+[1]
+### alpine:3.20|ls -la /run/secrets/kubernetes.io/serviceaccount /var/run/secrets/kubernetes.io/serviceaccount
+/run/secrets/kubernetes.io/serviceaccount:
+total 4
+drwxrwxrwt    3 root     root           140 Jan  2 00:46 .
+drwxr-xr-x    3 root     root          4096 Jan  2 00:46 ..
+drwxr-xr-x    2 root     root           100 Jan  2 00:46 ..2027_01_02_00_46_34.3578663714
+lrwxrwxrwx    1 root     root            32 Jan  2 00:46 ..data -> ..2027_01_02_00_46_34.3578663714
+lrwxrwxrwx    1 root     root            13 Jan  2 00:46 ca.crt -> ..data/ca.crt
+lrwxrwxrwx    1 root     root            16 Jan  2 00:46 namespace -> ..data/namespace
+lrwxrwxrwx    1 root     root            12 Jan  2 00:46 token -> ..data/token
+
+/var/run/secrets/kubernetes.io/serviceaccount:
+total 4
+drwxrwxrwt    3 root     root           140 Jan  2 00:46 .
+drwxr-xr-x    3 root     root          4096 Jan  2 00:46 ..
+drwxr-xr-x    2 root     root           100 Jan  2 00:46 ..2027_01_02_00_46_34.3578663714
+lrwxrwxrwx    1 root     root            32 Jan  2 00:46 ..data -> ..2027_01_02_00_46_34.3578663714
+lrwxrwxrwx    1 root     root            13 Jan  2 00:46 ca.crt -> ..data/ca.crt
+lrwxrwxrwx    1 root     root            16 Jan  2 00:46 namespace -> ..data/namespace
+lrwxrwxrwx    1 root     root            12 Jan  2 00:46 token -> ..data/token
+[0]
+### alpine:3.20|nc
+BusyBox v1.36.1 (2025-11-23 14:32:18 UTC) multi-call binary.
+
+Usage: nc [OPTIONS] HOST PORT  - connect
+nc [OPTIONS] -l -p PORT [HOST] [PORT]  - listen
+
+	-e PROG	Run PROG after connect (must be last)
+	-l	Listen mode, for inbound connects
+	-lk	With -e, provides persistent server
+	-p PORT	Local port
+	-s ADDR	Local address
+	-w SEC	Timeout for connects and final net reads
+	-i SEC	Delay interval for lines sent
+	-n	Don't do DNS resolution
+	-u	UDP mode
+	-b	Allow broadcasts
+	-v	Verbose
+	-o FILE	Hex dump traffic
+	-z	Zero-I/O mode (scanning)
+command terminated with exit code 1
+[1]
+### alpine:3.20|nslookup kubernetes.default
+Server:		10.43.0.10
+Address:	10.43.0.10:53
+
+** server can't find kubernetes.default: NXDOMAIN
+
+** server can't find kubernetes.default: NXDOMAIN
+
+command terminated with exit code 1
+[1]
+### alpine:3.20|hostname -i
+10.42.0.77
+[0]
+### alpine:3.20|who
+[0]
+### alpine:3.20|cat /proc/self/cgroup
+0::/
+[0]
+### alpine:3.20|dmesg
+dmesg: klogctl: Operation not permitted
+command terminated with exit code 1
+[1]
+### alpine:3.20|sysctl kernel.hostname
+kernel.hostname = p20
+[0]
+### ubuntu:24.04|hostname -i
+10.42.0.79
+[0]
+### ubuntu:24.04|hostname -I
+10.42.0.79 
+[0]
+### ubuntu:24.04|uname -o
+GNU/Linux
+[0]
+### ubuntu:24.04|df -h
+Filesystem      Size  Used Avail Use% Mounted on
+overlay          29G  4.3G   24G  16% /
+tmpfs            64M     0   64M   0% /dev
+/dev/vda1        29G  4.3G   24G  16% /etc/hosts
+shm              64M     0   64M   0% /dev/shm
+tmpfs           5.8G   12K  5.8G   1% /run/secrets/kubernetes.io/serviceaccount
+tmpfs           2.9G     0  2.9G   0% /proc/acpi
+tmpfs           2.9G     0  2.9G   0% /proc/scsi
+tmpfs           2.9G     0  2.9G   0% /sys/firmware
+[0]
+### ubuntu:24.04|free
+               total        used        free      shared  buff/cache   available
+Mem:         6044064     1782064     1535268       39288     2967528     4262000
+Swap:              0           0           0
+[0]
+### ubuntu:24.04|nproc
+4
+[0]
+### ubuntu:24.04|apt
+apt 2.8.4 (arm64)
+Usage: apt [options] command
+
+apt is a commandline package manager and provides commands for
+searching and managing as well as querying information about packages.
+It provides the same functionality as the specialized APT tools,
+like apt-get and apt-cache, but enables options more suitable for
+interactive use by default.
+
+Most used commands:
+  list - list packages based on package names
+  search - search in package descriptions
+  show - show package details
+  install - install packages
+  reinstall - reinstall packages
+  remove - remove packages
+  autoremove - automatically remove all unused packages
+  update - update list of available packages
+  upgrade - upgrade the system by installing/upgrading packages
+  full-upgrade - upgrade the system by removing/installing/upgrading packages
+  edit-sources - edit the source information file
+  satisfy - satisfy dependency strings
+
+See apt(8) for more information about the available commands.
+Configuration options and syntax is detailed in apt.conf(5).
+Information about how to configure sources can be found in sources.list(5).
+Package and version choices can be expressed via apt_preferences(5).
+Security details are available in apt-secure(8).
+                                        This APT has Super Cow Powers.
+command terminated with exit code 1
+[1]
+### ubuntu:24.04|apt-get
+apt 2.8.4 (arm64)
+Usage: apt-get [options] command
+       apt-get [options] install|remove pkg1 [pkg2 ...]
+       apt-get [options] source pkg1 [pkg2 ...]
+
+apt-get is a command line interface for retrieval of packages
+and information about them from authenticated sources and
+for installation, upgrade and removal of packages together
+with their dependencies.
+
+Most used commands:
+  update - Retrieve new lists of packages
+  upgrade - Perform an upgrade
+  install - Install new packages (pkg is libc6 not libc6.deb)
+  reinstall - Reinstall packages (pkg is libc6 not libc6.deb)
+  remove - Remove packages
+  purge - Remove packages and config files
+  autoremove - Remove automatically all unused packages
+  dist-upgrade - Distribution upgrade, see apt-get(8)
+  dselect-upgrade - Follow dselect selections
+  build-dep - Configure build-dependencies for source packages
+  satisfy - Satisfy dependency strings
+  clean - Erase downloaded archive files
+  autoclean - Erase old downloaded archive files
+  check - Verify that there are no broken dependencies
+  source - Download source archives
+  download - Download the binary package into the current directory
+  changelog - Download and display the changelog for the given package
+
+See apt-get(8) for more information about the available commands.
+Configuration options and syntax is detailed in apt.conf(5).
+Information about how to configure sources can be found in sources.list(5).
+Package and version choices can be expressed via apt_preferences(5).
+Security details are available in apt-secure(8).
+                                        This APT has Super Cow Powers.
+command terminated with exit code 1
+[1]
+### ubuntu:24.04|apt-get install
+Reading package lists...
+Building dependency tree...
+Reading state information...
+0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+[0]
+### ubuntu:24.04|apt install
+
+WARNING: apt does not have a stable CLI interface. Use with caution in scripts.
+
+Reading package lists...
+Building dependency tree...
+Reading state information...
+0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+[0]
+### ubuntu:24.04|apt-get install -y nosuchpkg
+Reading package lists...
+Building dependency tree...
+Reading state information...
+E: Unable to locate package nosuchpkg
+command terminated with exit code 100
+[100]
+### ubuntu:24.04|dpkg -l
+Desired=Unknown/Install/Remove/Purge/Hold
+| Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend
+|/ Err?=(none)/Reinst-required (Status,Err: uppercase=bad)
+||/ Name                    Version                      Architecture Description
++++-=======================-============================-============-========================================================================
+ii  apt                     2.8.4ubuntu0.1               arm64        commandline package manager
+ii  base-files              13ubuntu10.5                 arm64        Debian base system miscellaneous files
+ii  base-passwd             3.6.3build1                  arm64        Debian base system master password and group files
+ii  bash                    5.2.21-2ubuntu4              arm64        GNU Bourne Again SHell
+ii  bsdutils                1:2.39.3-9ubuntu6.7          arm64        basic utilities from 4.4BSD-Lite
+ii  coreutils               9.4-3ubuntu6.3               arm64        GNU core utilities
+ii  dash                    0.5.12-6ubuntu5              arm64        POSIX-compliant shell
+ii  debconf                 1.5.86ubuntu1                all          Debian configuration management system
+ii  debianutils             5.17build1                   arm64        Miscellaneous utilities specific to Debian
+ii  diffutils               1:3.10-1ubuntu0.1            arm64        File comparison utilities
+ii  dpkg                    1.22.6ubuntu6.6              arm64        Debian package management system
+ii  e2fsprogs               1.47.0-2.4~exp1ubuntu4.1     arm64        ext2/ext3/ext4 file system utilities
+ii  findutils               4.9.0-5build1                arm64        utilities for finding files--find, xargs
+ii  gcc-14-base:arm64       14.2.0-4ubuntu2~24.04.2      arm64        GCC, the GNU Compiler Collection (base package)
+ii  gpgv                    2.4.4-2ubuntu17.7            arm64        GNU privacy guard - signature verification tool
+ii  grep                    3.11-4build1                 arm64        GNU grep, egrep and fgrep
+ii  gzip                    1.12-1ubuntu3.2              arm64        GNU compression utilities
+ii  hostname                3.23+nmu2ubuntu2             arm64        utility to set/show the host name or domain name
+ii  init-system-helpers     1.66ubuntu1                  all          helper tools for all init systems
+ii  libacl1:arm64           2.3.2-1build1.1              arm64        access control list - shared library
+ii  libapt-pkg6.0t64:arm64  2.8.4ubuntu0.1               arm64        package management runtime library
+ii  libassuan0:arm64        2.5.6-1build1                arm64        IPC library for the GnuPG components
+ii  libattr1:arm64          1:2.5.2-1ubuntu0.1           arm64        extended attribute handling - shared library
+ii  libaudit-common         1:3.1.2-2.1ubuntu0.1         all          Dynamic library for security auditing - common files
+ii  libaudit1:arm64         1:3.1.2-2.1ubuntu0.1         arm64        Dynamic library for security auditing
+ii  libblkid1:arm64         2.39.3-9ubuntu6.7            arm64        block device ID library
+ii  libbz2-1.0:arm64        1.0.8-5.1ubuntu0.1           arm64        high-quality block-sorting file compressor library - runtime
+ii  libc-bin                2.39-0ubuntu8.13             arm64        GNU C Library: Binaries
+ii  libc6:arm64             2.39-0ubuntu8.13             arm64        GNU C Library: Shared libraries
+ii  libcap-ng0:arm64        0.8.4-2build2                arm64        alternate POSIX capabilities library
+ii  libcap2:arm64           1:2.66-5ubuntu2.4            arm64        POSIX 1003.1e capabilities (library)
+ii  libcom-err2:arm64       1.47.0-2.4~exp1ubuntu4.1     arm64        common error description library
+ii  libcrypt1:arm64         1:4.4.36-4build1             arm64        libcrypt shared library
+ii  libdb5.3t64:arm64       5.3.28+dfsg2-7               arm64        Berkeley v5.3 Database Libraries [runtime]
+ii  libdebconfclient0:arm64 0.271ubuntu3                 arm64        Debian Configuration Management System (C-implementation library)
+ii  libext2fs2t64:arm64     1.47.0-2.4~exp1ubuntu4.1     arm64        ext2/ext3/ext4 file system libraries
+ii  libffi8:arm64           3.4.6-1build1                arm64        Foreign Function Interface library runtime
+ii  libgcc-s1:arm64         14.2.0-4ubuntu2~24.04.2      arm64        GCC support library
+ii  libgcrypt20:arm64       1.10.3-2ubuntu0.2            arm64        LGPL Crypto library - runtime library
+ii  libgmp10:arm64          2:6.3.0+dfsg-2ubuntu6.1      arm64        Multiprecision arithmetic library
+ii  libgnutls30t64:arm64    3.8.3-1.1ubuntu3.6           arm64        GNU TLS library - main runtime library
+ii  libgpg-error0:arm64     1.47-3build2.1               arm64        GnuPG development runtime library
+ii  libhogweed6t64:arm64    3.9.1-2.2build1.1            arm64        low level cryptographic library (public-key cryptos)
+ii  libidn2-0:arm64         2.3.7-2build1.1              arm64        Internationalized domain names (IDNA2008/TR46) library
+ii  liblz4-1:arm64          1.9.4-1build1.1              arm64        Fast LZ compression algorithm library - runtime
+ii  liblzma5:arm64          5.6.1+really5.4.5-1ubuntu0.4 arm64        XZ-format compression library
+ii  libmd0:arm64            1.1.0-2build1.1              arm64        message digest functions from BSD systems - shared library
+ii  libmount1:arm64         2.39.3-9ubuntu6.7            arm64        device mounting library
+ii  libncursesw6:arm64      6.4+20240113-1ubuntu2.2      arm64        shared libraries for terminal handling (wide character support)
+ii  libnettle8t64:arm64     3.9.1-2.2build1.1            arm64        low level cryptographic library (symmetric and one-way cryptos)
+ii  libnpth0t64:arm64       1.6-3.1build1                arm64        replacement for GNU Pth using system threads
+ii  libp11-kit0:arm64       0.25.3-4ubuntu2.2            arm64        library for loading and coordinating access to PKCS#11 modules - runtime
+ii  libpam-modules:arm64    1.5.3-5ubuntu5.7             arm64        Pluggable Authentication Modules for PAM
+ii  libpam-modules-bin      1.5.3-5ubuntu5.7             arm64        Pluggable Authentication Modules for PAM - helper binaries
+ii  libpam-runtime          1.5.3-5ubuntu5.7             all          Runtime support for the PAM library
+ii  libpam0g:arm64          1.5.3-5ubuntu5.7             arm64        Pluggable Authentication Modules library
+ii  libpcre2-8-0:arm64      10.42-4ubuntu2.2             arm64        New Perl Compatible Regular Expression Library- 8 bit runtime files
+ii  libproc2-0:arm64        2:4.0.4-4ubuntu3.3           arm64        library for accessing process information from /proc
+ii  libseccomp2:arm64       2.5.5-1ubuntu3.1             arm64        high level interface to Linux seccomp filter
+ii  libselinux1:arm64       3.5-2ubuntu2.1               arm64        SELinux runtime shared libraries
+ii  libsemanage-common      3.5-1build5                  all          Common files for SELinux policy management libraries
+ii  libsemanage2:arm64      3.5-1build5                  arm64        SELinux policy management library
+ii  libsepol2:arm64         3.5-2build1                  arm64        SELinux library for manipulating binary security policies
+ii  libsmartcols1:arm64     2.39.3-9ubuntu6.7            arm64        smart column output alignment library
+ii  libss2:arm64            1.47.0-2.4~exp1ubuntu4.1     arm64        command-line interface parsing library
+ii  libssl3t64:arm64        3.0.13-0ubuntu3.18           arm64        Secure Sockets Layer toolkit - shared libraries
+ii  libstdc++6:arm64        14.2.0-4ubuntu2~24.04.2      arm64        GNU Standard C++ Library v3
+ii  libsystemd0:arm64       255.4-1ubuntu8.19            arm64        systemd utility library
+ii  libtasn1-6:arm64        4.19.0-3ubuntu0.24.04.2      arm64        Manage ASN.1 structures (runtime)
+ii  libtinfo6:arm64         6.4+20240113-1ubuntu2.2      arm64        shared low-level terminfo library for terminal handling
+ii  libudev1:arm64          255.4-1ubuntu8.19            arm64        libudev shared library
+ii  libunistring5:arm64     1.1-2build1.1                arm64        Unicode string library for C
+ii  libuuid1:arm64          2.39.3-9ubuntu6.7            arm64        Universally Unique ID library
+ii  libxxhash0:arm64        0.8.2-2build1                arm64        shared library for xxhash
+ii  libzstd1:arm64          1.5.5+dfsg2-2ubuntu0.1       arm64        fast lossless compression algorithm
+ii  login                   1:4.13+dfsg1-4ubuntu3.2      arm64        system login tools
+ii  logsave                 1.47.0-2.4~exp1ubuntu4.1     arm64        save the output of a command in a log file
+ii  mawk                    1.3.4.20240123-1build1       arm64        Pattern scanning and text processing language
+ii  mount                   2.39.3-9ubuntu6.7            arm64        tools for mounting and manipulating filesystems
+ii  ncurses-base            6.4+20240113-1ubuntu2.2      all          basic terminal type definitions
+ii  ncurses-bin             6.4+20240113-1ubuntu2.2      arm64        terminal-related programs and man pages
+ii  passwd                  1:4.13+dfsg1-4ubuntu3.2      arm64        change and administer password and group data
+ii  perl-base               5.38.2-3.2ubuntu0.7          arm64        minimal Perl system
+ii  procps                  2:4.0.4-4ubuntu3.3           arm64        /proc file system utilities
+ii  sed                     4.9-2ubuntu0.24.04.1         arm64        GNU stream editor for filtering/transforming text
+ii  sensible-utils          0.0.22                       all          Utilities for sensible alternative selection
+ii  sysvinit-utils          3.08-6ubuntu3                arm64        System-V-like utilities
+ii  tar                     1.35+dfsg-3ubuntu0.5         arm64        GNU version of the tar archiving utility
+ii  ubuntu-keyring          2023.11.28.1                 all          GnuPG keys of the Ubuntu archive
+ii  unminimize              0.2.1                        arm64        Un-minimize your minimial images or setup
+ii  util-linux              2.39.3-9ubuntu6.7            arm64        miscellaneous system utilities
+ii  zlib1g:arm64            1:1.3.dfsg-3.1ubuntu2.3      arm64        compression library - runtime
+[0]
+### ubuntu:24.04|who
+[0]
+### ubuntu:24.04|last
+
+wtmp begins Sat Jan  2 00:40:22 2027
+[0]
+### ubuntu:24.04|cat /etc/issue
+Ubuntu 24.04.5 LTS \n \l
+
+[0]
+### ubuntu:24.04|perl -v
+
+This is perl 5, version 38, subversion 2 (v5.38.2) built for aarch64-linux-gnu-thread-multi
+(with 68 registered patches, see perl -V for more detail)
+
+Copyright 1987-2023, Larry Wall
+
+Perl may be copied only under the terms of either the Artistic License or the
+GNU General Public License, which may be found in the Perl 5 source kit.
+
+Complete documentation for Perl, including FAQ lists, should be found on
+this system using "man perl" or "perldoc perl".  If you have access to the
+Internet, point your browser at https://www.perl.org/, the Perl Home Page.
+
+[0]
+### debian:12|hostname -i
+10.42.0.80
+[0]
+### debian:12|hostname -I
+10.42.0.80 
+[0]
+### debian:12|uname -o
+GNU/Linux
+[0]
+### debian:12|df -h
+Filesystem      Size  Used Avail Use% Mounted on
+overlay          29G  4.3G   24G  16% /
+tmpfs            64M     0   64M   0% /dev
+/dev/vda1        29G  4.3G   24G  16% /etc/hosts
+shm              64M     0   64M   0% /dev/shm
+tmpfs           5.8G   12K  5.8G   1% /run/secrets/kubernetes.io/serviceaccount
+tmpfs           2.9G     0  2.9G   0% /proc/acpi
+tmpfs           2.9G     0  2.9G   0% /proc/scsi
+tmpfs           2.9G     0  2.9G   0% /sys/firmware
+[0]
+### debian:12|nproc
+4
+[0]
+### debian:12|apt
+apt 2.6.2 (arm64)
+Usage: apt [options] command
+
+apt is a commandline package manager and provides commands for
+searching and managing as well as querying information about packages.
+It provides the same functionality as the specialized APT tools,
+like apt-get and apt-cache, but enables options more suitable for
+interactive use by default.
+
+Most used commands:
+  list - list packages based on package names
+  search - search in package descriptions
+  show - show package details
+  install - install packages
+  reinstall - reinstall packages
+  remove - remove packages
+  autoremove - automatically remove all unused packages
+  update - update list of available packages
+  upgrade - upgrade the system by installing/upgrading packages
+  full-upgrade - upgrade the system by removing/installing/upgrading packages
+  edit-sources - edit the source information file
+  satisfy - satisfy dependency strings
+
+See apt(8) for more information about the available commands.
+Configuration options and syntax is detailed in apt.conf(5).
+Information about how to configure sources can be found in sources.list(5).
+Package and version choices can be expressed via apt_preferences(5).
+Security details are available in apt-secure(8).
+                                        This APT has Super Cow Powers.
+command terminated with exit code 1
+[1]
+### debian:12|apt-get
+apt 2.6.2 (arm64)
+Usage: apt-get [options] command
+       apt-get [options] install|remove pkg1 [pkg2 ...]
+       apt-get [options] source pkg1 [pkg2 ...]
+
+apt-get is a command line interface for retrieval of packages
+and information about them from authenticated sources and
+for installation, upgrade and removal of packages together
+with their dependencies.
+
+Most used commands:
+  update - Retrieve new lists of packages
+  upgrade - Perform an upgrade
+  install - Install new packages (pkg is libc6 not libc6.deb)
+  reinstall - Reinstall packages (pkg is libc6 not libc6.deb)
+  remove - Remove packages
+  purge - Remove packages and config files
+  autoremove - Remove automatically all unused packages
+  dist-upgrade - Distribution upgrade, see apt-get(8)
+  dselect-upgrade - Follow dselect selections
+  build-dep - Configure build-dependencies for source packages
+  satisfy - Satisfy dependency strings
+  clean - Erase downloaded archive files
+  autoclean - Erase old downloaded archive files
+  check - Verify that there are no broken dependencies
+  source - Download source archives
+  download - Download the binary package into the current directory
+  changelog - Download and display the changelog for the given package
+
+See apt-get(8) for more information about the available commands.
+Configuration options and syntax is detailed in apt.conf(5).
+Information about how to configure sources can be found in sources.list(5).
+Package and version choices can be expressed via apt_preferences(5).
+Security details are available in apt-secure(8).
+                                        This APT has Super Cow Powers.
+command terminated with exit code 1
+[1]
+### debian:12|apt-get install
+Reading package lists...
+Building dependency tree...
+Reading state information...
+0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+[0]
+### debian:12|apt install
+
+WARNING: apt does not have a stable CLI interface. Use with caution in scripts.
+
+Reading package lists...
+Building dependency tree...
+Reading state information...
+0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+[0]
+### debian:12|apt-get install -y nosuchpkg
+Reading package lists...
+Building dependency tree...
+Reading state information...
+E: Unable to locate package nosuchpkg
+command terminated with exit code 100
+[100]
+### debian:12|dpkg -l
+Desired=Unknown/Install/Remove/Purge/Hold
+| Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend
+|/ Err?=(none)/Reinst-required (Status,Err: uppercase=bad)
+||/ Name                    Version                  Architecture Description
++++-=======================-========================-============-========================================================================
+ii  adduser                 3.134                    all          add and remove users and groups
+ii  apt                     2.6.2                    arm64        commandline package manager
+ii  base-files              12.4+deb12u15            arm64        Debian base system miscellaneous files
+ii  base-passwd             3.6.1                    arm64        Debian base system master password and group files
+ii  bash                    5.2.15-2+b13             arm64        GNU Bourne Again SHell
+ii  bsdutils                1:2.38.1-5+deb12u4       arm64        basic utilities from 4.4BSD-Lite
+ii  coreutils               9.1-1                    arm64        GNU core utilities
+ii  dash                    0.5.12-2                 arm64        POSIX-compliant shell
+ii  debconf                 1.5.82                   all          Debian configuration management system
+ii  debian-archive-keyring  2023.3+deb12u2           all          GnuPG archive keys of the Debian archive
+ii  debianutils             5.7-0.5~deb12u1          arm64        Miscellaneous utilities specific to Debian
+ii  diffutils               1:3.8-4                  arm64        File comparison utilities
+ii  dpkg                    1.21.23                  arm64        Debian package management system
+ii  e2fsprogs               1.47.0-2+b2              arm64        ext2/ext3/ext4 file system utilities
+ii  findutils               4.9.0-4                  arm64        utilities for finding files--find, xargs
+ii  gcc-12-base:arm64       12.2.0-14+deb12u1        arm64        GCC, the GNU Compiler Collection (base package)
+ii  gpgv                    2.2.40-1.1+deb12u2       arm64        GNU privacy guard - signature verification tool
+ii  grep                    3.8-5                    arm64        GNU grep, egrep and fgrep
+ii  gzip                    1.12-1                   arm64        GNU compression utilities
+ii  hostname                3.23+nmu1                arm64        utility to set/show the host name or domain name
+ii  init-system-helpers     1.65.2+deb12u1           all          helper tools for all init systems
+ii  libacl1:arm64           2.3.1-3                  arm64        access control list - shared library
+ii  libapt-pkg6.0:arm64     2.6.2                    arm64        package management runtime library
+ii  libattr1:arm64          1:2.5.1-4                arm64        extended attribute handling - shared library
+ii  libaudit-common         1:3.0.9-1                all          Dynamic library for security auditing - common files
+ii  libaudit1:arm64         1:3.0.9-1                arm64        Dynamic library for security auditing
+ii  libblkid1:arm64         2.38.1-5+deb12u4         arm64        block device ID library
+ii  libbz2-1.0:arm64        1.0.8-5+b1               arm64        high-quality block-sorting file compressor library - runtime
+ii  libc-bin                2.36-9+deb12u15          arm64        GNU C Library: Binaries
+ii  libc6:arm64             2.36-9+deb12u15          arm64        GNU C Library: Shared libraries
+ii  libcap-ng0:arm64        0.8.3-1+b3               arm64        alternate POSIX capabilities library
+ii  libcap2:arm64           1:2.66-4+deb12u3+b1      arm64        POSIX 1003.1e capabilities (library)
+ii  libcom-err2:arm64       1.47.0-2+b2              arm64        common error description library
+ii  libcrypt1:arm64         1:4.4.33-2               arm64        libcrypt shared library
+ii  libdb5.3:arm64          5.3.28+dfsg2-1           arm64        Berkeley v5.3 Database Libraries [runtime]
+ii  libdebconfclient0:arm64 0.270                    arm64        Debian Configuration Management System (C-implementation library)
+ii  libext2fs2:arm64        1.47.0-2+b2              arm64        ext2/ext3/ext4 file system libraries
+ii  libffi8:arm64           3.4.4-1                  arm64        Foreign Function Interface library runtime
+ii  libgcc-s1:arm64         12.2.0-14+deb12u1        arm64        GCC support library
+ii  libgcrypt20:arm64       1.10.1-3+deb12u1         arm64        LGPL Crypto library - runtime library
+ii  libgmp10:arm64          2:6.2.1+dfsg1-1.1        arm64        Multiprecision arithmetic library
+ii  libgnutls30:arm64       3.7.9-2+deb12u7          arm64        GNU TLS library - main runtime library
+ii  libgpg-error0:arm64     1.46-1                   arm64        GnuPG development runtime library
+ii  libhogweed6:arm64       3.8.1-2                  arm64        low level cryptographic library (public-key cryptos)
+ii  libidn2-0:arm64         2.3.3-1+b1               arm64        Internationalized domain names (IDNA2008/TR46) library
+ii  liblz4-1:arm64          1.9.4-1                  arm64        Fast LZ compression algorithm library - runtime
+ii  liblzma5:arm64          5.4.1-1+deb12u2          arm64        XZ-format compression library
+ii  libmd0:arm64            1.0.4-2                  arm64        message digest functions from BSD systems - shared library
+ii  libmount1:arm64         2.38.1-5+deb12u4         arm64        device mounting library
+ii  libnettle8:arm64        3.8.1-2                  arm64        low level cryptographic library (symmetric and one-way cryptos)
+ii  libp11-kit0:arm64       0.24.1-2                 arm64        library for loading and coordinating access to PKCS#11 modules - runtime
+ii  libpam-modules:arm64    1.5.2-6+deb12u3          arm64        Pluggable Authentication Modules for PAM
+ii  libpam-modules-bin      1.5.2-6+deb12u3          arm64        Pluggable Authentication Modules for PAM - helper binaries
+ii  libpam-runtime          1.5.2-6+deb12u3          all          Runtime support for the PAM library
+ii  libpam0g:arm64          1.5.2-6+deb12u3          arm64        Pluggable Authentication Modules library
+ii  libpcre2-8-0:arm64      10.42-1+deb12u2          arm64        New Perl Compatible Regular Expression Library- 8 bit runtime files
+ii  libseccomp2:arm64       2.5.4-1+deb12u1          arm64        high level interface to Linux seccomp filter
+ii  libselinux1:arm64       3.4-1+b6                 arm64        SELinux runtime shared libraries
+ii  libsemanage-common      3.4-1                    all          Common files for SELinux policy management libraries
+ii  libsemanage2:arm64      3.4-1+b5                 arm64        SELinux policy management library
+ii  libsepol2:arm64         3.4-2.1                  arm64        SELinux library for manipulating binary security policies
+ii  libsmartcols1:arm64     2.38.1-5+deb12u4         arm64        smart column output alignment library
+ii  libss2:arm64            1.47.0-2+b2              arm64        command-line interface parsing library
+ii  libstdc++6:arm64        12.2.0-14+deb12u1        arm64        GNU Standard C++ Library v3
+ii  libsystemd0:arm64       252.39-1~deb12u2         arm64        systemd utility library
+ii  libtasn1-6:arm64        4.19.0-2+deb12u1         arm64        Manage ASN.1 structures (runtime)
+ii  libtinfo6:arm64         6.4-4                    arm64        shared low-level terminfo library for terminal handling
+ii  libudev1:arm64          252.39-1~deb12u2         arm64        libudev shared library
+ii  libunistring2:arm64     1.0-2                    arm64        Unicode string library for C
+ii  libuuid1:arm64          2.38.1-5+deb12u4         arm64        Universally Unique ID library
+ii  libxxhash0:arm64        0.8.1-1                  arm64        shared library for xxhash
+ii  libzstd1:arm64          1.5.4+dfsg2-5+deb12u1    arm64        fast lossless compression algorithm
+ii  login                   1:4.13.1+dfsg1-0+deb12u1 arm64        system login tools
+ii  logsave                 1.47.0-2+b2              arm64        save the output of a command in a log file
+ii  mawk                    1.3.4.20200120-3.1       arm64        Pattern scanning and text processing language
+ii  mount                   2.38.1-5+deb12u4         arm64        tools for mounting and manipulating filesystems
+ii  ncurses-base            6.4-4                    all          basic terminal type definitions
+ii  ncurses-bin             6.4-4                    arm64        terminal-related programs and man pages
+ii  passwd                  1:4.13.1+dfsg1-0+deb12u1 arm64        change and administer password and group data
+ii  perl-base               5.36.0-7+deb12u4         arm64        minimal Perl system
+ii  sed                     4.9-1+deb12u1            arm64        GNU stream editor for filtering/transforming text
+ii  sysvinit-utils          3.06-4                   arm64        System-V-like utilities
+ii  tar                     1.34+dfsg-1.2+deb12u1    arm64        GNU version of the tar archiving utility
+ii  tzdata                  2026f-0+deb12u1          all          time zone and daylight-saving time data
+ii  usr-is-merged           37~deb12u1               all          Transitional package to assert a merged-/usr system
+ii  util-linux              2.38.1-5+deb12u4         arm64        miscellaneous system utilities
+ii  util-linux-extra        2.38.1-5+deb12u4         arm64        interactive login tools
+ii  zlib1g:arm64            1:1.2.13.dfsg-1+deb12u1  arm64        compression library - runtime
+[0]
+### debian:12|who
+[0]
+### debian:12|last
+
+wtmp begins Sat Jan  2 00:42:18 2027
+[0]
+### debian:12|cat /etc/issue
+Debian GNU/Linux 12 \n \l
+
+[0]
+### debian:12|perl -v
+
+This is perl 5, version 36, subversion 0 (v5.36.0) built for aarch64-linux-gnu-thread-multi
+(with 83 registered patches, see perl -V for more detail)
+
+Copyright 1987-2022, Larry Wall
+
+Perl may be copied only under the terms of either the Artistic License or the
+GNU General Public License, which may be found in the Perl 5 source kit.
+
+Complete documentation for Perl, including FAQ lists, should be found on
+this system using "man perl" or "perldoc perl".  If you have access to the
+Internet, point your browser at https://www.perl.org/, the Perl Home Page.
+
+[0]
+### debian:12|ls -la /root
+total 16
+drwx------ 2 root root 4096 Dec 18 00:00 .
+drwxr-xr-x 1 root root 4096 Jan  2 00:46 ..
+-rw-r--r-- 1 root root  571 Apr 10  2021 .bashrc
+-rw-r--r-- 1 root root  161 Jul  9  2019 .profile
+[0]
+### debian:12|apt-get update
+Get:1 http://deb.debian.org/debian bookworm InRelease [151 kB]
+Get:2 http://deb.debian.org/debian bookworm-updates InRelease [55.4 kB]
+Get:3 http://deb.debian.org/debian-security bookworm-security InRelease [34.8 kB]
+Get:4 http://deb.debian.org/debian bookworm/main arm64 Packages [8689 kB]
+Get:5 http://deb.debian.org/debian bookworm-updates/main arm64 Packages [6936 B]
+Get:6 http://deb.debian.org/debian-security bookworm-security/main arm64 Packages [393 kB]
+Fetched 9330 kB in 3s (2752 kB/s)
+Reading package lists...
+[0]
+### debian:12|apt-get install -y curl
+### debian:12|apt-get install -y nc
+Reading package lists...
+Building dependency tree...
+Reading state information...
+Package nc is not available, but is referred to by another package.
+This may mean that the package is missing, has been obsoleted, or
+is only available from another source
+
+E: Package 'nc' has no installation candidate
+command terminated with exit code 100
+[100]
+### debian:12|apt-get install -y netcat
+Reading package lists...
+Building dependency tree...
+Reading state information...
+Package netcat is a virtual package provided by:
+  netcat-openbsd 1.219-1
+  netcat-traditional 1.10-47
+
+E: Package 'netcat' has no installation candidate
+command terminated with exit code 100
+[100]
+### debian:12|dpkg -l nosuch
+dpkg-query: no packages found matching nosuch
+command terminated with exit code 1
+[1]
+### debian:12|dpkg -l curl bash
+Desired=Unknown/Install/Remove/Purge/Hold
+| Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend
+|/ Err?=(none)/Reinst-required (Status,Err: uppercase=bad)
+||/ Name           Version            Architecture Description
++++-==============-==================-============-=======================================================
+ii  bash           5.2.15-2+b13       arm64        GNU Bourne Again SHell
+ii  curl           7.88.1-10+deb12u15 arm64        command line tool for transferring data with URL syntax
+[0]
+### debian:12|dpkg -S /usr/bin/curl
+curl: /usr/bin/curl
+[0]
+### debian:12|apt-get foo
+E: Invalid operation foo
+command terminated with exit code 100
+[100]
+### debian:12|apt-get
+apt 2.6.2 (arm64)
+Usage: apt-get [options] command
+       apt-get [options] install|remove pkg1 [pkg2 ...]
+       apt-get [options] source pkg1 [pkg2 ...]
+
+apt-get is a command line interface for retrieval of packages
+and information about them from authenticated sources and
+for installation, upgrade and removal of packages together
+with their dependencies.
+
+Most used commands:
+  update - Retrieve new lists of packages
+  upgrade - Perform an upgrade
+  install - Install new packages (pkg is libc6 not libc6.deb)
+  reinstall - Reinstall packages (pkg is libc6 not libc6.deb)
+  remove - Remove packages
+  purge - Remove packages and config files
+  autoremove - Remove automatically all unused packages
+  dist-upgrade - Distribution upgrade, see apt-get(8)
+  dselect-upgrade - Follow dselect selections
+  build-dep - Configure build-dependencies for source packages
+  satisfy - Satisfy dependency strings
+  clean - Erase downloaded archive files
+  autoclean - Erase old downloaded archive files
+  check - Verify that there are no broken dependencies
+  source - Download source archives
+  download - Download the binary package into the current directory
+  changelog - Download and display the changelog for the given package
+
+See apt-get(8) for more information about the available commands.
+Configuration options and syntax is detailed in apt.conf(5).
+Information about how to configure sources can be found in sources.list(5).
+Package and version choices can be expressed via apt_preferences(5).
+Security details are available in apt-secure(8).
+                                        This APT has Super Cow Powers.
+command terminated with exit code 1
+[1]
+### debian:12|apt list --upgradable
+
+WARNING: apt does not have a stable CLI interface. Use with caution in scripts.
+
+Listing...
+[0]
+### debian:12|sh -c nc; ss; netstat; nslookup; ps; ip; vi
+sh: 1: nc: not found
+sh: 1: ss: not found
+sh: 1: netstat: not found
+sh: 1: nslookup: not found
+sh: 1: ps: not found
+sh: 1: ip: not found
+sh: 1: vi: not found
+command terminated with exit code 127
+[127]
+### ubuntu:24.04|apt-get update
+### ubuntu:24.04|apt list --upgradable
+
+WARNING: apt does not have a stable CLI interface. Use with caution in scripts.
+
+Listing...
+dpkg/noble-updates,noble-security 1.22.6ubuntu6.7 arm64 [upgradable from: 1.22.6ubuntu6.6]
+libc-bin/noble-updates,noble-security 2.39-0ubuntu8.14 arm64 [upgradable from: 2.39-0ubuntu8.13]
+libc6/noble-updates,noble-security 2.39-0ubuntu8.14 arm64 [upgradable from: 2.39-0ubuntu8.13]
+login/noble-updates,noble-security 1:4.13+dfsg1-4ubuntu3.4 arm64 [upgradable from: 1:4.13+dfsg1-4ubuntu3.2]
+passwd/noble-updates,noble-security 1:4.13+dfsg1-4ubuntu3.4 arm64 [upgradable from: 1:4.13+dfsg1-4ubuntu3.2]
+perl-base/noble-updates,noble-security 5.38.2-3.2ubuntu0.9 arm64 [upgradable from: 5.38.2-3.2ubuntu0.7]
+[0]
+### alpine:3.25|sh -c apk add nosuch
+ERROR: unable to select packages:
+  nosuch (no such package):
+    required by: world[nosuch]
+command terminated with exit code 1
+[1]
+### alpine:3.25|sh -c apk add curl nosuch
+ERROR: unable to select packages:
+  nosuch (no such package):
+    required by: world[nosuch]
+command terminated with exit code 1
+[1]
+### alpine:3.25|apk add --no-cache wget
+(1/4) Installing libunistring (1.4.2-r0)
+(2/4) Installing libidn2 (2.3.8-r0)
+(3/4) Installing pcre2 (10.49-r0)
+(4/4) Installing wget (1.25.0-r3)
+Executing busybox-1.38.0-r13.trigger
+OK: 11.6 MiB in 20 packages
+[0]
+### alpine:3.25|apk add wget
+OK: 11.6 MiB in 20 packages
+[0]
+### alpine:3.25|apk -q add jq
+[0]
+### alpine:3.25|apk add --no-cache -q socat
+[0]
+### alpine:3.25|apk
+apk-tools 3.0.12-r0, compiled for aarch64.
+
+Usage: apk [<GLOBAL OPTIONS>...] COMMAND [<OPTIONS>...] [<ARGUMENTS>...]
+
+Package installation and removal:
+  add        Add or modify constraints in WORLD and commit changes
+  del        Remove constraints from WORLD and commit changes
+
+System maintenance:
+  fix        Fix, reinstall or upgrade packages without modifying WORLD
+  update     Update repository indexes
+  upgrade    Install upgrades available from repositories
+  cache      Manage the local package cache
+
+Querying package information:
+  query      Query information about packages by various criteria
+  list       List packages matching a pattern or other criteria
+  dot        Render dependencies as graphviz graphs
+  policy     Show repository policy for packages
+  search     Search for packages by name or description
+  info       Give detailed information about packages or repositories
+
+Repository and package maintenance:
+  mkndx      Create repository index (v3) file from packages
+  mkpkg      Create package (v3)
+  index      Create repository index (v2) file from packages
+  fetch      Download packages from repositories to a local directory
+  manifest   Show checksums of package contents
+  extract    Extract package file contents
+  verify     Verify package integrity and signature
+  adbsign    Sign, resign or recompress v3 packages and indexes
+
+Miscellaneous:
+  audit      Audit system for changes
+  stats      Show statistics about repositories and installations
+  version    Compare package versions or perform tests on version strings
+  adbdump    Dump v3 files in textual representation
+  adbgen     Generate v3 files from text representation
+  convdb     Convert v2 installed database to v3 format
+  convndx    Convert v2 indexes to v3 format
+
+This apk has coffee making abilities.
+For more information: man 8 apk
+command terminated with exit code 1
+[1]
+### alpine:3.25|apk --version
+apk-tools 3.0.12-r0, compiled for aarch64.
+[0]
+### alpine:3.25|apk info
+alpine-baselayout
+alpine-baselayout-data
+alpine-keys
+alpine-release
+apk-tools
+busybox
+busybox-binsh
+ca-certificates-bundle
+jq
+libapk
+libcrypto3
+libidn2
+libncursesw
+libssl3
+libunistring
+musl
+musl-utils
+ncurses-terminfo-base
+oniguruma
+pcre2
+readline
+scanelf
+socat
+ssl_client
+wget
+zlib
+[0]
+### alpine:3.25|apk list --installed
+alpine-baselayout-3.8.0-r0 aarch64 {alpine-baselayout} (GPL-2.0-only) [installed]
+alpine-baselayout-data-3.8.0-r0 aarch64 {alpine-baselayout} (GPL-2.0-only) [installed]
+alpine-keys-2.6-r0 aarch64 {alpine-keys} (MIT) [installed]
+alpine-release-3.25.1-r0 aarch64 {alpine-base} (MIT) [installed]
+apk-tools-3.0.12-r0 aarch64 {apk-tools} (GPL-2.0-only) [installed]
+busybox-1.38.0-r13 aarch64 {busybox} (GPL-2.0-only) [installed]
+busybox-binsh-1.38.0-r13 aarch64 {busybox} (GPL-2.0-only) [installed]
+ca-certificates-bundle-20261020-r0 aarch64 {ca-certificates} (MPL-2.0 AND MIT) [installed]
+jq-1.8.2-r0 aarch64 {jq} (MIT) [installed]
+libapk-3.0.12-r0 aarch64 {apk-tools} (GPL-2.0-only) [installed]
+libcrypto3-3.5.10-r0 aarch64 {openssl} (Apache-2.0) [installed]
+libidn2-2.3.8-r0 aarch64 {libidn2} (GPL-2.0-or-later OR LGPL-3.0-or-later) [installed]
+libncursesw-6.6_p20261114-r0 aarch64 {ncurses} (X11) [installed]
+libssl3-3.5.10-r0 aarch64 {openssl} (Apache-2.0) [installed]
+libunistring-1.4.2-r0 aarch64 {libunistring} (GPL-2.0-or-later OR LGPL-3.0-or-later) [installed]
+musl-1.2.6-r7 aarch64 {musl} (MIT) [installed]
+musl-utils-1.2.6-r7 aarch64 {musl} (MIT AND BSD-2-Clause AND GPL-2.0-or-later) [installed]
+ncurses-terminfo-base-6.6_p20261114-r0 aarch64 {ncurses} (X11) [installed]
+oniguruma-6.9.10-r0 aarch64 {oniguruma} (BSD-2-Clause) [installed]
+pcre2-10.49-r0 aarch64 {pcre2} (BSD-3-Clause) [installed]
+readline-8.3.3-r1 aarch64 {readline} (GPL-3.0-or-later) [installed]
+scanelf-1.3.11-r0 aarch64 {pax-utils} (GPL-2.0-only) [installed]
+socat-1.8.1.3-r1 aarch64 {socat} (GPL-2.0-only AND MIT AND OpenSSL) [installed]
+ssl_client-1.38.0-r13 aarch64 {busybox} (GPL-2.0-only) [installed]
+wget-1.25.0-r3 aarch64 {wget} (GPL-3.0-or-later WITH OpenSSL-Exception) [installed]
+zlib-1.4-r0 aarch64 {zlib} (Zlib) [installed]
+[0]
+### alpine:3.25|apk info curl
+curl-8.24.0-r0 description:
+URL retrieval utility and library
+
+curl-8.24.0-r0 webpage:
+https://curl.se/
+
+curl-8.24.0-r0 installed size:
+334 KiB
+
+[0]
+### alpine:3.25|apk del jq
+(1/2) Purging jq (1.8.2-r0)
+(2/2) Purging oniguruma (6.9.10-r0)
+Executing busybox-1.38.0-r13.trigger
+OK: 13.0 MiB in 24 packages
+[0]
+### alpine:3.25|apk del nosuch
+ERROR: No such package: nosuch
+command terminated with exit code 1
+[1]
+### alpine:3.25|apk info -e curl
+command terminated with exit code 1
+[1]
+### alpine:3.25|apk policy curl
+curl policy:
+  8.24.0-r0:
+    https://cdn.alpinelinux.org/v3.25/main
+[0]
+### alpine:3.25|apk cache clean
+[0]
+### alpine:3.25|apk fix
+OK: 13.0 MiB in 24 packages
+[0]
+### alpine:3.25|mount /dev/sda /mnt
+mount: mounting /dev/sda on /mnt failed: No such file or directory
+command terminated with exit code 255
+[255]
+### alpine:3.25|chroot
+BusyBox v1.38.0 (2026-12-17 16:06:55 UTC) multi-call binary.
+
+Usage: chroot NEWROOT [PROG ARGS]
+
+Run PROG with root directory set to NEWROOT
+command terminated with exit code 1
+[1]
+### alpine:3.25|nsenter -t 1 -m sh
+nsenter: can't open '/proc/1/ns/mnt': Permission denied
+command terminated with exit code 1
+[1]
+### alpine:3.25|nsenter -a -t 999 sh
+nsenter: unrecognized option: a
+BusyBox v1.38.0 (2026-12-17 16:06:55 UTC) multi-call binary.
+
+Usage: nsenter [OPTIONS] [PROG ARGS]
+
+	-t PID		Target process to get namespaces from
+	-m[FILE]	Enter mount namespace
+	-u[FILE]	Enter UTS namespace (hostname etc)
+	-i[FILE]	Enter System V IPC namespace
+	-n[FILE]	Enter network namespace
+	-p[FILE]	Enter pid namespace
+	-U[FILE]	Enter user namespace
+	-S UID		Set uid in entered namespace
+	-G GID		Set gid in entered namespace
+	--preserve-credentials	Don't touch uids or gids
+	-r[DIR]		Set root directory
+	-w[DIR]		Set working directory
+	-F		Don't fork before exec'ing PROG
+command terminated with exit code 1
+[1]
+### alpine:3.25|ip addr add 1.1.1.1/32 dev eth0
+ip: RTNETLINK answers: Operation not permitted
+command terminated with exit code 2
+[2]
+### alpine:3.25|ip
+BusyBox v1.38.0 (2026-12-17 16:06:55 UTC) multi-call binary.
+
+Usage: ip [OPTIONS] address|route|link|tunnel|neigh|rule [ARGS]
+
+OPTIONS := -f[amily] inet|inet6|link | -o[neline]
+
+ip addr add|del IFADDR dev IFACE | show|flush [dev IFACE] [to PREFIX]
+ip route list|flush|add|del|change|append|replace|test ROUTE
+ip link set IFACE [up|down] [arp on|off] [multicast on|off]
+	[promisc on|off] [mtu NUM] [name NAME] [qlen NUM] [address MAC]
+	[master IFACE | nomaster] [netns PID]
+ip tunnel add|change|del|show [NAME]
+	[mode ipip|gre|sit] [remote ADDR] [local ADDR] [ttl TTL]
+ip neigh show|flush [to PREFIX] [dev DEV] [nud STATE]
+ip rule [list] | add|del SELECTOR ACTION
+command terminated with exit code 1
+[1]
+### alpine:3.25|sh -c busybox curl
+curl: applet not found
+command terminated with exit code 127
+[127]
+### alpine:3.25|sh -c wget -O- -q https://kubernetes.default.svc/version
+command terminated with exit code 5
+[5]
+### alpine:3.25|sh -c curl; nosuch; ./x; echo $?
+sh: line 0: curl: not found
+sh: line 0: nosuch: not found
+sh: line 0: ./x: not found
+127
+[0]
+### alpine:3.25|df -T /
+Filesystem           Type       1K-blocks      Used Available Use% Mounted on
+overlay              overlay     29378688   4397888  24964416  15% /
+[0]
+### alpine:3.25|df /nosuch
+df: /nosuch: can't find mount point
+Filesystem           1K-blocks      Used Available Use% Mounted on
+command terminated with exit code 1
+[1]
+### alpine:3.25|id nobody
+uid=65534(nobody) gid=65534(nobody) groups=65534(nobody)
+[0]
+### alpine:3.25|su nobody -s /bin/sh -c id
+uid=65534(nobody) gid=65534(nobody) groups=65534(nobody)
+[0]
+### alpine:3.20|apk update
+fetch https://dl-cdn.alpinelinux.org/alpine/v3.20/main/aarch64/APKINDEX.tar.gz
+fetch https://dl-cdn.alpinelinux.org/alpine/v3.20/community/aarch64/APKINDEX.tar.gz
+v3.20.10-127-g63f2a2a01af [https://dl-cdn.alpinelinux.org/alpine/v3.20/main]
+v3.20.10-120-gef6cf7f0ba5 [https://dl-cdn.alpinelinux.org/alpine/v3.20/community]
+OK: 24053 distinct packages available
+[0]
+### alpine:3.20|apk -q add jq
+[0]
+### alpine:3.20|apk list -I
+alpine-baselayout-3.6.5-r0 aarch64 {alpine-baselayout} (GPL-2.0-only) [installed]
+alpine-baselayout-data-3.6.5-r0 aarch64 {alpine-baselayout} (GPL-2.0-only) [installed]
+alpine-keys-2.4-r1 aarch64 {alpine-keys} (MIT) [installed]
+apk-tools-2.14.4-r1 aarch64 {apk-tools} (GPL-2.0-only) [installed]
+busybox-1.36.1-r31 aarch64 {busybox} (GPL-2.0-only) [installed]
+busybox-binsh-1.36.1-r31 aarch64 {busybox} (GPL-2.0-only) [installed]
+ca-certificates-bundle-20260413-r0 aarch64 {ca-certificates} (MPL-2.0 AND MIT) [installed]
+jq-1.7.1-r0 aarch64 {jq} (MIT) [installed]
+libcrypto3-3.3.7-r0 aarch64 {openssl} (Apache-2.0) [installed]
+libssl3-3.3.7-r0 aarch64 {openssl} (Apache-2.0) [installed]
+musl-1.2.5-r3 aarch64 {musl} (MIT) [installed]
+musl-utils-1.2.5-r3 aarch64 {musl} (MIT AND BSD-2-Clause AND GPL-2.0-or-later) [installed]
+oniguruma-6.9.9-r0 aarch64 {oniguruma} (BSD-2-Clause) [installed]
+scanelf-1.3.7-r2 aarch64 {pax-utils} (GPL-2.0-only) [installed]
+ssl_client-1.36.1-r31 aarch64 {busybox} (GPL-2.0-only) [installed]
+zlib-1.3.2-r0 aarch64 {zlib} (Zlib) [installed]
+[0]
+### ubuntu:24.04|sh -c apt-get -qq update; apt-get -qq install -y jq
+debconf: delaying package configuration, since apt-utils is not installed
+Selecting previously unselected package libonig5:arm64.
+(Reading database ... 4385 files and directories currently installed.)
+Preparing to unpack .../libonig5_6.9.9-1build1_arm64.deb ...
+Unpacking libonig5:arm64 (6.9.9-1build1) ...
+Selecting previously unselected package libjq1:arm64.
+Preparing to unpack .../libjq1_1.7.1-3ubuntu0.24.04.4_arm64.deb ...
+Unpacking libjq1:arm64 (1.7.1-3ubuntu0.24.04.4) ...
+Selecting previously unselected package jq.
+Preparing to unpack .../jq_1.7.1-3ubuntu0.24.04.4_arm64.deb ...
+Unpacking jq (1.7.1-3ubuntu0.24.04.4) ...
+Setting up libonig5:arm64 (6.9.9-1build1) ...
+Setting up libjq1:arm64 (1.7.1-3ubuntu0.24.04.4) ...
+Setting up jq (1.7.1-3ubuntu0.24.04.4) ...
+Processing triggers for libc-bin (2.39-0ubuntu8.13) ...
+[0]
+### ubuntu:24.04|sh -c apt install -y socat
+
+WARNING: apt does not have a stable CLI interface. Use with caution in scripts.
+
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  libwrap0
+The following NEW packages will be installed:
+  libwrap0 socat
+0 upgraded, 2 newly installed, 0 to remove and 6 not upgraded.
+Need to get 421 kB of archives.
+After this operation, 1831 kB of additional disk space will be used.
+Get:1 http://ports.ubuntu.com/ubuntu-ports noble/main arm64 libwrap0 arm64 7.6.q-33 [48.5 kB]
+Get:2 http://ports.ubuntu.com/ubuntu-ports noble-updates/main arm64 socat arm64 1.8.0.0-4ubuntu0.1 [373 kB]
+debconf: delaying package configuration, since apt-utils is not installed
+Fetched 421 kB in 0s (1755 kB/s)
+Selecting previously unselected package libwrap0:arm64.
+(Reading database ... 4403 files and directories currently installed.)
+Preparing to unpack .../libwrap0_7.6.q-33_arm64.deb ...
+Unpacking libwrap0:arm64 (7.6.q-33) ...
+Selecting previously unselected package socat.
+Preparing to unpack .../socat_1.8.0.0-4ubuntu0.1_arm64.deb ...
+Unpacking socat (1.8.0.0-4ubuntu0.1) ...
+Setting up libwrap0:arm64 (7.6.q-33) ...
+Setting up socat (1.8.0.0-4ubuntu0.1) ...
+Processing triggers for libc-bin (2.39-0ubuntu8.13) ...
+[0]
+### ubuntu:24.04|sh -c apt-get install -y socat
+Reading package lists...
+Building dependency tree...
+Reading state information...
+socat is already the newest version (1.8.0.0-4ubuntu0.1).
+0 upgraded, 0 newly installed, 0 to remove and 6 not upgraded.
+[0]
+### ubuntu:24.04|apt-get remove -y socat
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following package was automatically installed and is no longer required:
+  libwrap0
+Use 'apt autoremove' to remove it.
+The following packages will be REMOVED:
+  socat
+0 upgraded, 0 newly installed, 1 to remove and 6 not upgraded.
+After this operation, 1698 kB disk space will be freed.
+(Reading database ... 4457 files and directories currently installed.)
+Removing socat (1.8.0.0-4ubuntu0.1) ...
+[0]
+### ubuntu:24.04|apt-get autoremove -y
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following packages will be REMOVED:
+  libwrap0
+0 upgraded, 0 newly installed, 1 to remove and 6 not upgraded.
+After this operation, 133 kB disk space will be freed.
+(Reading database ... 4414 files and directories currently installed.)
+Removing libwrap0:arm64 (7.6.q-33) ...
+Processing triggers for libc-bin (2.39-0ubuntu8.13) ...
+[0]
+### ubuntu:24.04|apt-get install nosuch socat
+Reading package lists...
+Building dependency tree...
+Reading state information...
+E: Unable to locate package nosuch
+command terminated with exit code 100
+[100]
+### ubuntu:24.04|sh -c apt-get install make </dev/null
+Reading package lists...
+Building dependency tree...
+Reading state information...
+Suggested packages:
+  make-doc
+The following NEW packages will be installed:
+  make
+0 upgraded, 1 newly installed, 0 to remove and 6 not upgraded.
+Need to get 178 kB of archives.
+After this operation, 422 kB of additional disk space will be used.
+Get:1 http://ports.ubuntu.com/ubuntu-ports noble/main arm64 make arm64 4.3-4.1build2 [178 kB]
+debconf: delaying package configuration, since apt-utils is not installed
+Fetched 178 kB in 0s (711 kB/s)
+Selecting previously unselected package make.
+(Reading database ... 4403 files and directories currently installed.)
+Preparing to unpack .../make_4.3-4.1build2_arm64.deb ...
+Unpacking make (4.3-4.1build2) ...
+Setting up make (4.3-4.1build2) ...
+[0]
+### ubuntu:24.04|dpkg --print-architecture
+arm64
+[0]
+### ubuntu:24.04|dpkg -s bash
+Package: bash
+Essential: yes
+Status: install ok installed
+Priority: required
+Section: shells
+Installed-Size: 2044
+Maintainer: Ubuntu Developers <ubuntu-devel-discuss@lists.ubuntu.com>
+Architecture: arm64
+Multi-Arch: foreign
+Version: 5.2.21-2ubuntu4
+Depends: base-files (>= 2.1.12), debianutils (>= 5.6-0.1)
+Pre-Depends: libc6 (>= 2.38), libtinfo6 (>= 6)
+Recommends: bash-completion
+Suggests: bash-doc
+Conffiles:
+ /etc/bash.bashrc 3aa8b92d1dd6ddf4daaedc019662f1dc
+ /etc/skel/.bash_logout 22bfb8c1dd94b5f3813a2b25da67463f
+ /etc/skel/.bashrc 1f98b8f3f3c8f8927eca945d59dcc1c6
+ /etc/skel/.profile f4e81ade7d6f9fb342541152d08e7a97
+Description: GNU Bourne Again SHell
+ Bash is an sh-compatible command language interpreter that executes
+ commands read from the standard input or from a file.  Bash also
+ incorporates useful features from the Korn and C shells (ksh and csh).
+ .
+ Bash is ultimately intended to be a conformant implementation of the
+ IEEE POSIX Shell and Tools specification (IEEE Working Group 1003.2).
+ .
+ The Programmable Completion Code, by Ian Macdonald, is now found in
+ the bash-completion package.
+Homepage: http://tiswww.case.edu/php/chet/bash/bashtop.html
+Original-Maintainer: Matthias Klose <doko@debian.org>
+[0]
+### ubuntu:24.04|mount /dev/sda /mnt
+mount: /mnt: special device /dev/sda does not exist.
+       dmesg(1) may have more information after failed mount system call.
+command terminated with exit code 32
+[32]
+### ubuntu:24.04|unshare -Urm id
+unshare: write failed /proc/self/uid_map: Operation not permitted
+command terminated with exit code 1
+[1]
+### ubuntu:24.04|chroot /mnt
+chroot: failed to run command '/bin/sh': No such file or directory
+command terminated with exit code 127
+[127]
+### ubuntu:24.04|apt-get clean
+[0]

@@ -24,6 +24,7 @@ func SeedDevices(nodes map[string]*vfs.Node, now time.Time, mtdCount int) {
 	}{
 		{"/dev/null", fs.ModeCharDevice | 0o666, 1, 3},
 		{"/dev/zero", fs.ModeCharDevice | 0o666, 1, 5},
+		{"/dev/full", fs.ModeCharDevice | 0o666, 1, 7},
 		{"/dev/random", fs.ModeCharDevice | 0o666, 1, 8},
 		{"/dev/urandom", fs.ModeCharDevice | 0o666, 1, 9},
 		{"/dev/tty", fs.ModeCharDevice | 0o666, 5, 0},

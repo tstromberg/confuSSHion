@@ -1,16 +1,18 @@
 package solaris11
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
-	"github.com/tstromberg/confuSSHion/pkg/shell"
-	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
 func (e *Env) cmdPsrinfo(_ context.Context, p *shell.Proc) int {
@@ -695,14 +697,12 @@ func (e *Env) cmdSu(ctx context.Context, proc *shell.Proc) int {
 		maps.Copy(proc.Sh.Vars, childEnv)
 		return 0
 	}
-	sub := shell.New(childFS, proc.PID, childDir, childEnv)
-	sub.Cmds = proc.Sh.Cmds
-	sub.Unknown = proc.Sh.Unknown
-	sub.OnUnsupported = proc.Sh.OnUnsupported
-	sub.Stdin = proc.Stdin
-	sub.Stdout = proc.Stdout
-	sub.Stderr = proc.Stderr
-	return sub.RunCommand(ctx, cmdStr)
+	sub := proc.As(shell.Identity{Env: childEnv, User: childFS.User, Group: childFS.Group, Dir: childDir})
+	argv := []string{"su", "-c", cmdStr}
+	if loginShell {
+		argv[0] = "-su"
+	}
+	return sub.Exec(ctx, cmp.Or(usr.Shell, "/usr/bin/sh"), argv)
 }
 
 func cmdScanpci(_ context.Context, p *shell.Proc) int {

@@ -1115,27 +1115,37 @@ func cmdNetstat(_ context.Context, s *session, _ []string, sio stdio) string {
 // cmdSh is sh(1) run as a command: sh -c cmd, or sh file args.
 func cmdSh(ctx context.Context, s *session, args []string, sio stdio) string {
 	rest := args[1:]
-	for len(rest) > 0 && strings.HasPrefix(rest[0], "-") && rest[0] != "-c" {
+	var command string
+	for len(rest) > 0 && strings.HasPrefix(rest[0], "-") {
+		flags, arg, ok := strings.Cut(rest[0], "c")
 		rest = rest[1:]
+		if !ok || strings.Trim(flags, "-ilexn") != "" {
+			continue
+		}
+		if arg == "" && len(rest) > 0 {
+			arg, rest = rest[0], rest[1:]
+		}
+		if arg == "" {
+			wprint(sio.err, "usage: sh [-ilexn] [-c command] [file [arg...]]\n")
+			return "usage"
+		}
+		command = arg
 	}
 	saved := s.cwd
 	defer func() { s.cwd = saved }()
 	switch {
-	case len(rest) >= 2 && rest[0] == "-c":
-		body, err := parse(rest[1])
-		if err != nil {
-			wprint(sio.err, "sh: internal: parse error: syntax error\n")
+	case command != "":
+		body, msg := parseArg(command)
+		if msg != "" {
+			wprint(sio.err, "sh: internal: parse error: "+msg+"\n")
 			return "parse error"
 		}
-		if err := s.push(map[string][]string{"0": {"sh"}, "*": rest[2:]}); err != nil {
+		if err := s.push(map[string][]string{"0": {"sh"}, "*": rest}); err != nil {
 			return "stack overflow"
 		}
 		defer s.pop()
 		status, _ := s.runBody(ctx, body, sio) //nolint:errcheck // the child shell's failure is its status
 		return status
-	case len(rest) == 1 && rest[0] == "-c":
-		wprint(sio.err, "usage: sh [-ilexn] [-c command] [file [arg...]]\n")
-		return "usage"
 	case len(rest) >= 1:
 		status, _ := s.runFile(ctx, rest[0], rest[1:], sio) //nolint:errcheck // as above
 		return status
@@ -1154,7 +1164,8 @@ func cmdSh(ctx context.Context, s *session, args []string, sio stdio) string {
 			}
 			return status
 		}
-		return child.runStream(ctx, sio.in, sio)
+		status, _ := child.runSource(ctx, sio.in, "stdin", stdio{in: strings.NewReader(""), out: sio.out, err: sio.err}) //nolint:errcheck // as above
+		return status
 	}
 }
 

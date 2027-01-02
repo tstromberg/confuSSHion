@@ -110,6 +110,9 @@ type ProcEntry struct {
 	GID     int
 	VMSize  int // KiB; 0 for kernel threads
 	VMRSS   int // KiB; 0 for kernel threads
+	// Foreign is set if its program is not among the files here, being in a
+	// container.
+	Foreign bool
 }
 
 // BlockDevice describes a block device for /sys/block/<Name>/.
@@ -439,7 +442,7 @@ func (b *builder) putProcEntry(p *ProcEntry, spec *Spec) {
 		b.putIfMissing(dir+"/cgroup", ensureNL(p.Cgroup), 0o444)
 	}
 	exe := p.Exe
-	if exe == "" && !isKernel && p.Cmdline != "" {
+	if exe == "" && !isKernel && !p.Foreign && p.Cmdline != "" {
 		if arg0, _, _ := strings.Cut(p.Cmdline, "\x00"); strings.HasPrefix(arg0, "/") {
 			exe = path.Clean(arg0)
 		}
@@ -471,6 +474,15 @@ func (b *builder) putProcEntry(p *ProcEntry, spec *Spec) {
 			mapsExe = "/usr/bin/" + comm
 		}
 		b.putIfMissing(dir+"/maps", formatProcMaps(mapsExe, spec.LibcPath, spec.Bits), 0o444)
+	}
+}
+
+// AddProcs adds /proc entries for processes of a 64-bit machine that Apply
+// was not told of.
+func AddProcs(nodes map[string]*vfs.Node, procs []ProcEntry, boot time.Time) {
+	b := &builder{nodes: nodes, now: boot}
+	for i := range procs {
+		b.putProcEntry(&procs[i], &Spec{Bits: 64})
 	}
 }
 

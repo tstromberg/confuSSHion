@@ -273,20 +273,24 @@ func (i *Instance) info(c *client, section string, now time.Time) string {
 	server := []string{
 		"redis_version", i.Version, "redis_git_sha1", "00000000", "redis_git_dirty", "0",
 		"redis_build_id", i.buildID, "redis_mode", "standalone", "os", i.Kernel,
-		"arch_bits", strconv.Itoa(i.Bits), "multiplexing_api", i.multiplexer(), "atomicvar_api", "atomic-builtin",
-		"gcc_version", i.GCC, "process_id", itoa(i.PID), "run_id", i.runID,
-		"tcp_port", itoa(Port), "uptime_in_seconds", itoa(int(up.Seconds())),
-		"uptime_in_days", itoa(int(up.Hours() / 24)), "hz", "10", "configured_hz", "10",
-		"lru_clock", itoa(int(now.Unix() & 0xffffff)), "executable", i.Bin, "config_file", i.Conf,
+		"arch_bits", strconv.Itoa(i.Bits),
 	}
-	if i.atLeast(6, 2) {
-		server = append(server, "process_supervised", "no")
-	}
-	clients := []string{"connected_clients", "1", "client_recent_max_input_buffer", "8",
-		"client_recent_max_output_buffer", "0", "blocked_clients", "0"}
-	if i.atLeast(6, 2) {
+	clients := []string{"connected_clients", "1"}
+	if i.atLeast(6, 2) { // built as C11, without USE_PROCESSOR_CLOCK
+		server = append(server, "monotonic_clock", "POSIX clock_gettime",
+			"multiplexing_api", i.multiplexer(), "atomicvar_api", "c11-builtin",
+			"gcc_version", i.GCC, "process_id", itoa(i.PID), "process_supervised", "no", "run_id", i.runID,
+			"tcp_port", itoa(Port), "server_time_usec", strconv.FormatInt(now.UnixMicro(), 10))
 		clients = append(clients, "cluster_connections", "0", "maxclients", c.config["maxclients"])
+	} else {
+		server = append(server, "multiplexing_api", i.multiplexer(), "atomicvar_api", "atomic-builtin",
+			"gcc_version", i.GCC, "process_id", itoa(i.PID), "run_id", i.runID, "tcp_port", itoa(Port))
 	}
+	server = append(server, "uptime_in_seconds", itoa(int(up.Seconds())),
+		"uptime_in_days", itoa(int(up.Hours()/24)), "hz", "10", "configured_hz", "10",
+		"lru_clock", itoa(int(now.Unix()&0xffffff)), "executable", i.Bin, "config_file", i.Conf)
+	clients = append(clients, "client_recent_max_input_buffer", "8",
+		"client_recent_max_output_buffer", "0", "blocked_clients", "0")
 	if i.atLeast(6, 0) {
 		server = append(server, "io_threads_active", "0")
 		clients = append(clients, "tracking_clients", "0", "clients_in_timeout_table", "0")

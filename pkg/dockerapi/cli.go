@@ -30,6 +30,8 @@ type cliIO struct {
 	stderr io.Writer
 	runCmd func(ctx context.Context, cmd string, stdout, stderr io.Writer) int
 	mayUse func() bool
+	// pulled, if set, receives the package URL of each image downloaded.
+	pulled func(purl string)
 }
 
 func (c *cliIO) printf(format string, args ...any) {
@@ -92,6 +94,7 @@ func (a *App) cli(ctx context.Context, p *shell.Proc) int {
 			return subshell(rctx, p, cmd, wOut, wErr)
 		},
 		mayUse: func() bool { return mayConnect(p) },
+		pulled: p.Sh.FS.OnPackage,
 	}
 	return a.runCLI(ctx, ioCtx, p.Args[1:])
 }
@@ -149,7 +152,7 @@ func (a *App) runCLI(ctx context.Context, p *cliIO, args []string) int {
 			p.errorf("\"docker pull\" requires exactly 1 argument.\nSee 'docker pull --help'.")
 			return 1
 		}
-		if !a.printPull(p.stdout, rest[len(rest)-1], true) {
+		if !a.pull(p, p.stdout, rest[len(rest)-1], true) {
 			p.errorf("%s", a.noManifest())
 			return 1
 		}
@@ -420,7 +423,7 @@ func (a *App) printImages(p *cliIO, args []string) {
 		fmt.Fprintln(tw, "REPOSITORY\tTAG\tIMAGE ID\tCREATED\tSIZE") //nolint:errcheck // shell output
 	}
 	for _, im := range images {
-		ref := normalizeRef(im.Ref)
+		ref := NormalizeRef(im.Ref)
 		id := strings.TrimPrefix(a.imageID(ref), "sha256:")[:12]
 		if quiet {
 			fmt.Fprintln(tw, id) //nolint:errcheck // shell output
@@ -433,11 +436,25 @@ func (a *App) printImages(p *cliIO, args []string) {
 	_ = tw.Flush() //nolint:errcheck // shell output
 }
 
+// pull is printPull, which also reports an image that is new here.
+func (a *App) pull(p *cliIO, w io.Writer, ref string, final bool) bool {
+	if !a.printPull(w, ref, final) {
+		return false
+	}
+	norm := NormalizeRef(ref)
+	if _, have := a.image(norm); !have && p.pulled != nil && ValidRef(norm) {
+		if purl := ImagePURL(norm); purl != "" {
+			p.pulled(purl)
+		}
+	}
+	return true
+}
+
 // printPull writes the client's progress for pulling ref to w. It reports
 // false, having written only the first line, when ref has no image for the
 // daemon's platform.
 func (a *App) printPull(w io.Writer, ref string, final bool) bool {
-	norm := normalizeRef(ref)
+	norm := NormalizeRef(ref)
 	if norm == ref+":latest" {
 		fmt.Fprint(w, "Using default tag: latest\n") //nolint:errcheck // shell output
 	}
@@ -472,8 +489,9 @@ func subshell(ctx context.Context, p *shell.Proc, cmd string, stdout, stderr io.
 	}
 	fsys := *p.Sh.FS
 	fsys.User, fsys.Group = "root", "root"
-	sub := shell.New(&fsys, p.PID, "/", p.Env)
-	sub.Cmds, sub.Unknown, sub.OnUnsupported = p.Sh.Cmds, p.Sh.Unknown, p.Sh.OnUnsupported
+	sub := p.Child(p.Env)
+	sub.FS, sub.Dir = &fsys, "/"
+	sub.OnCommandStart, sub.OnCommand = nil, nil // the session records docker itself
 	sub.Stdin, sub.Stdout, sub.Stderr = strings.NewReader(""), stdout, stderr
 	return sub.RunCommand(ctx, cmd)
 }
@@ -510,12 +528,12 @@ func (a *App) cliRun(ctx context.Context, p *cliIO, args []string) int {
 	ref, argv := args[0], args[1:]
 	im, ok := a.image(ref)
 	if !ok {
-		p.errorf("Unable to find image '%s' locally", normalizeRef(ref))
-		if !a.printPull(p.stderr, ref, false) {
+		p.errorf("Unable to find image '%s' locally", NormalizeRef(ref))
+		if !a.pull(p, p.stderr, ref, false) {
 			p.errorf("docker: %s.\n\nRun 'docker run --help' for more information", a.noManifest())
 			return 125
 		}
-		remote, _ := splitRemote(normalizeRef(ref))
+		remote, _ := splitRemote(NormalizeRef(ref))
 		im = Image{Cmd: defaultCmd(remote)}
 	}
 	if argv = slices.Concat(entrypoint, argv); len(argv) == 0 {

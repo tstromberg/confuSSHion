@@ -16,6 +16,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/k3s"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
@@ -133,6 +134,7 @@ type Env struct {
 	kestra     *kestra.App
 	mt         *movabletype.App
 	docker     *dockerapi.App
+	k3s        *k3s.Node
 	pg         *pgsql.Instance
 	redis      *redis.Instance
 	SSHBanner  string
@@ -182,6 +184,9 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e.addPostgres(nodes)
 	e.addRedis(nodes)
 	e.Users = parseUsers(nodes)
+	if err := e.addKubernetes(nodes); err != nil {
+		return nil, fmt.Errorf("debianriscv: %w", err)
+	}
 
 	base, err := vfs.NewBase(nodes)
 	if err != nil {

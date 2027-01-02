@@ -24,8 +24,9 @@ type dclSession struct {
 	exited   bool
 }
 
+// formatVMSTime formats t as SYS$ASCTIM does, in 23 columns whatever the day.
 func formatVMSTime(t time.Time) string {
-	return strings.ToUpper(t.UTC().Format("2-Jan-2006 15:04:05.00"))
+	return strings.ToUpper(t.UTC().Format("_2-Jan-2006 15:04:05.00"))
 }
 
 func formatVMSTimeLong(t time.Time) string {

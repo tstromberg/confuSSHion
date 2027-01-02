@@ -2,9 +2,12 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
 // Identity is the account and surroundings a program such as su or sudo
@@ -16,34 +19,65 @@ type Identity struct {
 	Dir   string
 }
 
-// As returns the running program as a process able to start others as id, the
-// way su(1) and sudo(8) do. It keeps the program's streams and, if it has
-// one, its terminal, so an interactive shell started from it reads the
-// user's keystrokes. The caller's own identity and directory do not change.
-func (p *Proc) As(id Identity) *Shell {
+// Child returns the running program as a process able to start others, the
+// way env(1), nohup(1), and xargs(1) do, in the environment env. It keeps the
+// program's streams, which the caller may replace, and everything the
+// session hooks into its shells, such as connections to /dev/tcp.
+func (p *Proc) Child(env map[string]string) *Shell {
 	c := p.Sh.sub(true)
-	fsys := *p.Sh.FS
-	fsys.User, fsys.Group, fsys.ProcSelf, fsys.ShellPID = id.User, id.Group, nil, p.PID
-	c.FS = &fsys
-	c.PID, c.Dir, c.Params = p.PID, id.Dir, p.Args
-	c.owner = "root" // such programs are set-user-ID root
+	c.PID, c.Params = p.PID, p.Args
 	c.Stdin, c.Stdout, c.Stderr = p.Stdin, p.Stdout, p.Stderr
 	if p.Terminal() && p.Stdin == p.Sh.Stdin {
 		c.TTY, c.flushCommand = p.Sh.TTY, p.Sh.flushCommand
 	}
 	c.ancestors = p.Sh.lineage()
 	c.interactive, c.cmdString, c.script, c.execReplaced = false, false, false, false
-	c.Vars = maps.Clone(id.Env)
+	c.Vars = maps.Clone(env)
 	if c.Vars == nil {
 		c.Vars = make(map[string]string)
 	}
-	c.Vars["PWD"] = id.Dir
 	c.Export = make(map[string]bool, len(c.Vars))
 	for k := range c.Vars {
 		c.Export[k] = true
 	}
 	c.initialEnviron = procEnviron(c.Vars)
+	if _, ok := c.Vars["PATH"]; !ok {
+		c.Vars["PATH"] = "/bin:/usr/bin" // where execvp(3) then looks
+	}
+	return c
+}
+
+// Adopt makes s, a new shell of another machine such as a container, one that
+// p started: it gets what the session hooks into its shells, and counts as
+// nested in p's. It reports whether s may run, which one nested too deep,
+// as by containers that start each other, may not.
+func (p *Proc) Adopt(s *Shell) bool {
+	from := p.Sh
+	s.Unknown, s.OnUnsupported, s.ObserveExec, s.ExecDelay = from.Unknown, from.OnUnsupported, from.ObserveExec, from.ExecDelay
+	s.Netcat, s.OpenTCP, s.Resolve = from.Netcat, from.OpenTCP, from.Resolve
+	s.depth = from.depth + 1
+	return s.depth < maxDepth
+}
+
+// SetPrompt gives the interactive bash shells started from s the prompt fn
+// returns, in place of the one of the shell s comes from.
+func (s *Shell) SetPrompt(fn func(*Shell) string) { s.promptFn = fn }
+
+// As is Child for a program that starts others as id, as su(1) and sudo(8)
+// do. With a terminal, an interactive shell started from it reads the user's
+// keystrokes. The caller's own identity and directory do not change.
+func (p *Proc) As(id Identity) *Shell {
+	env := maps.Clone(id.Env)
+	if env == nil {
+		env = make(map[string]string)
+	}
+	env["PWD"] = id.Dir
+	c := p.Child(env)
+	fsys := *p.Sh.FS
+	fsys.User, fsys.Group, fsys.ProcSelf, fsys.ShellPID = id.User, id.Group, nil, p.PID
 	fsys.ShellEnviron = c.initialEnviron
+	c.FS, c.Dir = &fsys, id.Dir
+	c.owner = "root" // such programs are set-user-ID root
 	return c
 }
 
@@ -52,7 +86,24 @@ func (p *Proc) As(id Identity) *Shell {
 // a command line, args[0] need not name the program: login(1) and su(1) pass
 // "-bash".
 func (s *Shell) Exec(ctx context.Context, name string, args []string) int {
-	return s.execNamed(ctx, name, args, s.env(), fds{in: s.Stdin, out: s.Stdout, err: s.Stderr})
+	f := fds{in: s.Stdin, out: s.Stdout, err: s.Stderr}
+	return s.wrote(f, name, false, s.execNamed(ctx, name, args, s.env(), f))
+}
+
+// CanRun reports why Exec could not run name: vfs.ErrNotExist, vfs.ErrPerm,
+// or nil if it could.
+func (s *Shell) CanRun(name string) error {
+	_, program, err := s.lookPathResolved(name, s.Vars["PATH"])
+	if err != nil {
+		if errors.Is(err, vfs.ErrIsDir) || errors.Is(err, vfs.ErrPerm) {
+			return vfs.ErrPerm
+		}
+		return vfs.ErrNotExist
+	}
+	if n, err := s.FS.Stat(program); err != nil || !s.canExecute(program, n.Mode) {
+		return vfs.ErrPerm
+	}
+	return nil
 }
 
 // lineage returns the session's processes from its login shell to s itself.

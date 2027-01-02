@@ -185,7 +185,7 @@ func TestMinasTirithPermissionsAndELF(t *testing.T) {
 
 func TestNixOSDocker(t *testing.T) {
 	e, sh, outBuf, errBuf := newTestShell(t, "root", "root", "/root")
-	if e.Docker() == nil || len(e.WebSites()) != 1 || e.WebSites()[0].Port != 2375 {
+	if e.Docker() == nil || len(e.WebSites()) != 3 || e.WebSites()[0].Port != 2375 {
 		t.Fatalf("unexpected Docker setup: docker=%v sites=%+v", e.Docker(), e.WebSites())
 	}
 	for _, tc := range []struct{ cmd, want string }{

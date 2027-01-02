@@ -218,7 +218,7 @@ func (e *Env) webUID(user string) int {
 
 // webDaemons returns every web application's processes.
 func (e *Env) baseWebDaemons() []webapp.Daemon {
-	return slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}, e.mt.Daemons(), e.docker.Daemons())
+	return slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}, e.mt.Daemons(), e.docker.Daemons(), e.k3s.Daemons())
 }
 
 // webSockets returns the web daemons' listening sockets as ss and netstat
@@ -261,7 +261,7 @@ func (e *Env) Docker() *dockerapi.App { return e.docker }
 
 // baseWebSites returns the other applications.
 func (e *Env) baseWebSites() []webapp.Site {
-	return slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), e.mt.Sites(), e.docker.Sites())
+	return slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), e.mt.Sites(), e.docker.Sites(), e.k3s.Sites())
 }
 
 // GeoServer returns the GeoServer instance using this persona's JVM.

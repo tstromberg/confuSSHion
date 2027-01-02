@@ -26,6 +26,8 @@ func psqlShell(t *testing.T, in *Instance, user string) (sh *shell.Shell, stdout
 		"/etc/passwd": file("root:x:0:0:root:/root:/bin/bash\n"),
 		"/etc/group":  file("root:x:0:\n"),
 	}
+	nodes["/bin"] = dir
+	nodes["/bin/sh"] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "root", MTime: now, Size: 125_688} // which runs COPY's programs
 	nodes["/usr/bin/id"] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "root", MTime: now, Size: 48_088}
 	in.Seed(nodes, now.AddDate(0, -2, 0))
 	if !strings.Contains(string(nodes["/etc/passwd"].Data), "postgres:x:115:122:") {
@@ -39,6 +41,7 @@ func psqlShell(t *testing.T, in *Instance, user string) (sh *shell.Shell, stdout
 		map[string]string{"PATH": in.Bin + ":/usr/bin", "SSH_CLIENT": "198.51.100.40 50000 22"})
 	sh.Cmds = map[string]shell.Command{
 		in.Bin + "/psql": in.PsqlCommand("db01", "10.0.0.5"),
+		"/bin/sh":        shell.Bash,
 		"/usr/bin/id": func(_ context.Context, p *shell.Proc) int {
 			p.Printf("uid=115(%s)\n", p.Sh.FS.User)
 			return 0

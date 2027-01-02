@@ -876,8 +876,19 @@ func (h *hostProc) download(ctx context.Context, tool string, args []string) int
 		wprintf(h.err, "curl: (6) Could not resolve host: %s\n", u.Hostname())
 		return 6
 	}
+	start := time.Now()
 	resp, err := h.s.env.Fetcher.Get(ctx, rawURL, ua)
-	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
+	t := vfs.Transfer{Tool: tool, Target: rawURL, Status: "failed"}
+	if resp != nil {
+		t.Received, t.Status = int64(len(resp.Body)), resp.Status
+	}
+	if err != nil && ctx.Err() != nil {
+		t.Status = vfs.TransferAbandoned
+	}
+	t.Duration = time.Since(start)
+	h.s.fsys.RecordTransfer(t)
+	cut := err != nil && resp != nil && len(resp.Body) > 0
+	if err != nil && !cut {
 		if tool == "wget" {
 			wprintf(h.err, "%s\nConnecting to %s (%s)|%s|:%s... failed: Connection refused.\n", u.Hostname(), u.Hostname(), u.Hostname(),
 				u.Hostname(), cmpPort(u))
@@ -887,15 +898,27 @@ func (h *hostProc) download(ctx context.Context, tool string, args []string) int
 		return 7
 	}
 	if toStdout {
+		capture := h.s.fsys.CaptureSample
+		if cut {
+			capture = h.s.fsys.CapturePartial
+		}
+		capture("/dev/stdout/"+path.Base(u.Path), rawURL, resp.Body)
 		_, _ = h.out.Write(resp.Body) //nolint:errcheck // best-effort terminal output
 		return 0
 	}
 	dst := h.abs(out)
-	if err := h.s.fsys.WriteFile(hostPath(dst), resp.Body, 0o644, false); err != nil {
+	if err := h.s.fsys.WriteDownload(hostPath(dst), rawURL, resp.Body, cut); err != nil {
 		wprintf(h.err, "%s: %s: %s\n", tool, out, hostErr(err))
 		return 1
 	}
-	h.s.fsys.SetSourceURL(hostPath(dst), rawURL)
+	if cut && !errors.Is(err, fetch.ErrTooLarge) {
+		if tool == "wget" {
+			wprintf(h.err, "Connection closed at byte %d. Giving up.\n\n", len(resp.Body))
+			return 4
+		}
+		wprintf(h.err, "curl: (18) end of response with %d bytes missing\n", max(resp.Length-int64(len(resp.Body)), 0))
+		return 18
+	}
 	if !quiet && tool == "wget" {
 		wprintf(h.err, "%s\nConnecting to %s (%s)|%s|:%s... connected.\nHTTP request sent, awaiting response... %s\n"+
 			"Length: %d [%s]\nSaving to: ‘%s’\n\n     0K %s 100%%\n\n%s - ‘%s’ saved [%d/%d]\n\n",
@@ -985,11 +1008,11 @@ func cmdWebgrab(ctx context.Context, s *session, args []string, sio stdio) strin
 		name += ".html"
 	}
 	p := s.abs(name)
+	s.fsys.SetSourceURL(p, rawURL)
 	if err := s.fsys.WriteFile(p, resp.Body, 0o664, false); err != nil {
 		wprintf(sio.err, "webgrab: can't create %s: %s\n", name, s.ioErr(name, err))
 		return "error"
 	}
-	s.fsys.SetSourceURL(p, rawURL)
 	wprintf(sio.err, "created %s, %d bytes\n", name, len(resp.Body))
 	return ""
 }

@@ -72,17 +72,17 @@ type execConfig struct {
 // nsenterValueOpts are nsenter's options that take a separate value.
 var nsenterValueOpts = map[string]bool{"-t": true, "--target": true, "-S": true, "--setuid": true, "-G": true, "--setgid": true}
 
-// shellCommand returns the shell command that runs argv with the
+// ShellCommand returns the shell command that runs argv with the
 // environment env, or "" if argv runs nothing, such as a shell without
 // input. Commands run on the host's filesystem, so a leading chroot or
 // nsenter, which escapes to the host through a bind mount of / or the host's
 // PID namespace, is dropped.
-func shellCommand(argv, env []string) string {
+func ShellCommand(argv, env []string) string {
 	return shellCommandForOS(argv, env, false)
 }
 
 func shellCommandForOS(argv, env []string, windows bool) string {
-	argv = stripEscapes(argv)
+	argv = StripEscapes(argv)
 	if len(argv) == 0 {
 		return ""
 	}
@@ -94,13 +94,13 @@ func shellCommandForOS(argv, env []string, windows bool) string {
 	case isShell(base) && len(argv) > 3 && isDashC(argv[1]):
 		// The operands following the command string define $0, $1, etc.
 		// Run a simulated subshell so they are not lost during replay.
-		args := []string{quote(argv[0])}
+		args := []string{Quote(argv[0])}
 		if opts := strings.TrimSuffix(strings.TrimPrefix(argv[1], "-"), "c"); opts != "" {
 			args = append(args, "-"+opts)
 		}
 		args = append(args, "-c")
 		for _, arg := range argv[2:] {
-			args = append(args, quote(arg))
+			args = append(args, Quote(arg))
 		}
 		script = strings.Join(args, " ")
 	case isShell(base) && len(argv) >= 3 && isDashC(argv[1]):
@@ -110,14 +110,14 @@ func shellCommandForOS(argv, env []string, windows bool) string {
 	default:
 		quoted := make([]string, len(argv))
 		for i, arg := range argv {
-			quoted[i] = quote(arg)
+			quoted[i] = Quote(arg)
 		}
 		script = strings.Join(quoted, " ")
 	}
 	var b strings.Builder
 	for _, kv := range env {
 		if k, v, ok := strings.Cut(kv, "="); ok && isName(k) {
-			b.WriteString("export " + k + "=" + quote(v) + "; ")
+			b.WriteString("export " + k + "=" + Quote(v) + "; ")
 		}
 	}
 	return b.String() + script
@@ -167,8 +167,8 @@ func joinWinArgs(argv []string) string {
 	return strings.Join(out, " ")
 }
 
-// stripEscapes drops leading chroot NEWROOT and nsenter commands from argv.
-func stripEscapes(argv []string) []string {
+// StripEscapes drops leading chroot NEWROOT and nsenter commands from argv.
+func StripEscapes(argv []string) []string {
 	for len(argv) > 0 {
 		switch path.Base(argv[0]) {
 		case "chroot":
@@ -236,8 +236,8 @@ func isName(s string) bool {
 	return s != ""
 }
 
-// quote returns s quoted for a POSIX shell.
-func quote(s string) string {
+// Quote returns s quoted for a POSIX shell.
+func Quote(s string) string {
 	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./-_") == "" {
 		return s
 	}

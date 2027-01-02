@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -292,3 +293,43 @@ type nopTTY struct{}
 func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
 func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
 func (nopTTY) SetPrompt(string)                    {}
+
+// TestSessionBanner follows the order of a real login: sshd's line, then
+// /etc/motd, then the output of /etc/profile.d/system-info.sh.
+func TestSessionBanner(t *testing.T) {
+	e, err := New(nil, Config{IPv4: "10.88.12.30"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &env.Login{
+		FS:   &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"},
+		Now:  time.Date(2027, 1, 2, 0, 38, 46, 0, time.UTC),
+		Last: time.Date(2027, 1, 1, 5, 6, 7, 0, time.UTC),
+		From: "192.0.2.7",
+	}
+	load, err := l.FS.ReadFile("/proc/loadavg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, _, _ := strings.Cut(string(load), " ")
+	want := "Last login: Fri Jan  1 13:06:07 2027 from 192.0.2.7\n" + motd +
+		"\n\nWelcome to " + kernelRelease + "\n\n" +
+		"System information as of time: \tSat Jan  2 08:38:46 AM CST 2027\n\n" +
+		"System load: \t\x1b[0;33;40m" + one + "\x1b[0m\n" +
+		"Memory used: \t" + memoryUsed(l.FS) + "%\n" +
+		"Swap used: \t0%\n" +
+		"Usage On: \t11%\n" +
+		"IP address: \t10.88.12.30\n" +
+		"Users online: \t1\n\n\n\n"
+	if got := e.SessionBanner(l); got != want {
+		t.Errorf("SessionBanner = %q, want %q", got, want)
+	}
+	l.Telnet = true
+	l.FS.User = "admin"
+	got := e.SessionBanner(l)
+	for _, s := range []string{"Last login: Fri Jan  1 13:06:07 CST 2027 from 192.0.2.7 on pts/0\n", "use \"sudo <command>\".\n"} {
+		if !strings.Contains(got, s) {
+			t.Errorf("SessionBanner over telnet = %q, want %q", got, s)
+		}
+	}
+}

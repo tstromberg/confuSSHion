@@ -51,6 +51,10 @@ const (
 
 	maxLoginCommandBytes = 64 << 10
 	maxSSHRequestBytes   = 4 << 10
+
+	// sshRequestEnds is how many requests are read from each end of a
+	// connection with more than MaxPayloadBytes of them.
+	sshRequestEnds = 128
 )
 
 // Shipper durably syncs sessions, request records, raw auth attempts, live
@@ -552,18 +556,11 @@ func (s *Shipper) buildSessionBundle(ctx context.Context, sid string) (*SessionB
 				})
 			}
 		}
-		if reqs, reqErr := s.store.ListSSHRequests(ctx, connID); reqErr == nil {
-			for i := range reqs {
-				req := reqs[i]
-				bundle.SSHRequests = append(bundle.SSHRequests, SSHRequest{
-					TS:        req.TS,
-					Type:      req.Type,
-					Value:     req.Value,
-					Payload:   req.Payload,
-					WantReply: req.WantReply,
-				})
-			}
+		reqs, reqErr := s.sshRequests(ctx, sid, connID)
+		if reqErr != nil {
+			klog.Warningf("load ssh requests of session %s: %v", sid, reqErr)
 		}
+		bundle.SSHRequests = reqs
 	}
 
 	if refs, refErr := s.store.ListSampleRefsBySession(ctx, sid); refErr == nil {
@@ -636,6 +633,47 @@ func (s *Shipper) buildSessionBundle(ctx context.Context, sid string) (*SessionB
 		return nil, fmt.Errorf("fit session %s: %w", sid, err)
 	}
 	return bundle, nil
+}
+
+// sshRequests returns the channel requests received on connID. Every session of
+// a connection uploads them, so if they could not fit in a bundle only those at
+// the ends are read: a bot can push a hundred megabytes through a thousand
+// sessions, and loading it all for each starves the honeypot of memory.
+func (s *Shipper) sshRequests(ctx context.Context, sid, connID string) ([]SSHRequest, error) {
+	total, err := s.store.SSHRequestBytes(ctx, connID)
+	if err != nil {
+		return nil, err
+	}
+	var reqs []store.SSHRequest
+	oversized := total > MaxPayloadBytes
+	if oversized {
+		// One more than is kept, so that truncateUTF8 marks the cut.
+		reqs, err = s.store.ListSSHRequestEnds(ctx, connID, sshRequestEnds, maxSSHRequestBytes+1, maxSSHRequestBytes/2+1)
+	} else {
+		reqs, err = s.store.ListSSHRequests(ctx, connID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SSHRequest, 0, len(reqs))
+	for _, req := range reqs {
+		if oversized {
+			req.Value = truncateUTF8(req.Value, maxSSHRequestBytes)
+			req.Payload = truncateUTF8(req.Payload, maxSSHRequestBytes)
+		}
+		out = append(out, SSHRequest{
+			TS:        req.TS,
+			Type:      req.Type,
+			Value:     req.Value,
+			Payload:   req.Payload,
+			WantReply: req.WantReply,
+		})
+	}
+	if oversized {
+		out = slices.Concat(headTail(out, sshRequestsBudget))
+		klog.Infof("master session %s: %d bytes of ssh requests on its connection, keeping %d from the ends", sid, total, len(out))
+	}
+	return out, nil
 }
 
 // fitBundle trims b to what the master accepts. A bundle already within

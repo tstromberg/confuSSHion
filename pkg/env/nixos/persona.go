@@ -306,7 +306,7 @@ func (*Env) seedNixStoreAndBinaries(vh *vfsHelper) {
 		"head", "tail", "wc", "sort", "uniq", "cut", "tr", "tee", "find", "xargs", "which",
 		"printenv", "date", "sleep", "readlink", "basename", "dirname", "seq", "file",
 		"strings", "true", "false", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum",
-		"nohup", "setsid", "nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr",
+		"nohup", "setsid", "nice", "ionice", "timeout", "test", "[", "stdbuf", "screen", "tmux", "unzip", "chattr",
 		"lsattr", "chroot", "init", "perl", "vi", "vim", "view", "rsync", "strace", "sensors",
 		"nologin", "ip", "ifconfig", "ss", "netstat", "ping", "ping6", "traceroute", "traceroute6", "lsof",
 		"fuser", "sysctl", "lsmod", "modprobe", "dmidecode", "fdisk", "blkid", "swapon",

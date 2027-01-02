@@ -1,0 +1,43 @@
+<!doctype html><html lang="en" translate="no"><head><meta charset="utf-8"/><meta http-equiv="X-UA-Compatible" content="IE=edge"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta name="robots" content="noindex"/><meta name="mobile-web-app-capable" content="yes"/><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/><link rel="apple-touch-icon" sizes="180x180" href="app/assets/img/apple-touch-icon.png"><link rel="icon" href="app/assets/img/favicon.ico"/><link rel="manifest" crossorigin="use-credentials" href="app/assets/img/site.webmanifest"><meta name="msapplication-TileColor" content="#2d89ef"><meta name="msapplication-config" content="app/assets/img/browserconfig.xml"><meta name="theme-color" content="#ffffff"><meta name="apple-mobile-web-app-status-bar-style" content="default"/><meta name="base-href" content="/"/><meta name="uri" content="{{uri}}"/><title>Metabase</title><base href="/"/><script type="application/json" id="_metabaseBootstrap">{{properties}}</script><script type="application/json" id="_metabaseUserLocalization">{"headers":{"language":"en","plural-forms":"nplurals=2; plural=(n != 1);"},"translations":{"":{"Metabase":{"msgid":"Metabase","msgstr":["Metabase"]}}}}</script><script type="application/json" id="_metabaseSiteLocalization">{"headers":{"language":"en","plural-forms":"nplurals=2; plural=(n != 1);"},"translations":{"":{"Metabase":{"msgid":"Metabase","msgstr":["Metabase"]}}}}</script><script type="application/json" id="_metabaseUserColorScheme">"auto"</script><script type="application/json" id="_metabaseNonce">"{{nonce}}"</script><script>(function() {
+  window.MetabaseBootstrap        = JSON.parse(document.getElementById("_metabaseBootstrap").textContent);
+  window.MetabaseUserLocalization = JSON.parse(document.getElementById("_metabaseUserLocalization").textContent);
+  window.MetabaseSiteLocalization = JSON.parse(document.getElementById("_metabaseSiteLocalization").textContent);
+  window.MetabaseUserColorScheme = JSON.parse(document.getElementById("_metabaseUserColorScheme").textContent);
+  window.MetabaseNonce            = JSON.parse(document.getElementById("_metabaseNonce").textContent);
+
+  var configuredRoot = document.head.querySelector("meta[name='base-href']").content;
+  var actualRoot = "/";
+
+  // Add trailing slashes
+  var backendPathname = document.head.querySelector("meta[name='uri']").content.replace(/\/*$/, "/");
+  // e.x. "/questions/"
+  var frontendPathname = window.location.pathname.replace(/\/*$/, "/");
+  // e.x. "/metabase/questions/"
+  if (backendPathname === frontendPathname.slice(-backendPathname.length)) {
+    // Remove the backend pathname from the end of the frontend pathname
+    actualRoot = frontendPathname.slice(0, -backendPathname.length) + "/";
+    // e.x. "/metabase/"
+  }
+
+  if (actualRoot !== configuredRoot) {
+    console.warn("Warning: the Metabase site URL basename \"" + configuredRoot + "\" does not match the actual basename \"" + actualRoot + "\".");
+    console.warn("You probably want to update the Site URL setting to \"" + window.location.origin + actualRoot + "\"");
+    document.getElementsByTagName("base")[0].href = actualRoot;
+  }
+
+  window.MetabaseRoot = actualRoot;
+})();
+</script><script>(function () {
+  window.Metabase = window.Metabase || {};
+  window.Metabase.AssetErrorLoad = function (tag) {
+    console.error(
+      `Could not download asset ${tag.src} from your metabase instance. \
+This shouldn't happen normally, but can happen in certain \
+instances where your browser has cached the index.html page, or \
+there are different versions of metabase behind the same load balancer. \
+If clearing your cache doesn't resolve the issue, please ensure \
+all of your deployed instances of metabase are on the same version.`,
+    );
+  };
+})();
+</script><script defer="defer" src="app/dist/runtime.62364c75fef26cec.js" onerror="Metabase.AssetErrorLoad(this)"></script><script defer="defer" src="app/dist/vendor-styles.2969cad631c0daca.js" onerror="Metabase.AssetErrorLoad(this)"></script><script defer="defer" src="app/dist/styles.9d1a2c7c0edb340b.js" onerror="Metabase.AssetErrorLoad(this)"></script><script defer="defer" src="app/dist/vendor.9a25d6fd9e4f4497.js" onerror="Metabase.AssetErrorLoad(this)"></script><script defer="defer" src="app/dist/app-main.11fa44071da7be4a.js" onerror="Metabase.AssetErrorLoad(this)"></script><link href="app/dist/vendor-styles.558717e701f73e5f.css" rel="stylesheet"><link href="app/dist/styles.77c80dc5001658ca.css" rel="stylesheet"><link href="app/dist/vendor.6eaeb9128bab7ca3.css" rel="stylesheet"><link href="app/dist/app-main.088ac4c34266d18a.css" rel="stylesheet"></head><body dir="ltr" class="mb-wrapper"><div id="root"></div></body></html>

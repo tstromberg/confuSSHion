@@ -107,10 +107,8 @@ func (e *Env) cmdSu(ctx context.Context, proc *shell.Proc) int {
 		if cmd[0] == "-c" {
 			cmd = cmd[1:]
 		}
-		sub := shell.New(&child, proc.PID, dir, vars)
-		sub.Cmds, sub.Unknown, sub.OnUnsupported = proc.Sh.Cmds, proc.Sh.Unknown, proc.Sh.OnUnsupported
-		sub.Stdin, sub.Stdout, sub.Stderr = proc.Stdin, proc.Stdout, proc.Stderr
-		return sub.RunCommand(ctx, strings.Join(cmd, " "))
+		sub := proc.As(shell.Identity{Env: vars, User: child.User, Group: child.Group, Dir: dir})
+		return sub.Exec(ctx, "/bin/sh", []string{"sh", "-c", strings.Join(cmd, " ")})
 	}
 	proc.Sh.FS, proc.Sh.Dir = &child, dir
 	if login {

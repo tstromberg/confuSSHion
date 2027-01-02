@@ -877,11 +877,11 @@ func TestAccountProvisioningDoesNotCaptureSamplesAndUpdatesLastLogin(t *testing.
 	}
 
 	// First login banner shows synthetic Last login; second login from same IP reflects the first login's IP.
-	b1 := renderLoginBanner(ubEnv, userFS, home1, true, remoteIP)
+	b1 := renderLoginBanner(ubEnv, userFS, home1, true, false, remoteIP)
 	if !strings.Contains(b1, "from 10.32.4.2") {
 		t.Errorf("first banner missing synthetic jump IP:\n%s", b1)
 	}
-	b2 := renderLoginBanner(ubEnv, userFS, home2, true, remoteIP)
+	b2 := renderLoginBanner(ubEnv, userFS, home2, true, false, remoteIP)
 	if !strings.Contains(b2, "from "+remoteIP) {
 		t.Errorf("second banner should show prior login IP %s:\n%s", remoteIP, b2)
 	}

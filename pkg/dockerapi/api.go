@@ -226,7 +226,7 @@ func (rq *request) create() webapp.Response {
 		// Keep the command a client meant to run, though it never starts.
 		submitted, _ := json.Marshal(argv) //nolint:errcheck,errchkjson // argv contains only strings
 		webapp.RecordSubmission(rq.r, rq.run, "docker-create", a.daemonUser(), string(submitted))
-		return a.errorf(http.StatusNotFound, "No such image: %s", normalizeRef(cfg.Image))
+		return a.errorf(http.StatusNotFound, "No such image: %s", NormalizeRef(cfg.Image))
 	}
 	if len(argv) == 0 {
 		argv = im.Cmd
@@ -322,13 +322,13 @@ func (rq *request) start(id string, restart bool) webapp.Response {
 
 func (c *container) executionConfig(argv []string, dir string) *env.ContainerConfig {
 	// Leading namespace wrappers already select the simulated daemon's view.
-	if c.persona || len(stripEscapes(argv)) != len(argv) {
+	if c.persona || len(StripEscapes(argv)) != len(argv) {
 		return nil
 	}
 	cfg := &env.ContainerConfig{
-		Image: normalizeRef(c.image), Hostname: cmp.Or(c.cfg.Hostname, c.id[:12]),
+		Image: NormalizeRef(c.image), Hostname: cmp.Or(c.cfg.Hostname, c.id[:12]),
 		WorkDir: cmp.Or(dir, c.cfg.WorkingDir), Argv: c.argv,
-		HostPID: c.cfg.HostConfig.PidMode == "host", HostNetwork: c.network == "host",
+		HostPID: c.cfg.HostConfig.PidMode == "host", HostNetwork: c.network == "host", Privileged: c.privileged, IP: c.ip, Env: c.cfg.Env,
 	}
 	for _, m := range mounts(c) {
 		if m.Type == "bind" {
@@ -713,12 +713,12 @@ func (rq *request) listImages() webapp.Response {
 	images := a.images(cl)
 	counts := map[string]int{}
 	for _, c := range a.containers(cl) {
-		counts[normalizeRef(c.image)]++
+		counts[NormalizeRef(c.image)]++
 	}
 	a.mu.Unlock()
 	out := make([]imageSummary, 0, len(images))
 	for _, im := range images {
-		ref := normalizeRef(im.Ref)
+		ref := NormalizeRef(im.Ref)
 		repo, _, _ := strings.Cut(ref, ":")
 		out = append(out, imageSummary{
 			Containers: -1, Created: im.Created.Unix(), ID: a.imageID(ref),
@@ -745,8 +745,8 @@ func (rq *request) pull() webapp.Response {
 	default:
 		ref += ":" + tag
 	}
-	ref = normalizeRef(ref)
-	if !validRef(ref) {
+	ref = NormalizeRef(ref)
+	if !ValidRef(ref) {
 		return a.errorf(http.StatusBadRequest, "invalid reference format")
 	}
 	remote, tagOrDigest := splitRemote(ref)
@@ -800,7 +800,7 @@ func (rq *request) pull() webapp.Response {
 		}
 	}
 	resp := webapp.Response{Status: http.StatusOK, Header: a.header("application/json"), Body: b.Bytes()}
-	if purl := imagePURL(ref); purl != "" {
+	if purl := ImagePURL(ref); purl != "" {
 		resp.Packages = []string{purl}
 	}
 	return resp

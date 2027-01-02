@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"compress/flate"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"regexp"
@@ -496,14 +497,11 @@ func nodeCommand(src string) string {
 // spawn("sh", ["-c", "id"]).
 func jsArgs(s string) (argv []string, dynamic bool) {
 	s = strings.TrimLeft(s, " \t\n")
-	first, n, ok := jsString(s)
+	first, n, ok := constArg(s)
 	if !ok {
 		return nil, s != "" && s[0] != ')'
 	}
-	if s[0] == 0x60 && strings.Contains(first, "${") {
-		return nil, true
-	}
-	argv = []string{jsUnescape(first)}
+	argv = []string{first}
 	rest := strings.TrimLeft(s[n:], " \t\n")
 	if strings.HasPrefix(rest, ")") {
 		return argv, false
@@ -520,15 +518,166 @@ func jsArgs(s string) (argv []string, dynamic bool) {
 		if strings.HasPrefix(rest, "]") {
 			return argv, false
 		}
-		arg, n, ok := jsString(rest)
-		if !ok || (rest[0] == 0x60 && strings.Contains(arg, "${")) {
+		arg, n, ok := constArg(rest)
+		if !ok {
 			return nil, true
 		}
-		argv = append(argv, jsUnescape(arg))
+		argv = append(argv, arg)
 		rest = strings.TrimLeft(rest[n:], " \t\n")
 		if !strings.HasPrefix(rest, "]") && !strings.HasPrefix(rest, ",") {
 			return nil, true
 		}
+	}
+}
+
+// constArg reads the static string value of the argument expression at the
+// start of s: a string literal, a "+"-concatenation of static terms, or an
+// atob()/Buffer.from() decode of one, as node would compute it before
+// passing it to execSync. n is the bytes the expression spans in s. A term
+// that is not statically known, such as a bare identifier, makes it fail, so
+// the call stays dynamic.
+func constArg(s string) (val string, n int, ok bool) {
+	n = exprEnd(s, 0)
+	if strings.TrimSpace(s[:n]) == "" {
+		return "", 0, false
+	}
+	v, ok := evalConst(s[:n], 0)
+	return v, n, ok
+}
+
+// evalConst computes the value of a "+"-concatenation of static terms.
+func evalConst(expr string, depth int) (string, bool) {
+	if depth > 8 {
+		return "", false
+	}
+	var b strings.Builder
+	for _, part := range splitTop(expr, '+') {
+		v, ok := evalConstTerm(strings.TrimSpace(part), depth)
+		if !ok {
+			return "", false
+		}
+		b.WriteString(v)
+	}
+	return b.String(), true
+}
+
+// evalConstTerm computes one static term: a string literal, or a decode of
+// one through atob() or Buffer.from(...).toString().
+func evalConstTerm(t string, depth int) (string, bool) {
+	if t == "" || depth > 8 {
+		return "", false
+	}
+	if v, ln, ok := jsString(t); ok && strings.TrimSpace(t[ln:]) == "" {
+		if t[0] == '`' && strings.Contains(v, "${") {
+			return "", false
+		}
+		return jsUnescape(v), true
+	}
+	t = strings.TrimPrefix(t, "globalThis.")
+	if args, rest, ok := callOf(t, "atob"); ok && strings.TrimSpace(rest) == "" {
+		data, ok := evalConst(args, depth+1)
+		if !ok {
+			return "", false
+		}
+		return decode("base64", strings.TrimSpace(data))
+	}
+	if args, rest, ok := callOf(t, "Buffer.from"); ok {
+		parts := splitTop(args, ',')
+		data, ok := evalConst(parts[0], depth+1)
+		if !ok {
+			return "", false
+		}
+		srcEnc := "utf8"
+		if len(parts) >= 2 {
+			e, ok := evalConst(parts[1], depth+1)
+			if !ok {
+				return "", false
+			}
+			srcEnc = strings.ToLower(e)
+		}
+		raw, ok := decode(srcEnc, strings.TrimSpace(data))
+		if !ok {
+			return "", false
+		}
+		rest = strings.TrimSpace(rest)
+		if rest == "" {
+			return raw, true // coerced to a string where it is used
+		}
+		if dstArgs, after, ok := callOf(rest, ".toString"); ok && strings.TrimSpace(after) == "" {
+			dst := "utf8"
+			if s := strings.TrimSpace(dstArgs); s != "" {
+				if e, ok := evalConst(s, depth+1); ok {
+					dst = strings.ToLower(e)
+				}
+			}
+			return recode(raw, dst), true
+		}
+	}
+	return "", false
+}
+
+// callOf reports whether t is a call of name, returning the argument text
+// between its parentheses and whatever follows the closing one.
+func callOf(t, name string) (args, rest string, ok bool) {
+	if !strings.HasPrefix(t, name) || len(t) <= len(name) || t[len(name)] != '(' {
+		return "", "", false
+	}
+	shut := matchParen(t, len(name))
+	if shut < 0 {
+		return "", "", false
+	}
+	return t[len(name)+1 : shut], t[shut+1:], true
+}
+
+// matchParen returns the index of the bracket closing the one at open, aware
+// of strings, or -1.
+func matchParen(s string, open int) int {
+	depth := 0
+	for p := open; p < len(s); p++ {
+		switch s[p] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+			if depth == 0 {
+				return p
+			}
+		case '\'', '"', '`':
+			p = stringEnd(s, p)
+		default:
+		}
+	}
+	return -1
+}
+
+// decode returns the bytes a buffer holds for data read in encoding enc, as
+// Buffer.from and atob read them.
+func decode(enc, data string) (string, bool) {
+	switch enc {
+	case "base64", "base64url":
+		for _, e := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+			if b, err := e.DecodeString(data); err == nil {
+				return string(b), true
+			}
+		}
+		return "", false
+	case "hex":
+		b, err := hex.DecodeString(data)
+		return string(b), err == nil
+	case "utf8", "utf-8", "latin1", "binary", "ascii", "":
+		return data, true
+	default:
+		return "", false
+	}
+}
+
+// recode renders raw bytes as Buffer.toString(dst) does.
+func recode(raw, dst string) string {
+	switch dst {
+	case "base64", "base64url", "hex":
+		return encode(dst, raw)
+	default:
+		return raw
 	}
 }
 

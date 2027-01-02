@@ -654,11 +654,11 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdOutboundStub(ctx context.Context, p *shell.Proc) int {
-	if e.OnOutbound != nil {
-		e.OnOutbound(path.Base(p.Args[0]), p.Args[1:])
-	}
 	if code, ok := p.Netcat(ctx); ok {
 		return code
+	}
+	if e.OnOutbound != nil {
+		e.OnOutbound(path.Base(p.Args[0]), p.Args[1:])
 	}
 	p.Errorf("%s: connect: Network is unreachable", path.Base(p.Args[0]))
 	return 1

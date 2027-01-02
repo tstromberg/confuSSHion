@@ -188,6 +188,7 @@ func populateDev(nodes map[string]*vfs.Node, now time.Time) {
 	}{
 		{"/dev/null", 0o666, 1, 3},
 		{"/dev/zero", 0o666, 1, 5},
+		{"/dev/full", 0o666, 1, 7},
 		{"/dev/random", 0o666, 1, 8},
 		{"/dev/urandom", 0o666, 1, 9},
 		{"/dev/tty", 0o666, 5, 0},

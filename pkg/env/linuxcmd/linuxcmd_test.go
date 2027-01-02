@@ -15,20 +15,20 @@ import (
 func newTestShell(t *testing.T, extra map[string]*vfs.Node, cmds map[string]shell.Command, user string) (*shell.Shell, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
 	nodes := map[string]*vfs.Node{
-		"/":                     {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
-		"/bin":                  {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
-		"/usr":                  {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
-		"/usr/bin":              {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
-		"/usr/sbin":             {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
-		"/etc":                  {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
-		"/proc":                 {Mode: fs.ModeDir | 0o555, Owner: "root", Group: "root"},
-		"/proc/sys":             {Mode: fs.ModeDir | 0o555, Owner: "root", Group: "root"},
-		"/proc/sys/kernel":      {Mode: fs.ModeDir | 0o555, Owner: "root", Group: "root"},
+		"/":                       {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/bin":                    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr":                    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr/bin":                {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr/sbin":               {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/etc":                    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/proc":                   {Mode: fs.ModeDir | 0o555, Owner: "root", Group: "root"},
+		"/proc/sys":               {Mode: fs.ModeDir | 0o555, Owner: "root", Group: "root"},
+		"/proc/sys/kernel":        {Mode: fs.ModeDir | 0o555, Owner: "root", Group: "root"},
 		"/proc/sys/kernel/ostype": {Mode: 0o444, Owner: "root", Group: "root", Data: []byte("Linux\n"), Size: 6},
-		"/proc/modules":         {Mode: 0o444, Owner: "root", Group: "root", Data: []byte("ext4 1024000 1 - Live 0x0\n"), Size: 26},
-		"/proc/swaps":           {Mode: 0o444, Owner: "root", Group: "root", Data: []byte("Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n/swapfile                               file\t\t2097148\t\t0\t\t-2\n"), Size: 112},
-		"/tmp":                  {Mode: fs.ModeDir | 0o777, Owner: "root", Group: "root"},
-		"/tmp/hello.txt":        {Mode: 0o644, Owner: "root", Group: "root", Data: []byte("hello world\n"), Size: 12},
+		"/proc/modules":           {Mode: 0o444, Owner: "root", Group: "root", Data: []byte("ext4 1024000 1 - Live 0x0\n"), Size: 26},
+		"/proc/swaps":             {Mode: 0o444, Owner: "root", Group: "root", Data: []byte("Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n/swapfile                               file\t\t2097148\t\t0\t\t-2\n"), Size: 112},
+		"/tmp":                    {Mode: fs.ModeDir | 0o777, Owner: "root", Group: "root"},
+		"/tmp/hello.txt":          {Mode: 0o644, Owner: "root", Group: "root", Data: []byte("hello world\n"), Size: 12},
 	}
 	for p, n := range extra {
 		nodes[p] = n
@@ -66,7 +66,9 @@ func TestStorageCommands(t *testing.T) {
 		"/usr/sbin/blkid":  func(_ context.Context, p *shell.Proc) int { return RunBlkid(p, devs) },
 		"/usr/bin/findmnt": func(_ context.Context, p *shell.Proc) int { return RunFindmnt(p, mounts) },
 		"/usr/sbin/swapon": func(_ context.Context, p *shell.Proc) int { return RunSwapon(p) },
-		"/usr/bin/lsusb":   func(_ context.Context, p *shell.Proc) int { return RunLsusb(p, []string{"Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub"}) },
+		"/usr/bin/lsusb": func(_ context.Context, p *shell.Proc) int {
+			return RunLsusb(p, []string{"Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub"})
+		},
 	}
 	extra := map[string]*vfs.Node{
 		"/proc/mounts": {Mode: 0o444, Owner: "root", Group: "root", Data: []byte(procMounts), Size: int64(len(procMounts))},

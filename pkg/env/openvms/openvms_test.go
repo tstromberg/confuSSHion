@@ -374,3 +374,14 @@ func TestOpenVMSAccuracyAuditFixes(t *testing.T) {
 		t.Errorf("SHOW INTRUSION => code=%d err=%q", c, errO)
 	}
 }
+
+func TestSessionBanner(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := e.SessionBanner(&env.Login{Last: time.Date(2001, 12, 1, 10, 20, 30, 120_000_000, time.UTC)})
+	if want := "Last interactive login on Saturday,  1-DEC-2001 10:20:30.12\r\n"; !strings.Contains(got, want) {
+		t.Errorf("SessionBanner = %q, want %q", got, want)
+	}
+}

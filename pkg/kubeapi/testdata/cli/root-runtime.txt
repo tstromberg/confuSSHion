@@ -1,0 +1,36 @@
+### crictl version
+Version:  0.1.0
+RuntimeName:  containerd
+RuntimeVersion:  v2.2.5-k3s2
+RuntimeApiVersion:  v1
+[0]
+### crictl pull alpine:3.19
+Image is up to date for sha256:6cf065f724d522cbb3e1898559cd88f015db8a1a4210d2d048a0853b69b57ba9
+[0]
+### ctr version
+Client:
+  Version:  v2.2.5-k3s2
+  Revision: 
+  Go version: go1.25.11
+
+Server:
+  Version:  v2.2.5-k3s2
+  Revision: 
+  UUID: 6e654c72-2292-4bfc-91fe-7a124ea11111
+[0]
+### ctr namespaces ls
+NAME   LABELS 
+k8s.io        
+[0]
+### ctr image pull alpine
+ctr: failed to resolve image: object required
+[1]
+### k3s secrets-encrypt status
+Encryption Status: Disabled, no configuration file found
+[0]
+### crictl rmi alpine:3.19
+Deleted: docker.io/library/alpine:3.19
+[0]
+### k3s crictl --version
+crictl github.com/k3s-io/containerd/v2 v1.34.0-k3s2 
+[0]

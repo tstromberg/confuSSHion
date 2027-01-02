@@ -173,6 +173,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	// Transfer, networking, storage, ZFS, PostgreSQL, and NixOS commands.
 	e.registerNetAndStorageCommands(reg, regSw, regWrap)
 
+	e.k3s.Wrap(cmds)
 	return cmds
 }
 
@@ -191,6 +192,7 @@ func (e *Env) registerNetAndStorageCommands(
 		{Command: "smartctl_export", User: "smartctl-exporter", Proto: "TCP", Addr: "127.0.0.1:9633", Port: 9633, PID: 2565},
 		{Command: "alloy", User: "alloy", Proto: "TCP", Addr: "127.0.0.1:12345", Port: 12345, PID: 2559},
 	}
+	listeners = append(listeners, e.k3s.Listeners()...)
 	regSw(posixcmd.NewLsofCommand(listeners), "lsof")
 	regSw(posixcmd.NewFuserCommand(listeners), "fuser")
 	regWrap(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "ping", "ping6")
@@ -371,7 +373,7 @@ func (e *Env) procList(proc *shell.Proc) []unixcmd.Proc {
 		},
 	}
 	if e.docker != nil {
-		daemons := slices.Concat(e.docker.Daemons(), e.redis.Daemons())
+		daemons := slices.Concat(e.docker.Daemons(), e.redis.Daemons(), e.k3s.Daemons())
 		for i := range daemons {
 			d := &daemons[i]
 			list = append(list, unixcmd.Proc{

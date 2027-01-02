@@ -266,6 +266,11 @@ func TestNodeCallsSkipsStringsCommentsAndRegexExec(t *testing.T) {
 		{"esm_import_exec", `import { exec } from 'child_process'; exec('uptime');`, "uptime"},
 		{"escaped_quotes_raw_js", `require('child_process').execSync("echo \"hello world\"");`, `echo "hello world"`},
 		{"template_interpolation", "const out = `u=${cp.execSync('id -un')}`;", "id -un"},
+		{"base64_arg", `cp.execSync(Buffer.from('aWQ=','base64').toString());`, "id"},
+		{"base64_arg_globalthis", `cp.execSync(globalThis.Buffer.from('dW5hbWUgLWE=','base64').toString());`, "uname -a"},
+		{"atob_arg", `cp.execSync(atob('aG9zdG5hbWU='));`, "hostname"},
+		{"hex_arg", `cp.execSync(Buffer.from('6964','hex').toString());`, "id"},
+		{"concat_literals", `cp.execSync('echo ' + 'hi');`, "echo hi"},
 	}
 	for _, tc := range valid {
 		t.Run(tc.name, func(t *testing.T) {

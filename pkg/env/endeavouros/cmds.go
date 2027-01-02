@@ -163,6 +163,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		{Command: "llm-router", User: "vllm", Proto: "TCP", Addr: "*:8888", Port: 8888, PID: 4720},
 		{Command: "redis-server", User: "alex", Proto: "TCP", Addr: "*:6379", Port: redis.Port, PID: redisPID},
 	}
+	listeners = append(listeners, e.k3s.Listeners()...)
 	reg(posixcmd.NewLsofCommand(listeners), "/usr/bin/lsof")
 	reg(posixcmd.NewFuserCommand(listeners), "/usr/bin/fuser")
 	reg(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/usr/bin/ping6")
@@ -229,6 +230,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Outbound(e.OnOutbound), "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
 	e.pgCommands(reg)
 
+	e.k3s.Wrap(cmds)
 	return cmds
 }
 
@@ -270,7 +272,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 		{PID: 4720, PPID: 1, User: "vllm", TTY: "?", Stat: "Ssl", Cmd: "llm-router", Args: "/usr/local/bin/llm-router --listen :8888", VSZKB: 1248400, RSSKB: 42180, CPU: up / 900, Start: boot.Add(28 * time.Second)},
 	}
 	if e.docker != nil {
-		daemons := slices.Concat(e.docker.Daemons(), e.redis.Daemons())
+		daemons := slices.Concat(e.docker.Daemons(), e.redis.Daemons(), e.k3s.Daemons())
 		for i := range daemons {
 			d := &daemons[i]
 			procs = append(procs, unixcmd.Proc{

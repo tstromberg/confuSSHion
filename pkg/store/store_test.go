@@ -347,3 +347,27 @@ func TestEndOpenSessions(t *testing.T) {
 		t.Errorf("second EndOpenSessions() = %d, %v; want 0, nil", n, err)
 	}
 }
+
+// TestLoadNodesSharesContent checks that copies of one file, such as a
+// payload dropped under a new name on every visit, load as one buffer.
+func TestLoadNodesSharesContent(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close() //nolint:errcheck // in-memory store
+	payload := []byte("the same payload")
+	for _, p := range []string{"/tmp/a", "/tmp/b"} {
+		if err := st.SaveNode(ctx, "solaris11", "203.0.113.6", &Node{Path: p, Kind: KindFile, Data: payload}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nodes, err := st.LoadNodes(ctx, "solaris11", "203.0.113.6")
+	if err != nil || len(nodes) != 2 {
+		t.Fatalf("LoadNodes() = %+v, %v", nodes, err)
+	}
+	if !bytes.Equal(nodes[1].Data, payload) || &nodes[0].Data[0] != &nodes[1].Data[0] {
+		t.Errorf("LoadNodes() = %+v, want shared content", nodes)
+	}
+}

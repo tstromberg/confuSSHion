@@ -249,9 +249,7 @@ func (s *cmdSession) psDownloadString(ctx context.Context, rawURL string, execBo
 		saveName = "iex-payload.ps1"
 	}
 	savePath := "/C/Temp/" + saveName
-	if writeErr := s.fsys.WriteFile(savePath, resp.Body, 0o644, false); writeErr == nil {
-		s.fsys.SetSourceURL(savePath, rawURL)
-	}
+	_ = s.fsys.WriteDownload(savePath, rawURL, resp.Body, err != nil) //nolint:errcheck // the script runs from memory
 	if execBody {
 		return s.evalPowerShell(ctx, string(resp.Body), stdout, stderr, depth+1)
 	}

@@ -1,0 +1,221 @@
+### ctr run --rm docker.io/library/nope:1 t1 id
+ctr: image "docker.io/library/nope:1": not found
+[1]
+### ctr -n k8s.io images rm docker.io/library/busybox:1.35
+docker.io/library/busybox:1.35
+[0]
+### k3s foo
+No help topic for 'foo'
+[3]
+### k3s kubectl version
+Client Version: v1.34.9+k3s1
+Kustomize Version: v5.7.1
+Server Version: v1.34.9+k3s1
+[0]
+### k3s secrets-encrypt status
+Encryption Status: Disabled, no configuration file found
+[0]
+### k3s token list
+TOKEN     TTL       EXPIRES   USAGES    DESCRIPTION   EXTRA GROUPS
+[0]
+### k3s etcd-snapshot ls
+time="2027-01-01T20:16:07-05:00" level=warning msg="Unknown flag --write-kubeconfig-mode found in config.yaml, skipping\n"
+time="2027-01-01T20:16:07-05:00" level=warning msg="Unknown flag --disable found in config.yaml, skipping\n"
+time="2027-01-01T20:16:07-05:00" level=warning msg="Unknown flag --disable found in config.yaml, skipping\n"
+time="2027-01-01T20:16:07-05:00" level=warning msg="Unknown flag --kube-apiserver-arg found in config.yaml, skipping\n"
+time="2027-01-01T20:16:07-05:00" level=warning msg="Unknown flag --kubelet-arg found in config.yaml, skipping\n"
+time="2027-01-01T20:16:07-05:00" level=warning msg="Unknown flag --kubelet-arg found in config.yaml, skipping\n"
+time="2027-01-01T20:16:07-05:00" level=fatal msg="Error: see server log for details: etcd datastore disabled"
+[1]
+### kubectl create deployment
+error: required flag(s) "image" not set
+[1]
+### kubectl create deployment zz
+error: required flag(s) "image" not set
+[1]
+### kubectl create foo
+error: Unexpected args: [foo]
+See 'kubectl create -h' for help and examples
+[1]
+### kubectl get pods --foo
+error: unknown flag: --foo
+See 'kubectl get --help' for usage.
+[1]
+### kubectl debug node/lima-k3sref --image=alpine:3.20 -- id
+--profile=legacy is deprecated and will be removed in the future. It is recommended to explicitly specify a profile, for example "--profile=general".
+Creating debugging pod node-debugger-lima-k3sref-rw8fz with container debugger on node lima-k3sref.
+[0]
+### kubectl wait --for=condition=Ready node --all
+node/lima-k3sref condition met
+[0]
+### kubectl get -f /nope
+error: the path "/nope" does not exist
+[1]
+### kubectl rollout status deploy nope
+Error from server (NotFound): deployments.apps "nope" not found
+[1]
+### kubectl rollout foo
+error: unknown command "foo"
+See 'kubectl rollout -h' for help and examples
+[1]
+### kubectl create cm
+error: exactly one NAME is required, got 0
+See 'kubectl create configmap -h' for help and examples
+[1]
+### kubectl create secret
+Create a secret with specified type.
+
+ A docker-registry type secret is for accessing a container registry.
+
+ A generic type secret indicate an Opaque secret type.
+
+ A tls type secret holds TLS certificate and its associated key.
+
+Available Commands:
+  docker-registry   Create a secret for use with a Docker registry
+  generic           Create a secret from a local file, directory, or literal value
+  tls               Create a TLS secret
+
+Usage:
+  kubectl create secret (docker-registry | generic | tls) [options]
+
+Use "kubectl create secret <command> --help" for more information about a given command.
+Use "kubectl options" for a list of global command-line options (applies to all commands).
+[1]
+### kubectl create secret generic
+error: exactly one NAME is required, got 0
+See 'kubectl create secret generic -h' for help and examples
+[1]
+### kubectl create ns
+error: exactly one NAME is required, got 0
+See 'kubectl create namespace -h' for help and examples
+[1]
+### kubectl describe pod nope
+Error from server (NotFound): pods "nope" not found
+[1]
+### kubectl describe nope
+error: the server doesn't have a resource type "nope"
+[1]
+### kubectl describe
+error: You must specify the type of resource to describe. Use "kubectl api-resources" for a complete list of supported resources.
+[1]
+### kubectl label pod
+error: at least one label update is required
+[1]
+### kubectl label pod nope a=b
+Error from server (NotFound): pods "nope" not found
+[1]
+### kubectl attach nope
+Error from server (NotFound): pods "nope" not found
+[1]
+### kubectl port-forward nope 80
+Error from server (NotFound): pods "nope" not found
+[1]
+### kubectl edit pod nope
+Error from server (NotFound): pods "nope" not found
+[1]
+### kubectl auth
+Inspect authorization.
+
+Available Commands:
+  can-i         Check whether an action is allowed
+  reconcile     Reconciles rules for RBAC role, role binding, cluster role, and cluster role binding objects
+  whoami        Experimental: Check self subject attributes
+
+Usage:
+  kubectl auth [flags] [options]
+
+Use "kubectl auth <command> --help" for more information about a given command.
+Use "kubectl options" for a list of global command-line options (applies to all commands).
+[1]
+### kubectl auth can-i
+error: you must specify two arguments: verb resource or verb resource/resourceName.
+See 'kubectl auth can-i -h' for help and examples.
+[1]
+### kubectl config
+Modify kubeconfig files using subcommands like "kubectl config set current-context my-context".
+
+ The loading order follows these rules:
+
+  1.  If the --kubeconfig flag is set, then only that file is loaded. The flag may only be set once and no merging takes place.
+  2.  If $KUBECONFIG environment variable is set, then it is used as a list of paths (normal path delimiting rules for your system). These paths are merged. When a value is modified, it is modified in the file that defines the stanza. When a value is created, it is created in the first file that exists. If no files in the chain exist, then it creates the last file in the list.
+  3.  Otherwise, ${HOME}/.kube/config is used and no merging takes place.
+
+Available Commands:
+  current-context   Display the current-context
+  delete-cluster    Delete the specified cluster from the kubeconfig
+  delete-context    Delete the specified context from the kubeconfig
+  delete-user       Delete the specified user from the kubeconfig
+  get-clusters      Display clusters defined in the kubeconfig
+  get-contexts      Describe one or many contexts
+  get-users         Display users defined in the kubeconfig
+  rename-context    Rename a context from the kubeconfig file
+  set               Set an individual value in a kubeconfig file
+  set-cluster       Set a cluster entry in kubeconfig
+  set-context       Set a context entry in kubeconfig
+  set-credentials   Set a user entry in kubeconfig
+  unset             Unset an individual value in a kubeconfig file
+  use-context       Set the current-context in a kubeconfig file
+  view              Display merged kubeconfig settings or a specified kubeconfig file
+
+Usage:
+  kubectl config SUBCOMMAND [options]
+
+Use "kubectl config <command> --help" for more information about a given command.
+Use "kubectl options" for a list of global command-line options (applies to all commands).
+[1]
+### kubectl api-resources --namespaced=false -o name
+componentstatuses
+namespaces
+nodes
+persistentvolumes
+mutatingwebhookconfigurations.admissionregistration.k8s.io
+validatingadmissionpolicies.admissionregistration.k8s.io
+validatingadmissionpolicybindings.admissionregistration.k8s.io
+validatingwebhookconfigurations.admissionregistration.k8s.io
+customresourcedefinitions.apiextensions.k8s.io
+apiservices.apiregistration.k8s.io
+selfsubjectreviews.authentication.k8s.io
+tokenreviews.authentication.k8s.io
+selfsubjectaccessreviews.authorization.k8s.io
+selfsubjectrulesreviews.authorization.k8s.io
+subjectaccessreviews.authorization.k8s.io
+certificatesigningrequests.certificates.k8s.io
+flowschemas.flowcontrol.apiserver.k8s.io
+prioritylevelconfigurations.flowcontrol.apiserver.k8s.io
+etcdsnapshotfiles.k3s.cattle.io
+nodes.metrics.k8s.io
+ingressclasses.networking.k8s.io
+ipaddresses.networking.k8s.io
+servicecidrs.networking.k8s.io
+runtimeclasses.node.k8s.io
+clusterrolebindings.rbac.authorization.k8s.io
+clusterroles.rbac.authorization.k8s.io
+deviceclasses.resource.k8s.io
+resourceslices.resource.k8s.io
+priorityclasses.scheduling.k8s.io
+csidrivers.storage.k8s.io
+csinodes.storage.k8s.io
+storageclasses.storage.k8s.io
+volumeattachments.storage.k8s.io
+volumeattributesclasses.storage.k8s.io
+[0]
+### kubectl exec -it nope -- sh
+Error from server (NotFound): pods "nope" not found
+[1]
+### kubectl cp /etc/hostname nope:/tmp/x
+Error from server (NotFound): pods "nope" not found
+[1]
+### kubectl get pods -A -o json --field-selector=status.phase=Pending
+{
+    "apiVersion": "v1",
+    "items": [],
+    "kind": "List",
+    "metadata": {
+        "resourceVersion": ""
+    }
+}
+[0]
+### kubectl delete pod --all -n nsx
+No resources found
+[0]

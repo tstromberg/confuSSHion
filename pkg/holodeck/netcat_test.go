@@ -304,11 +304,11 @@ func TestNetcatFIFOLoop(t *testing.T) {
 	if out := reply(t, got); !strings.Contains(out, "0\nlooped\n") {
 		t.Errorf("server received %q", out)
 	}
-	// Without the named pipe, nc's output is only a file.
+	// Without the named pipe, nc sends its input, and its output is only a file.
 	got = make(chan string, 1)
 	srv.serve = converse("id -u\n", got)
 	res := execNC(t, h, "echo hi | nc 185.221.64.112 4545 >/tmp/reply; cat /tmp/reply")
-	if out := reply(t, got); out != "" || res.Stdout != "id -u\n" {
+	if out := reply(t, got); out != "hi\n" || res.Stdout != "id -u\n" {
 		t.Errorf("plain file: server received %q, stdout %q", out, res.Stdout)
 	}
 }

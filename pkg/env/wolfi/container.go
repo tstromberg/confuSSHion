@@ -14,6 +14,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/busybox"
+	"github.com/tstromberg/confuSSHion/pkg/env/container"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -21,18 +22,26 @@ import (
 
 const containerPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-const alpineRelease = "3.25.1"
-
-// ContainerView builds the images advertised by this persona's Docker daemon.
+// ContainerView implements env.ContainerProvider, for this persona's Docker
+// daemon and for the cluster it is a pod of.
 func (e *Env) ContainerView(host *vfs.FS, cfg *env.ContainerConfig) *env.ContainerView {
-	var alpine bool
-	switch cfg.Image {
-	case "alpine:latest":
-		alpine = true
-	case "cgr.dev/chainguard/wolfi-base:latest":
-	default:
-		return nil
+	if cfg.Pod {
+		return e.podView(host, cfg)
 	}
+	if cfg.Image != "cgr.dev/chainguard/wolfi-base:latest" {
+		peers := e.peers()
+		peers["172.17.0.1"] = e.WebSites()
+		return container.View(host, cfg, &container.Machine{
+			Boot: e.BootTime, Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, Commands: e.Commands,
+			Kernel: kernelRelease, KernelVersion: kernelVersion, Arch: "amd64", CPUs: cpuCount,
+			Peers: peers, Disk: nodeDisk,
+		})
+	}
+	return e.wolfiView(host, cfg)
+}
+
+// wolfiView builds a container of wolfi-base.
+func (e *Env) wolfiView(host *vfs.FS, cfg *env.ContainerConfig) *env.ContainerView {
 	daemon, err := host.SnapshotTree("/")
 	if err != nil {
 		return nil
@@ -53,12 +62,19 @@ func (e *Env) ContainerView(host *vfs.FS, cfg *env.ContainerConfig) *env.Contain
 		}
 	}
 	for _, p := range []string{"/etc/os-release", "/etc/passwd", "/etc/group", "/etc/resolv.conf"} {
-		if node := daemon[p]; node != nil {
+		if node := e.image[p]; node != nil {
 			nodes[p] = node
 		}
 	}
 	nodes["/etc/hostname"] = containerFile(now, cfg.Hostname+"\n", 0o644)
 	nodes["/etc/hosts"] = containerFile(now, "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n", 0o644)
+
+	if cfg.Pod {
+		nodes["/etc/hosts"] = containerFile(now, podHosts(cfg.IP, cfg.Hostname), 0o644)
+		for p, data := range cfg.Files {
+			container.Graft(nodes, path.Clean(p), map[string]*vfs.Node{"/": containerFile(now, data, 0o644)}, now)
+		}
+	}
 
 	bb := e.busyboxConfig()
 	bb.Hostname, bb.ShellPPID = cfg.Hostname, 0
@@ -70,28 +86,10 @@ func (e *Env) ContainerView(host *vfs.FS, cfg *env.ContainerConfig) *env.Contain
 	if !cfg.HostNetwork {
 		bb.IPv4, bb.Gateway, bb.Sites = "", "", nil
 	}
-	bin := "/usr/bin"
-	busyboxBin := daemon["/usr/bin/busybox"]
-	if alpine {
-		bin = "/bin"
-		nodes["/bin"], nodes["/sbin"] = containerDir(now), containerDir(now)
-		nodes["/etc/os-release"] = containerFile(now, "NAME=\"Alpine Linux\"\nID=alpine\nVERSION_ID="+alpineRelease+
-			"\nPRETTY_NAME=\"Alpine Linux v3.25\"\nHOME_URL=\"https://alpinelinux.org/\"\n", 0o644)
-		nodes["/etc/alpine-release"] = containerFile(now, alpineRelease+"\n", 0o644)
-		nodes["/etc/passwd"] = containerFile(now, "root:x:0:0:root:/root:/bin/ash\nnobody:x:65534:65534:nobody:/:/sbin/nologin\n", 0o644)
-		nodes["/etc/group"] = containerFile(now, "root:x:0:root\nbin:x:1:root\ndaemon:x:2:root\nsys:x:3:root\nadm:x:4:root\n"+
-			"wheel:x:10:root\nnogroup:x:65533:\nnobody:x:65534:\n", 0o644)
-		bb.Version, bb.BuildDate, bb.OS = "1.37.0", "", "Linux"
-		bb.Applets = append(slices.Clone(bb.Applets), "wget")
-		header := busybox.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.EM_X86_64)
-		busyboxBin = &vfs.Node{
-			Mode: 0o755, Owner: "root", Group: "root", MTime: now,
-			Source: &busybox.PaddedReader{Header: header, Size: 808960}, Size: 808960,
-		}
-	} else {
-		nodes["/bin"] = containerLink(now, "usr/bin", "")
-		nodes["/sbin"] = containerLink(now, "usr/bin", "")
-	}
+	const bin = "/usr/bin"
+	busyboxBin := e.busybox
+	nodes["/bin"] = containerLink(now, "usr/bin", "")
+	nodes["/sbin"] = containerLink(now, "usr/bin", "")
 	nodes[bin+"/busybox"] = busyboxBin
 	for _, name := range bb.Applets {
 		nodes[bin+"/"+name] = containerLink(now, "busybox", "")
@@ -130,13 +128,17 @@ func (e *Env) ContainerView(host *vfs.FS, cfg *env.ContainerConfig) *env.Contain
 	if !cfg.HostPID {
 		pid = 1
 	}
+	vars := map[string]string{
+		"HOME": "/root", "HOSTNAME": cfg.Hostname, "USER": host.User, "SHELL": "/bin/sh", "PATH": containerPath,
+	}
+	for _, v := range cfg.Env {
+		name, value, _ := strings.Cut(v, "=")
+		vars[name] = value
+	}
 	return &env.ContainerView{
 		FS:       &vfs.FS{Base: base.WithMountPermissions(permissions), Over: vfs.NewOverlay(nil), User: host.User, Group: host.Group},
 		Commands: cmds, PID: pid,
-		Env: map[string]string{
-			"HOME": "/root", "HOSTNAME": cfg.Hostname, "USER": host.User, "SHELL": "/bin/sh",
-			"PATH": containerPath,
-		},
+		Env: vars,
 	}
 }
 
@@ -198,7 +200,7 @@ func mountContainerBinds(
 				continue
 			}
 		}
-		if !graftContainerTree(nodes, dst, tree, now) {
+		if !container.Graft(nodes, dst, tree, now) {
 			continue
 		}
 		permissions[dst] = m.ReadOnly
@@ -222,7 +224,7 @@ func mountContainerBinds(
 	}
 	if rootBind == "" {
 		rootBind = "/proc/1/root"
-		graftContainerTree(nodes, rootBind, daemon, now)
+		container.Graft(nodes, rootBind, daemon, now)
 	}
 	for p := range daemon {
 		if strings.HasPrefix(p, "/proc/") && strings.HasSuffix(p, "/root") && p != rootBind && p != "/proc/self/root" {
@@ -230,31 +232,6 @@ func mountContainerBinds(
 		}
 	}
 	return permissions
-}
-
-func graftContainerTree(nodes map[string]*vfs.Node, target string, tree map[string]*vfs.Node, now time.Time) bool {
-	for parent := path.Dir(target); parent != "/"; parent = path.Dir(parent) {
-		if n := nodes[parent]; n != nil && !n.Mode.IsDir() {
-			return false
-		}
-	}
-	for parent := path.Dir(target); nodes[parent] == nil; parent = path.Dir(parent) {
-		nodes[parent] = containerDir(now)
-	}
-	for p := range nodes {
-		if strings.HasPrefix(p, target+"/") {
-			delete(nodes, p)
-		}
-	}
-	for p, n := range tree {
-		if n.LinkPath == "/" {
-			link := *n
-			link.LinkPath = target
-			n = &link
-		}
-		nodes[path.Join(target, p)] = n
-	}
-	return true
 }
 
 var mountEscape = strings.NewReplacer(`\`, `\134`, " ", `\040`, "\t", `\011`, "\n", `\012`)

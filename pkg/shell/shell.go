@@ -5,19 +5,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/tstromberg/confuSSHion/pkg/vfs"
-	"golang.org/x/term"
 	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
-	"mvdan.cc/sh/v3/syntax"
 	"net/netip"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"golang.org/x/term"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 const (
@@ -120,6 +121,26 @@ func (p *Proc) StdoutIsTerminal() bool {
 	return terminal || p.Terminal()
 }
 
+// StderrIsTerminal is StdoutIsTerminal for standard error.
+func (p *Proc) StderrIsTerminal() bool {
+	_, terminal := p.Stderr.(*TerminalWriter)
+	return terminal || p.Sh.TTY != nil && p.Stderr == p.Sh.Stderr
+}
+
+// StdinIsTerminal reports whether standard input comes from a terminal, even
+// one a background job would be stopped for reading.
+func (p *Proc) StdinIsTerminal() bool {
+	switch p.Stdin.(type) {
+	case *TerminalReader, *ttyStdinReader:
+		return true
+	default:
+		return p.Sh.TTY != nil && p.Stdin == p.Sh.Stdin
+	}
+}
+
+// TerminalReader marks an input stream as terminal-backed.
+type TerminalReader struct{ io.Reader }
+
 // TerminalWriter marks an output stream as terminal-backed across redirections
 // and child shells.
 type TerminalWriter struct{ io.Writer }
@@ -161,7 +182,8 @@ func (p *Proc) StdoutFIFO() bool {
 	return err == nil && n.Mode&fs.ModeNamedPipe != 0
 }
 
-// Netcat runs the shell's Netcat hook, reporting false when there is none
+// Netcat runs the shell's Netcat hook, which simulates nc, tftp, and
+// BusyBox's ftpget, reporting false when there is none
 // or it does not simulate this command line.
 func (p *Proc) Netcat(ctx context.Context) (int, bool) {
 	if p.Sh.Netcat == nil {
@@ -248,6 +270,7 @@ type Shell struct {
 	// Resolve, if set, looks name up in DNS for programs such as getent
 	// and ping, returning no addresses for a name that does not resolve.
 	Resolve        func(ctx context.Context, name string) []netip.Addr
+	moved          []movedFDs      // standard streams exec redirected, in order
 	sockets        map[int]*socket // descriptors exec opened, closed when the command line ends
 	OnCommandStart func(cmd string)
 	OnCommand      func(cmd, output string, exitCode int)
@@ -469,6 +492,7 @@ func (s *Shell) sub(process bool) *Shell {
 	c.opts = maps.Clone(s.opts)
 	c.Params = slices.Clone(s.Params)
 	c.sockets = maps.Clone(s.sockets)
+	c.moved = slices.Clip(s.moved)
 	c.localScopes = nil
 	c.steps, c.brk, c.cont, c.ret, c.Exited = 0, 0, 0, false, false
 	c.flushCommand = nil
@@ -480,6 +504,7 @@ func (s *Shell) sub(process bool) *Shell {
 		maps.DeleteFunc(c.Vars, func(k, _ string) bool { return !s.Export[k] && k != "IFS" })
 		clear(c.Arrays)
 		clear(c.funcs)
+		c.moved = nil
 		c.TTY = nil
 		c.PID = s.fork()
 	}
@@ -529,6 +554,9 @@ func (s *Shell) ashPrefix(command string) string {
 		command = s.Params[0]
 	}
 	if command == "" {
+		if s.BusyBox != "" && s.cmdString && !s.busyBoxBefore(1, 38) { // whose -c string does, from line 0
+			p += "line " + strconv.Itoa(max(s.lineno-1, 0)) + ": "
+		}
 		return p
 	}
 	if command != s.Params[0] {
@@ -875,6 +903,29 @@ type fds struct {
 	out, err io.Writer
 }
 
+// movedFDs records that exec redirected the streams from to those in to,
+// which files back.
+type movedFDs struct {
+	from, to fds
+	files    []*fileWriter
+}
+
+// current returns what f's streams are now that exec has redirected them.
+func (s *Shell) current(f fds) fds {
+	for _, m := range s.moved {
+		if f.in == m.from.in {
+			f.in = m.to.in
+		}
+		if f.out == m.from.out {
+			f.out = m.to.out
+		}
+		if f.err == m.from.err {
+			f.err = m.to.err
+		}
+	}
+	return f
+}
+
 // halted reports whether execution of the current list must stop.
 func (s *Shell) halted(ctx context.Context) bool {
 	return s.Exited || s.ret || s.brk > 0 || s.cont > 0 || s.steps > maxSteps || ctx.Err() != nil
@@ -922,6 +973,9 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 		s.LastBG = pid
 		s.procs.jobs = append(s.procs.jobs, Job{PID: pid, Cmd: cmdLine, Start: time.Now().UTC()})
 		f.in = strings.NewReader("")
+		if s.atPrompt { // job control leaves it the terminal
+			f.in = &TerminalReader{f.in}
+		}
 	}
 	dropBG := func() {
 		if !st.Background {
@@ -934,6 +988,8 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 	}
 
 	s.substStatus = 0
+	f = s.current(f)
+	before := f
 	f, op, err := s.redirect(ctx, st.Redirs, f)
 	if err != nil {
 		dropBG()
@@ -957,10 +1013,22 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 			}
 			s.sockets[fd] = sk
 		}
+		if f != before {
+			s.moved = append(s.moved, movedFDs{before, f, op.files})
+			op.files = nil
+		}
 	}
 	op.closeSockets(s.sockets)
-	for _, w := range op.files {
-		if err := w.close(); err != nil {
+	files := op.files
+	for _, m := range s.moved {
+		files = append(files, m.files...)
+	}
+	for _, w := range files {
+		switch err := w.close(); {
+		case err == nil:
+		case errors.Is(err, vfs.ErrNoSpace) && w.by != "":
+			status = s.writeError(f.err, w, err)
+		default:
 			s.errorf(f.err, "%v", s.redirCreateError(w.name, err))
 			status = 1
 		}
@@ -1093,31 +1161,34 @@ func (s *Shell) declClause(ctx context.Context, c *syntax.DeclClause, f fds) int
 
 	for _, assign := range c.Args {
 		if assign.Naked && assign.Name == nil && assign.Value != nil {
-			flag, err := s.literal(ctx, assign.Value)
+			// It is no assignment yet, so it splits: export $(cat env).
+			flags, err := s.fields(ctx, []*syntax.Word{assign.Value})
 			if err != nil {
 				s.errorf(f.err, "%v", err)
 				return 1
 			}
-			switch {
-			case flag == "-p":
-				printMode = true
-			case flag == "+x":
-				unExport = true
-				markExport = false
-			case strings.HasPrefix(flag, "-") && strings.ContainsAny(flag, "xr"):
-				markExport = markExport || strings.Contains(flag, "x")
-				markRO = markRO || strings.Contains(flag, "r")
-			case strings.HasPrefix(flag, "-") || strings.HasPrefix(flag, "+"):
-				// Flags such as -r, -i, -g are accepted.
-			default:
-				name, val, hasEq := strings.Cut(flag, "=")
-				if !syntax.ValidName(name) {
-					s.errorf(f.err, "%s: `%s': not a valid identifier", variant, flag)
-					return 1
-				}
-				hasArgs = true
-				if st := apply(name, val, hasEq, false); st >= 0 {
-					return st
+			for _, flag := range flags {
+				switch {
+				case flag == "-p":
+					printMode = true
+				case flag == "+x":
+					unExport = true
+					markExport = false
+				case strings.HasPrefix(flag, "-") && strings.ContainsAny(flag, "xr"):
+					markExport = markExport || strings.Contains(flag, "x")
+					markRO = markRO || strings.Contains(flag, "r")
+				case strings.HasPrefix(flag, "-") || strings.HasPrefix(flag, "+"):
+					// Flags such as -r, -i, -g are accepted.
+				default:
+					name, val, hasEq := strings.Cut(flag, "=")
+					if !syntax.ValidName(name) {
+						s.errorf(f.err, "%s: `%s': not a valid identifier", variant, flag)
+						return 1
+					}
+					hasArgs = true
+					if st := apply(name, val, hasEq, false); st >= 0 {
+						return st
+					}
 				}
 			}
 			continue

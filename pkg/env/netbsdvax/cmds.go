@@ -31,6 +31,7 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	portable := posixcmd.PortableCommands()
 	posixcmd.ApplyBSDCoreutils(portable)
+	portable["nohup"] = posixcmd.CmdNetBSDNohup
 	for name, fn := range portable {
 		reg(fn, "/usr/bin/"+name, "/bin/"+name)
 	}

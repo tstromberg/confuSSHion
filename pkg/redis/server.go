@@ -49,7 +49,8 @@ type Backend interface {
 	UserExists(name string) bool
 	// Run runs cmd in the persona's shell as the server's code execution
 	// origin describes, such as a planted cron job or a module command, and
-	// returns its output.
+	// returns its output. Cron jobs run on goroutines of their own, so calls
+	// may overlap.
 	Run(origin, cmd string) string
 	// ReverseShell connects a shell to host:port, as a module's reverse
 	// shell command does, as origin describes.
@@ -76,14 +77,14 @@ type conn struct {
 	i      *Instance
 	ip     string
 	name   string         // set by CLIENT SETNAME
-	wg     sync.WaitGroup // replications this connection started
+	wg     sync.WaitGroup // replications and cron jobs this connection started
 	id     int
 	authed bool
 }
 
 // ServeConn speaks RESP on nc as ip's view of the server. It closes nc,
-// then returns once the replications the connection started have ended, so
-// b outlives them.
+// then returns once the replications and cron jobs the connection started have
+// ended, so b outlives them.
 func (i *Instance) ServeConn(ctx context.Context, nc net.Conn, b Backend) {
 	ip := nc.RemoteAddr().String()
 	if h, _, err := net.SplitHostPort(ip); err == nil {
@@ -923,8 +924,10 @@ func (i *Instance) abs(dir, p string) string {
 	return p
 }
 
-// save writes the address's keyspace where its configuration points, then
-// runs the jobs a cron table written that way would run.
+// save writes the address's keyspace where its configuration points, and
+// starts the jobs a cron table written that way would run. They run in the
+// background, as cron's do: SAVE does not wait for them, and the caller holds
+// the instance lock, which would stall every other client.
 func (c *conn) save(st *client, name string) reply {
 	p := c.i.abs(st.config["dir"], st.config["dbfilename"])
 	data := c.i.rdb(st.keys, time.Now())
@@ -935,7 +938,8 @@ func (c *conn) save(st *client, name string) reply {
 		return errorReply("ERR")
 	}
 	st.saved, st.changes = time.Now(), 0
-	c.runCron(p, slices.Sorted(maps.Values(st.keys)))
+	vals := slices.Sorted(maps.Values(st.keys))
+	c.wg.Go(func() { c.runCron(p, vals) })
 	if name == "bgsave" {
 		return simple("Background saving started")
 	}

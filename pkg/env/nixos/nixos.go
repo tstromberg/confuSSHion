@@ -18,6 +18,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/k3s"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
@@ -119,6 +120,7 @@ type Env struct {
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
 	docker     *dockerapi.App
+	k3s        *k3s.Node
 	pg         *pgsql.Instance
 	redis      *redis.Instance
 	Config     Config
@@ -250,6 +252,9 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	envInst.addPostgres(nodes)
 	envInst.addRedis(nodes)
 	envInst.Users = parseUsers(nodes)
+	if err := envInst.addKubernetes(nodes); err != nil {
+		return nil, fmt.Errorf("nixos: %w", err)
+	}
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
 		return nil, fmt.Errorf("nixos: build base vfs: %w", err)

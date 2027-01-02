@@ -167,7 +167,7 @@ func TestMetabaseEndToEnd(t *testing.T) {
 	}
 
 	rec := do(http.MethodGet, "/api/session/properties", "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"tag":"v0.58.23"`) || strings.Contains(rec.Body.String(), "setup-token") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"tag":"v0.58.23"`) || !strings.Contains(rec.Body.String(), `"setup-token":"`) {
 		t.Fatalf("properties => %d %.200q", rec.Code, rec.Body.String())
 	}
 	if got := rec.Header().Get("Server"); got != "" {
@@ -181,7 +181,7 @@ func TestMetabaseEndToEnd(t *testing.T) {
 	if rec := do(http.MethodGet, "/api/geojson?url=file%3A%2F%2F%2Fetc%2Fhostname", ""); rec.Code != http.StatusOK {
 		t.Fatalf("GeoJSON fixture => %d %q", rec.Code, rec.Body.String())
 	}
-	if rec := do(http.MethodPost, "/api/setup/validate", `{"token":"test"}`); rec.Code != http.StatusUnauthorized {
+	if rec := do(http.MethodPost, "/api/setup/validate", `{"token":"test"}`); rec.Code != http.StatusNotFound {
 		t.Fatalf("validate => %d %q", rec.Code, rec.Body.String())
 	}
 	if rec := do(http.MethodPost, "/api/session/reset_password", `{"token":"x","password":"Password@123","user-id":{"select":{"raw":"1"}}}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Invalid reset token") {
@@ -195,14 +195,16 @@ func TestMetabaseEndToEnd(t *testing.T) {
 	}
 }
 
-func TestMetabaseProbeHSTSUsesTransport(t *testing.T) {
+// TestMetabaseProbeUsesTransport checks the device cookie Metabase sets, which
+// is Secure over TLS only. It sends HSTS either way.
+func TestMetabaseProbeUsesTransport(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		port int
 		want string
 	}{
-		{"plaintext", 80, ""},
-		{"tls", 443, "max-age=31536000"},
+		{"plaintext", 80, "; HttpOnly; Path=/; Expires="},
+		{"tls", 443, "; SameSite=None; Secure"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, st := newUbuntuServer(t, tc.port)
@@ -217,8 +219,9 @@ func TestMetabaseProbeHSTSUsesTransport(t *testing.T) {
 			req.RemoteAddr = "198.51.100.20:40000"
 			rec := httptest.NewRecorder()
 			srv.ServeHTTP(rec, req)
-			if rec.Code != http.StatusOK || rec.Header().Get("Strict-Transport-Security") != tc.want {
-				t.Fatalf("status=%d headers=%v, want status 200 and HSTS %q", rec.Code, rec.Header(), tc.want)
+			if rec.Code != http.StatusOK || rec.Header().Get("Strict-Transport-Security") != "max-age=31536000" ||
+				!strings.Contains(rec.Header().Get("Set-Cookie"), tc.want) || strings.Contains(rec.Header().Get("Set-Cookie"), "Secure") != (tc.port == 443) {
+				t.Fatalf("status=%d headers=%v, want status 200, HSTS, and a cookie with %q", rec.Code, rec.Header(), tc.want)
 			}
 			sessions, err := st.ListSessions(t.Context(), 2)
 			if err != nil || len(sessions) != 1 {
@@ -554,6 +557,7 @@ func TestExtendedUniversalExploitFamiliesOnMismatchedPersona(t *testing.T) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, target, strings.NewReader(body))
 		req.RemoteAddr = "198.51.100.89:42000"
+		req.Host = "192.0.2.10:3000" // as Vite answers only to an address or localhost
 		for k, v := range headers {
 			req.Header.Set(k, v)
 		}

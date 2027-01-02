@@ -672,11 +672,11 @@ func (e *Env) cmdOutbound(ctx context.Context, p *shell.Proc) int {
 		default:
 		}
 	}
-	if e.OnOutbound != nil {
-		e.OnOutbound(tool, p.Args[1:])
-	}
 	if code, ok := p.Netcat(ctx); ok {
 		return code
+	}
+	if e.OnOutbound != nil {
+		e.OnOutbound(tool, p.Args[1:])
 	}
 	if i := strings.LastIndexByte(host, '@'); i >= 0 {
 		host = host[i+1:]

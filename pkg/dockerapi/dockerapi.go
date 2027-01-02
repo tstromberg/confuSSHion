@@ -407,17 +407,15 @@ func (a *App) engineID() string {
 
 // image returns the daemon's own image with reference ref.
 func (a *App) image(ref string) (Image, bool) {
-	ref = normalizeRef(ref)
+	ref = NormalizeRef(ref)
 	for _, im := range a.Images {
-		if normalizeRef(im.Ref) == ref {
+		if NormalizeRef(im.Ref) == ref {
 			return im, true
 		}
 	}
 	return Image{}, false
 }
 
-// normalizeRef returns ref as docker images shows it, tagged latest when
-// untagged: docker.io/library/alpine becomes alpine:latest.
 // The distribution reference grammar dockerd enforces, in parts.
 var (
 	refDomain = regexp.MustCompile(`^(?:(?:[a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9])` +
@@ -427,9 +425,9 @@ var (
 	refDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
-// validRef reports whether ref, a normalized image reference, keeps the
+// ValidRef reports whether ref, a normalized image reference, keeps the
 // distribution reference grammar.
-func validRef(ref string) bool {
+func ValidRef(ref string) bool {
 	name, digest, ok := strings.Cut(ref, "@")
 	if ok && !refDigest.MatchString(digest) {
 		return false
@@ -453,20 +451,22 @@ func validRef(ref string) bool {
 	return refPath.MatchString(name)
 }
 
-// imagePURL returns the package URL of ref, a valid normalized image
+// ImagePURL returns the package URL of ref, a valid normalized image
 // reference, as Atomdrift looks it up: pkg:docker/redis@7.4.5-alpine, or
 // pkg:docker/ghcr.io/owner/img@sha256:… with a registry. A digest wins
 // over a tag. It returns "" for a registry on localhost or a loopback,
 // private or link-local address, which from Atomdrift, which fetches the
-// image, would name Atomdrift's own network.
-func imagePURL(ref string) string {
+// image, would name Atomdrift's own network, and for a private one of
+// Amazon's, which answers only its account.
+func ImagePURL(ref string) string {
 	if host, _, ok := strings.Cut(ref, "/"); ok && (strings.ContainsAny(host, ".:") || host == "localhost") {
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = h
 		}
 		host = strings.ToLower(strings.Trim(host, "[]"))
 		ip, err := netip.ParseAddr(host)
-		if host == "localhost" || strings.HasSuffix(host, ".localhost") || err == nil && (!ip.IsGlobalUnicast() || ip.IsPrivate()) {
+		if host == "localhost" || strings.HasSuffix(host, ".localhost") || err == nil && (!ip.IsGlobalUnicast() || ip.IsPrivate()) ||
+			strings.Contains(host, ".dkr.ecr") && strings.Contains(host, ".amazonaws.com") {
 			return ""
 		}
 	}
@@ -484,7 +484,9 @@ func imagePURL(ref string) string {
 	return "pkg:docker/" + repo + "@" + version
 }
 
-func normalizeRef(ref string) string {
+// NormalizeRef returns ref as docker images shows it, tagged latest when
+// untagged: docker.io/library/alpine becomes alpine:latest.
+func NormalizeRef(ref string) string {
 	ref = strings.TrimPrefix(strings.TrimPrefix(ref, "docker.io/"), "index.docker.io/")
 	ref = strings.TrimPrefix(ref, "library/")
 	if strings.Contains(ref, "@") || strings.Contains(path.Base(ref), ":") {

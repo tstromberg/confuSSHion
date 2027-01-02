@@ -314,7 +314,7 @@ func (e *Env) PostgreSQL() *pgsql.Instance { return e.pg }
 
 // baseWebSites returns the other applications.
 func (e *Env) baseWebSites() []webapp.Site {
-	return slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), e.mt.Sites(), e.docker.Sites())
+	return slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), e.mt.Sites(), e.docker.Sites(), e.k3s.Sites())
 }
 
 func (e *Env) baseWebDaemons() []webapp.Daemon {
@@ -323,7 +323,7 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 	for i := range ds {
 		ds[i].Args = "/usr/sbin/httpd -DFOREGROUND"
 	}
-	ds = slices.Concat(ds, e.docker.Daemons(), e.pg.RPMDaemons(), e.redis.Daemons(),
+	ds = slices.Concat(ds, e.docker.Daemons(), e.k3s.Daemons(), e.pg.RPMDaemons(), e.redis.Daemons(),
 		[]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()})
 	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })
 	return ds

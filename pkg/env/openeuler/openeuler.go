@@ -11,13 +11,16 @@ import (
 	"io/fs"
 	"maps"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/k3s"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
@@ -73,6 +76,7 @@ type Env struct {
 	kestra     *kestra.App
 	mt         *movabletype.App
 	docker     *dockerapi.App
+	k3s        *k3s.Node
 	pg         *pgsql.Instance
 	redis      *redis.Instance
 	Config     Config
@@ -133,8 +137,6 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		},
 	}
 
-	e.MOTD = e.LoginBanner(time.Now().UTC())
-
 	nodes := maps.Clone(baseNodes)
 	if nodes == nil {
 		nodes = make(map[string]*vfs.Node)
@@ -143,11 +145,15 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e.addWebApps(nodes)
 	e.addRedis(nodes)
 	e.Users = parseUsers(nodes)
+	if err := e.addKubernetes(nodes); err != nil {
+		return nil, fmt.Errorf("openeuler: %w", err)
+	}
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
 		return nil, fmt.Errorf("openeuler: build base vfs: %w", err)
 	}
 	e.Base = base
+	e.MOTD = e.LoginBanner(time.Now().UTC())
 	return e, nil
 }
 
@@ -157,29 +163,89 @@ var cstZone = env.Zone("Asia/Shanghai")
 func (*Env) TimeZone() *time.Location { return cstZone }
 
 // LoginBanner implements env.LoginBannerProvider.
+func (e *Env) LoginBanner(now time.Time) string {
+	return e.SessionBanner(&env.Login{
+		FS:   &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"},
+		Now:  now,
+		Last: now.Add(-3 * time.Hour),
+		From: env.SubnetJumpIP(e.Config.IPv4, "10.48.12.2"),
+	})
+}
+
+// motd is /etc/motd, the distribution's own text and the site's.
 //
 //nolint:gosmopolitan // authentic Beijing IDC location in openEuler login banner
-func (e *Env) LoginBanner(now time.Time) string {
-	cst := now.In(cstZone)
+const motd = "Authorized users only. All activities may be monitored and reported.\n" +
+	"IDC: 北京亦庄机房 B04-U12 (Loongson-3C5000 / openEuler 24.03 LTS)\n"
+
+// SessionBanner implements env.SessionBannerProvider. After the previous
+// login and /etc/motd comes what /etc/profile.d/system-info.sh prints.
+func (e *Env) SessionBanner(l *env.Login) string {
+	last := l.Last.In(cstZone).Format("Mon Jan _2 15:04:05 2006") + " from " + l.From
+	if l.Telnet {
+		last = l.Last.In(cstZone).Format("Mon Jan _2 15:04:05 MST 2006") + " from " + l.From + " on pts/0"
+	}
+	text, err := l.FS.ReadFile("/etc/motd")
+	if err != nil {
+		text = nil // as pam_motd, which says nothing of it
+	}
+	load := "0.00"
+	if data, err := l.FS.ReadFile("/proc/loadavg"); err == nil {
+		load, _, _ = strings.Cut(string(data), " ")
+	}
+	users := 1
+	for _, rec := range env.Logins(l.FS) {
+		if rec.End.IsZero() {
+			users++
+		}
+	}
+	closing := "\n\n"
+	if l.FS.User != "root" {
+		closing = "To run a command as administrator(user \"root\"),use \"sudo <command>\"."
+	}
 	return fmt.Sprintf(
-		"Authorized users only. All activities may be monitored and reported.\n"+
-			"IDC: 北京亦庄机房 B04-U12 (Loongson-3C5000 / openEuler 24.03 LTS)\n\n"+
-			"Welcome to %s\n\n"+
+		"Last login: %s\n%s\n\nWelcome to %s\n\n"+
 			"System information as of time: \t%s\n\n"+
-			"System load: \t0.09\n"+
-			"Processes: \t168\n"+
-			"Memory used: \t6.2%%\n"+
-			"Swap used: \t0.0%%\n"+
-			"Usage On: \t11%%\n"+
+			"System load: \t\x1b[0;33;40m%s\x1b[0m\n"+
+			"Memory used: \t%s%%\n"+
+			"Swap used: \t0%%\n"+
+			"Usage On: \t%s\n"+
 			"IP address: \t%s\n"+
-			"Users online: \t1\n\n"+
-			"Last login: %s from %s\n",
-		kernelRelease,
-		cst.Format("Mon Jan _2 15:04:05 CST 2006"),
-		e.Config.IPv4,
-		cst.Add(-3*time.Hour).Format("Mon Jan _2 15:04:05 2006"),
-		env.SubnetJumpIP(e.Config.IPv4, "10.48.12.2"),
-	)
+			"Users online: \t%d\n%s\n",
+		last, text, kernelRelease,
+		posixcmd.GNUDate(l.Now.In(cstZone), e.InitialEnv(l.FS.User)),
+		load, memoryUsed(l.FS), rootUsage(), e.Config.IPv4, users, closing)
+}
+
+// memoryUsed returns the percentage of memory system-info.sh counts as used,
+// to the one decimal place to which bc(1) cuts it.
+func memoryUsed(fsys *vfs.FS) string {
+	data, err := fsys.ReadFile("/proc/meminfo")
+	if err != nil {
+		return "0.0"
+	}
+	kb := make(map[string]int)
+	for line := range strings.Lines(string(data)) {
+		if f := strings.Fields(line); len(f) > 1 {
+			kb[f[0]], _ = strconv.Atoi(f[1]) //nolint:errcheck // every value is a number
+		}
+	}
+	if kb["MemTotal:"] == 0 {
+		return "0.0"
+	}
+	used := kb["MemTotal:"] - kb["MemFree:"] - kb["Buffers:"] - kb["Cached:"] - kb["SReclaimable:"]
+	tenths := used * 1000 / kb["MemTotal:"]
+	return fmt.Sprintf("%d.%d", tenths/10, tenths%10)
+}
+
+// rootUsage returns how full df(1) finds the root file system.
+func rootUsage() string {
+	for _, d := range openEulerDisks() {
+		if d.Mountpoint == "/" {
+			return d.FSUsePct
+		}
+	}
+	return "0%"
 }
 
 // Bash names the GNU bash build the persona ships (openEuler 24.03 LTS bash-5.2.15).
@@ -393,8 +459,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"UUID=4C1E-9A2B          /boot/efi               vfat    umask=0077,shortname=winnt 0 2\n"+
 			"/dev/mapper/openeuler-swap none                    swap    defaults        0 0\n")
 	putFile("/etc/issue", "\\S\nKernel \\r on an \\m\n\n")
-	putFile("/etc/issue.net", "Authorized users only. All activities may be monitored and reported.\n"+
-		"IDC: 北京亦庄机房 B04-U12 (Loongson-3C5000 / openEuler 24.03 LTS)\n") //nolint:gosmopolitan // authentic Beijing IDC banner
+	putFile("/etc/issue.net", motd)
+	putFile("/etc/motd", motd)
 	putFile("/etc/selinux/config", "SELINUX=enforcing\nSELINUXTYPE=targeted\n")
 	if _, ok := nodes["/etc/crontab"]; !ok {
 		putFile("/etc/crontab",
@@ -423,7 +489,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
 		"readlink", "basename", "dirname", "seq", "file", "strings",
 		"true", "false", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum", "crontab", "nohup", "setsid",
-		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr",
+		"nice", "ionice", "timeout", "test", "[", "stdbuf", "screen", "tmux", "unzip", "chattr", "lsattr",
 		"systemctl", "systemd-detect-virt", "journalctl", "hostnamectl", "timedatectl", "loginctl",
 		"dnf", "dnf4", "yum", "rpm", "docker", "isula", "podman", "atune-adm", "psql", "firewall-cmd", "python3", "python3.11",
 		"ss", "netstat", "ping", "ping6", "traceroute", "traceroute6", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
@@ -450,6 +516,7 @@ func populateDev(nodes map[string]*vfs.Node, now time.Time) {
 	}{
 		{"/dev/null", 0o666, 1, 3},
 		{"/dev/zero", 0o666, 1, 5},
+		{"/dev/full", 0o666, 1, 7},
 		{"/dev/random", 0o666, 1, 8},
 		{"/dev/urandom", 0o666, 1, 9},
 		{"/dev/tty", 0o666, 5, 0},
@@ -555,7 +622,8 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/proc/meminfo", fmt.Sprintf(
 		"MemTotal:       %8d kB\nMemFree:        %8d kB\nMemAvailable:   %8d kB\n"+
 			"Buffers:          312400 kB\nCached:          6148200 kB\n"+
-			"SwapTotal:      16777212 kB\nSwapFree:       16777212 kB\n",
+			"SwapTotal:      16777212 kB\nSwapFree:       16777212 kB\n"+
+			"Slab:             471360 kB\nSReclaimable:     284160 kB\nSUnreclaim:       187200 kB\n",
 		memTotalKB, 55140200, 61600800), 0o444)
 	putFile("/proc/version", kernelBuildLine+"\n", 0o444)
 	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*15.2), 0o444)

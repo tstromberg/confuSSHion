@@ -1,0 +1,571 @@
+### alpine:3.20
+$ mkdir -p /w/d/e; cd /w; echo hi > d/f; ln -s f d/l; chmod 750 d/e
+[0]
+$ tar cf /tmp/a.tar /etc/hostname d
+tar: removing leading '/' from member names
+[0]
+$ tar tf /tmp/a.tar
+etc/hostname
+d/
+d/l
+d/e/
+d/f
+[0]
+$ tar tvf /tmp/a.tar
+-rw-r--r-- root/root         3 2027-01-02 01:56:54 etc/hostname
+drwxr-xr-x root/root         0 2027-01-02 01:56:55 d/
+lrwxrwxrwx root/root         0 2027-01-02 01:56:55 d/l -> f
+drwxr-x--- root/root         0 2027-01-02 01:56:55 d/e/
+-rw-r--r-- root/root         3 2027-01-02 01:56:55 d/f
+[0]
+$ tar cvf /tmp/b.tar d /w/d/f
+d/
+d/l
+d/e/
+d/f
+tar: removing leading '/' from member names
+w/d/f
+[0]
+$ tar czvf /tmp/c.tgz d
+d/
+d/l
+d/e/
+d/f
+[0]
+$ tar tzf /tmp/c.tgz
+d/
+d/l
+d/e/
+d/f
+[0]
+$ tar cf /tmp/e.tar nope d
+tar: nope: No such file or directory
+tar: error exit delayed from previous errors
+[1]
+$ tar cf /tmp/e.tar
+tar: empty archive
+[1]
+$ tar cf /tmp/e.tar -C /w/d f
+[0]
+$ tar tf /tmp/e.tar
+f
+[0]
+$ tar
+BusyBox v1.36.1 (2025-11-23 14:32:18 UTC) multi-call binary.
+
+Usage: tar c|x|t [-ZzJjahmvokO] [-f TARFILE] [-C DIR] [-T FILE] [-X FILE] [LONGOPT]... [FILE]...
+
+Create, extract, or list files from a tar file
+
+	c	Create
+	x	Extract
+	t	List
+	-f FILE	Name of TARFILE ('-' for stdin/out)
+	-C DIR	Change to DIR before operation
+	-v	Verbose
+	-O	Extract to stdout
+	-m	Don't restore mtime
+	-o	Don't restore user:group
+	-k	Don't replace existing files
+	-Z	(De)compress using compress
+	-z	(De)compress using gzip
+	-J	(De)compress using xz
+	-j	(De)compress using bzip2
+	--lzma	(De)compress using lzma
+	-a	(De)compress based on extension
+	-h	Follow symlinks
+	-T FILE	File with names to include
+	-X FILE	File with glob patterns to exclude
+	--exclude PATTERN	Glob pattern to exclude
+	--overwrite		Replace existing files
+	--strip-components NUM	NUM of leading components to strip
+	--no-recursion		Don't descend in directories
+	--numeric-owner		Use numeric user:group
+	--no-same-permissions	Don't restore access permissions
+[1]
+$ tar f x
+BusyBox v1.36.1 (2025-11-23 14:32:18 UTC) multi-call binary.
+
+Usage: tar c|x|t [-ZzJjahmvokO] [-f TARFILE] [-C DIR] [-T FILE] [-X FILE] [LONGOPT]... [FILE]...
+
+Create, extract, or list files from a tar file
+
+	c	Create
+	x	Extract
+	t	List
+	-f FILE	Name of TARFILE ('-' for stdin/out)
+	-C DIR	Change to DIR before operation
+	-v	Verbose
+	-O	Extract to stdout
+	-m	Don't restore mtime
+	-o	Don't restore user:group
+	-k	Don't replace existing files
+	-Z	(De)compress using compress
+	-z	(De)compress using gzip
+	-J	(De)compress using xz
+	-j	(De)compress using bzip2
+	--lzma	(De)compress using lzma
+	-a	(De)compress based on extension
+	-h	Follow symlinks
+	-T FILE	File with names to include
+	-X FILE	File with glob patterns to exclude
+	--exclude PATTERN	Glob pattern to exclude
+	--overwrite		Replace existing files
+	--strip-components NUM	NUM of leading components to strip
+	--no-recursion		Don't descend in directories
+	--numeric-owner		Use numeric user:group
+	--no-same-permissions	Don't restore access permissions
+[1]
+$ tar xf nope.tar
+tar: can't open 'nope.tar': No such file or directory
+[1]
+$ tar xvf /tmp/a.tar -C /tmp
+etc/hostname
+d/
+d/l
+d/e/
+d/f
+[0]
+$ tar cf - d/f | wc -c
+2048
+[0]
+$ tar cvf - d/f | wc -c
+d/f
+2048
+[0]
+$ tar cf - nope | wc -c
+tar: nope: No such file or directory
+tar: error exit delayed from previous errors
+1024
+[0]
+$ tar --create --file=/tmp/g.tar --verbose d/f
+d/f
+[0]
+$ tar cf /tmp/h.tar --exclude=f d
+[0]
+$ tar tf /tmp/h.tar
+d/
+d/l
+d/e/
+[0]
+$ tar xf /tmp/a.tar nope
+tar: nope: not found in archive
+[1]
+$ tar xOf /tmp/a.tar d/f
+hi
+[0]
+$ tar cf /tmp/e.tar -C /nope f
+tar: can't change directory to '/nope': No such file or directory
+[1]
+$ tar xf /tmp/a.tar -C /nope
+tar: can't change directory to '/nope': No such file or directory
+[1]
+$ echo junkjunk > /tmp/j; tar xf /tmp/j
+tar: invalid tar magic
+[1]
+$ tar tf /tmp/j
+tar: invalid tar magic
+[1]
+$ tar xzf /tmp/j
+tar: invalid magic
+tar: short read
+[1]
+$ : > /tmp/j0; tar tf /tmp/j0
+tar: short read
+[1]
+$ tar cJf /tmp/x.txz d
+tar: can't execute 'xz': No such file or directory
+[1]
+$ tar caf /tmp/x.tgz d; head -c 2 /tmp/x.tgz | od -An -tx1
+ 1f 8b
+[0]
+$ tar cf /nope/x.tar d
+tar: can't open '/nope/x.tar': No such file or directory
+[1]
+$ tar cq d
+tar: unrecognized option: q
+BusyBox v1.36.1 (2025-11-23 14:32:18 UTC) multi-call binary.
+
+Usage: tar c|x|t [-ZzJjahmvokO] [-f TARFILE] [-C DIR] [-T FILE] [-X FILE] [LONGOPT]... [FILE]...
+
+Create, extract, or list files from a tar file
+
+	c	Create
+	x	Extract
+	t	List
+	-f FILE	Name of TARFILE ('-' for stdin/out)
+	-C DIR	Change to DIR before operation
+	-v	Verbose
+	-O	Extract to stdout
+	-m	Don't restore mtime
+	-o	Don't restore user:group
+	-k	Don't replace existing files
+	-Z	(De)compress using compress
+	-z	(De)compress using gzip
+	-J	(De)compress using xz
+	-j	(De)compress using bzip2
+	--lzma	(De)compress using lzma
+	-a	(De)compress based on extension
+	-h	Follow symlinks
+	-T FILE	File with names to include
+	-X FILE	File with glob patterns to exclude
+	--exclude PATTERN	Glob pattern to exclude
+	--overwrite		Replace existing files
+	--strip-components NUM	NUM of leading components to strip
+	--no-recursion		Don't descend in directories
+	--numeric-owner		Use numeric user:group
+	--no-same-permissions	Don't restore access permissions
+[1]
+$ tar --bogus
+tar: unrecognized option: bogus
+BusyBox v1.36.1 (2025-11-23 14:32:18 UTC) multi-call binary.
+
+Usage: tar c|x|t [-ZzJjahmvokO] [-f TARFILE] [-C DIR] [-T FILE] [-X FILE] [LONGOPT]... [FILE]...
+
+Create, extract, or list files from a tar file
+
+	c	Create
+	x	Extract
+	t	List
+	-f FILE	Name of TARFILE ('-' for stdin/out)
+	-C DIR	Change to DIR before operation
+	-v	Verbose
+	-O	Extract to stdout
+	-m	Don't restore mtime
+	-o	Don't restore user:group
+	-k	Don't replace existing files
+	-Z	(De)compress using compress
+	-z	(De)compress using gzip
+	-J	(De)compress using xz
+	-j	(De)compress using bzip2
+	--lzma	(De)compress using lzma
+	-a	(De)compress based on extension
+	-h	Follow symlinks
+	-T FILE	File with names to include
+	-X FILE	File with glob patterns to exclude
+	--exclude PATTERN	Glob pattern to exclude
+	--overwrite		Replace existing files
+	--strip-components NUM	NUM of leading components to strip
+	--no-recursion		Don't descend in directories
+	--numeric-owner		Use numeric user:group
+	--no-same-permissions	Don't restore access permissions
+[1]
+$ mkdir /tmp/s; tar xf /tmp/a.tar -C /tmp/s --strip-components=1; ls /tmp/s
+e
+f
+hostname
+l
+[0]
+$ mkdir /tmp/v; tar xvf /tmp/b.tar -C /tmp/v d/f nope
+d/f
+tar: nope: not found in archive
+[1]
+$ tar tvf /tmp/b.tar
+drwxr-xr-x root/root         0 2027-01-02 01:56:55 d/
+lrwxrwxrwx root/root         0 2027-01-02 01:56:55 d/l -> f
+drwxr-x--- root/root         0 2027-01-02 01:56:55 d/e/
+-rw-r--r-- root/root         3 2027-01-02 01:56:55 d/f
+-rw-r--r-- root/root         3 2027-01-02 01:56:55 w/d/f
+[0]
+$ tar cf /tmp/k.tar /tmp/k.tar
+tar: removing leading '/' from member names
+tar: /tmp/k.tar: file is the archive; skipping
+[0]
+$ tar tf /tmp/b.tar -v
+drwxr-xr-x root/root         0 2027-01-02 01:56:55 d/
+lrwxrwxrwx root/root         0 2027-01-02 01:56:55 d/l -> f
+drwxr-x--- root/root         0 2027-01-02 01:56:55 d/e/
+-rw-r--r-- root/root         3 2027-01-02 01:56:55 d/f
+-rw-r--r-- root/root         3 2027-01-02 01:56:55 w/d/f
+[0]
+$ tar --version
+tar (busybox) 1.36.1
+[0]
+$ tar xf
+tar: option requires an argument: f
+BusyBox v1.36.1 (2025-11-23 14:32:18 UTC) multi-call binary.
+
+Usage: tar c|x|t [-ZzJjahmvokO] [-f TARFILE] [-C DIR] [-T FILE] [-X FILE] [LONGOPT]... [FILE]...
+
+Create, extract, or list files from a tar file
+
+	c	Create
+	x	Extract
+	t	List
+	-f FILE	Name of TARFILE ('-' for stdin/out)
+	-C DIR	Change to DIR before operation
+	-v	Verbose
+	-O	Extract to stdout
+	-m	Don't restore mtime
+	-o	Don't restore user:group
+	-k	Don't replace existing files
+	-Z	(De)compress using compress
+	-z	(De)compress using gzip
+	-J	(De)compress using xz
+	-j	(De)compress using bzip2
+	--lzma	(De)compress using lzma
+	-a	(De)compress based on extension
+	-h	Follow symlinks
+	-T FILE	File with names to include
+	-X FILE	File with glob patterns to exclude
+	--exclude PATTERN	Glob pattern to exclude
+	--overwrite		Replace existing files
+	--strip-components NUM	NUM of leading components to strip
+	--no-recursion		Don't descend in directories
+	--numeric-owner		Use numeric user:group
+	--no-same-permissions	Don't restore access permissions
+[1]
+$ tar -xf
+tar: option requires an argument: f
+BusyBox v1.36.1 (2025-11-23 14:32:18 UTC) multi-call binary.
+
+Usage: tar c|x|t [-ZzJjahmvokO] [-f TARFILE] [-C DIR] [-T FILE] [-X FILE] [LONGOPT]... [FILE]...
+
+Create, extract, or list files from a tar file
+
+	c	Create
+	x	Extract
+	t	List
+	-f FILE	Name of TARFILE ('-' for stdin/out)
+	-C DIR	Change to DIR before operation
+	-v	Verbose
+	-O	Extract to stdout
+	-m	Don't restore mtime
+	-o	Don't restore user:group
+	-k	Don't replace existing files
+	-Z	(De)compress using compress
+	-z	(De)compress using gzip
+	-J	(De)compress using xz
+	-j	(De)compress using bzip2
+	--lzma	(De)compress using lzma
+	-a	(De)compress based on extension
+	-h	Follow symlinks
+	-T FILE	File with names to include
+	-X FILE	File with glob patterns to exclude
+	--exclude PATTERN	Glob pattern to exclude
+	--overwrite		Replace existing files
+	--strip-components NUM	NUM of leading components to strip
+	--no-recursion		Don't descend in directories
+	--numeric-owner		Use numeric user:group
+	--no-same-permissions	Don't restore access permissions
+[1]
+$ echo new > /tmp/o; touch -d '2020-01-02 03:04:05' /tmp/o; chown 1234:4321 /tmp/o; chmod 4711 /tmp/o; cd /tmp; tar cf o.tar o; rm o; tar tvf o.tar
+-rws--x--x 1234/4321         4 2020-01-02 03:04:05 o
+[0]
+$ tar xpf o.tar; tar cf p.tar o; tar tvf p.tar
+-rws--x--x 1234/4321         4 2020-01-02 03:04:05 o
+[0]
+$ cd /w; tar cf - d | (mkdir /tmp/z; cd /tmp/z; tar xf -; find . | sort)
+.
+./d
+./d/e
+./d/f
+./d/l
+[0]
+### ubuntu:24.04
+$ mkdir -p /w/d/e; cd /w; echo hi > d/f; ln -s f d/l; chmod 750 d/e
+[0]
+$ tar cf /tmp/a.tar /etc/hostname d
+tar: Removing leading `/' from member names
+tar: Removing leading `/' from hard link targets
+[0]
+$ tar tf /tmp/a.tar
+etc/hostname
+d/
+d/l
+d/e/
+d/f
+[0]
+$ tar tvf /tmp/a.tar
+-rw-r--r-- root/root         3 2027-01-02 01:56 etc/hostname
+drwxr-xr-x root/root         0 2027-01-02 01:56 d/
+lrwxrwxrwx root/root         0 2027-01-02 01:56 d/l -> f
+drwxr-x--- root/root         0 2027-01-02 01:56 d/e/
+-rw-r--r-- root/root         3 2027-01-02 01:56 d/f
+[0]
+$ tar cvf /tmp/b.tar d /w/d/f
+d/
+d/l
+d/e/
+d/f
+tar: Removing leading `/' from member names
+/w/d/f
+[0]
+$ tar czvf /tmp/c.tgz d
+d/
+d/l
+d/e/
+d/f
+[0]
+$ tar tzf /tmp/c.tgz
+d/
+d/l
+d/e/
+d/f
+[0]
+$ tar cf /tmp/e.tar nope d
+tar: nope: Cannot stat: No such file or directory
+tar: Exiting with failure status due to previous errors
+[2]
+$ tar cf /tmp/e.tar
+tar: Cowardly refusing to create an empty archive
+Try 'tar --help' or 'tar --usage' for more information.
+[2]
+$ tar cf /tmp/e.tar -C /w/d f
+[0]
+$ tar tf /tmp/e.tar
+f
+[0]
+$ tar
+tar: You must specify one of the '-Acdtrux', '--delete' or '--test-label' options
+Try 'tar --help' or 'tar --usage' for more information.
+[2]
+$ tar f x
+tar: You must specify one of the '-Acdtrux', '--delete' or '--test-label' options
+Try 'tar --help' or 'tar --usage' for more information.
+[2]
+$ tar xf nope.tar
+tar: nope.tar: Cannot open: No such file or directory
+tar: Error is not recoverable: exiting now
+[2]
+$ tar xvf /tmp/a.tar -C /tmp
+etc/hostname
+d/
+d/l
+d/e/
+d/f
+[0]
+$ tar cf - d/f | wc -c
+10240
+[0]
+$ tar cvf - d/f | wc -c
+d/f
+10240
+[0]
+$ tar cf - nope | wc -c
+tar: nope: Cannot stat: No such file or directory
+tar: Exiting with failure status due to previous errors
+10240
+[0]
+$ tar --create --file=/tmp/g.tar --verbose d/f
+d/f
+[0]
+$ tar cf /tmp/h.tar --exclude=f d
+[0]
+$ tar tf /tmp/h.tar
+d/
+d/l
+d/e/
+[0]
+$ tar xf /tmp/a.tar nope
+tar: nope: Not found in archive
+tar: Exiting with failure status due to previous errors
+[2]
+$ tar xOf /tmp/a.tar d/f
+hi
+[0]
+$ tar cf /tmp/e.tar -C /nope f
+tar: /nope: Cannot open: No such file or directory
+tar: Error is not recoverable: exiting now
+[2]
+$ tar xf /tmp/a.tar -C /nope
+tar: /nope: Cannot open: No such file or directory
+tar: Error is not recoverable: exiting now
+[2]
+$ echo junkjunk > /tmp/j; tar xf /tmp/j
+tar: This does not look like a tar archive
+tar: Exiting with failure status due to previous errors
+[2]
+$ tar tf /tmp/j
+tar: This does not look like a tar archive
+tar: Exiting with failure status due to previous errors
+[2]
+$ tar xzf /tmp/j
+
+gzip: stdin: not in gzip format
+tar: Child returned status 1
+tar: Error is not recoverable: exiting now
+[2]
+$ : > /tmp/j0; tar tf /tmp/j0
+tar: This does not look like a tar archive
+tar: Exiting with failure status due to previous errors
+[2]
+$ tar cJf /tmp/x.txz d
+/bin/sh: 1: xz: not found
+tar: Child returned status 127
+tar: Error is not recoverable: exiting now
+[2]
+$ tar caf /tmp/x.tgz d; head -c 2 /tmp/x.tgz | od -An -tx1
+ 1f 8b
+[0]
+$ tar cf /nope/x.tar d
+tar: /nope/x.tar: Cannot open: No such file or directory
+tar: Error is not recoverable: exiting now
+[2]
+$ tar cq d
+tar: invalid option -- 'q'
+Try 'tar --help' or 'tar --usage' for more information.
+[64]
+$ tar --bogus
+tar: unrecognized option '--bogus'
+Try 'tar --help' or 'tar --usage' for more information.
+[64]
+$ mkdir /tmp/s; tar xf /tmp/a.tar -C /tmp/s --strip-components=1; ls /tmp/s
+e
+f
+hostname
+l
+[0]
+$ mkdir /tmp/v; tar xvf /tmp/b.tar -C /tmp/v d/f nope
+d/f
+tar: nope: Not found in archive
+tar: Exiting with failure status due to previous errors
+[2]
+$ tar tvf /tmp/b.tar
+drwxr-xr-x root/root         0 2027-01-02 01:56 d/
+lrwxrwxrwx root/root         0 2027-01-02 01:56 d/l -> f
+drwxr-x--- root/root         0 2027-01-02 01:56 d/e/
+-rw-r--r-- root/root         3 2027-01-02 01:56 d/f
+hrw-r--r-- root/root         0 2027-01-02 01:56 w/d/f link to d/f
+[0]
+$ tar cf /tmp/k.tar /tmp/k.tar
+tar: Removing leading `/' from member names
+tar: /tmp/k.tar: archive cannot contain itself; not dumped
+[0]
+$ tar tf /tmp/b.tar -v
+drwxr-xr-x root/root         0 2027-01-02 01:56 d/
+lrwxrwxrwx root/root         0 2027-01-02 01:56 d/l -> f
+drwxr-x--- root/root         0 2027-01-02 01:56 d/e/
+-rw-r--r-- root/root         3 2027-01-02 01:56 d/f
+hrw-r--r-- root/root         0 2027-01-02 01:56 w/d/f link to d/f
+[0]
+$ tar --version
+tar (GNU tar) 1.35
+Copyright (C) 2023 Free Software Foundation, Inc.
+License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>.
+This is free software: you are free to change and redistribute it.
+There is NO WARRANTY, to the extent permitted by law.
+
+Written by John Gilmore and Jay Fenlason.
+[0]
+$ tar xf
+tar: Old option 'f' requires an argument.
+Try 'tar --help' or 'tar --usage' for more information.
+[2]
+$ tar -xf
+tar: option requires an argument -- 'f'
+Try 'tar --help' or 'tar --usage' for more information.
+[64]
+$ echo new > /tmp/o; touch -d '2020-01-02 03:04:05' /tmp/o; chown 1234:4321 /tmp/o; chmod 4711 /tmp/o; cd /tmp; tar cf o.tar o; rm o; tar tvf o.tar
+-rws--x--x 1234/4321         4 2020-01-02 03:04 o
+[0]
+$ tar xpf o.tar; tar cf p.tar o; tar tvf p.tar
+-rws--x--x 1234/4321         4 2020-01-02 03:04 o
+[0]
+$ cd /w; tar cf - d | (mkdir /tmp/z; cd /tmp/z; tar xf -; find . | sort)
+.
+./d
+./d/e
+./d/f
+./d/l
+[0]

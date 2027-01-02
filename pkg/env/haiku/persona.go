@@ -136,7 +136,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	x86Stub[18] = 62 // EM_X86_64
 	tools := []string{
 		"bash", "sh", "true", "false", "echo", "test", "[",
-		"sleep", "nohup", "setsid", "nice", "timeout", "screen", "tmux",
+		"sleep", "nohup", "setsid", "nice", "timeout", "printf", "screen", "tmux",
 		"pwd", "env", "which", "basename", "dirname",
 		"readlink", "seq", "xargs", "renice", "strip", "cat", "more", "less",
 		"rm", "mkdir", "rmdir", "cp", "mv", "touch", "chmod", "chown", "ln",

@@ -110,6 +110,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	debListeners := append([]posixcmd.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 446},
 	}, linuxcmd.PortListeners(e.webSockets(nil))...)
+	debListeners = append(debListeners, e.k3s.Listeners()...)
 	reg(posixcmd.NewLsofCommand(debListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(posixcmd.NewFuserCommand(debListeners), "/usr/bin/fuser", "/bin/fuser")
 	reg(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
@@ -184,6 +185,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdSSH, "/usr/bin/ssh")
 	reg(e.cmdRemoteStub, "/usr/bin/telnet", "/usr/bin/nc", "/usr/bin/nc.openbsd", "/usr/bin/nc.traditional")
 
+	e.k3s.Wrap(cmds)
 	return cmds
 }
 

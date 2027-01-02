@@ -154,7 +154,7 @@ func status(c *container, now time.Time) string {
 // summary returns a container as GET /containers/json lists it.
 func (a *App) summary(c *container) containerSummary {
 	s := containerSummary{
-		Labels: map[string]string{}, ID: c.id, Image: c.image, ImageID: a.imageID(normalizeRef(c.image)),
+		Labels: map[string]string{}, ID: c.id, Image: c.image, ImageID: a.imageID(NormalizeRef(c.image)),
 		Command: strings.Join(c.argv, " "), State: c.state, Status: status(c, time.Now()),
 		Names: []string{"/" + c.name}, Ports: []portSummary{}, Mounts: mounts(c), Created: c.created.Unix(),
 	}
@@ -199,7 +199,7 @@ func (a *App) inspectJSON(c *container) map[string]any {
 			"Status": c.state, "Running": c.state == stateRunning, "Paused": false, "Restarting": false, "OOMKilled": false,
 			"Dead": false, "Pid": pid, "ExitCode": c.run.exitCode, "Error": "", "StartedAt": started, "FinishedAt": finished,
 		},
-		"Image": a.imageID(normalizeRef(c.image)), "ResolvConfPath": dir + sep + "resolv.conf", "HostnamePath": dir + sep + "hostname",
+		"Image": a.imageID(NormalizeRef(c.image)), "ResolvConfPath": dir + sep + "resolv.conf", "HostnamePath": dir + sep + "hostname",
 		"HostsPath": dir + sep + "hosts", "LogPath": dir + sep + c.id + "-json.log", "Name": "/" + c.name, "RestartCount": 0,
 		"Driver": a.storageDriver(), "Platform": a.osType(), "MountLabel": "", "ProcessLabel": "", "AppArmorProfile": appArmor,
 		"ExecIDs": nil,

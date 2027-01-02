@@ -1283,3 +1283,7 @@ func cmdLn(_ context.Context, p *shell.Proc) int {
 	}
 	return 0
 }
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

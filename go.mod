@@ -8,6 +8,7 @@ require (
 	github.com/klauspost/compress v1.20.5
 	github.com/pkg/sftp v1.13.13
 	github.com/ulikunitz/xz v0.5.18
+	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.59.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/term v0.48.0

@@ -47,6 +47,7 @@ Each persona runs only services it plausibly would. Injected commands land in th
 | SSH / Telnet | per-OS banner | weak passwords, scp/sftp drops |
 | PostgreSQL | 8.4 to 18.7, per persona | `COPY ... FROM PROGRAM`, lo_export, UDFs (PGMiner) |
 | Docker Engine API (2375) | 24.0.9 to 28.3.3 | unauthenticated container create/exec |
+| Kubernetes API (6443), kubelet (10250) | k3s 1.34 | anonymous cluster-admin, pod deploy/exec, privileged host escapes; on Wolfi, a pod of an EKS cluster with a cluster-admin token, reachable only from inside |
 | Metabase | 0.58.23 | CVE-2026-72898 reset-password SQL injection; legacy GeoJSON API |
 | IIS / ASP.NET (Windows 11 / Server) | 10.0 / .NET 4.0 | CVE-2026-142748 (NemesIIS) |
 | Apache / PHP (Windows XP) | 2.2.25 / PHP 5.3.28 | CVE-2012-1823 (PHP-CGI), PHP webshells |

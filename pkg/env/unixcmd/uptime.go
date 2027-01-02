@@ -126,7 +126,11 @@ func uptimeLineWithLoad(h *Host, users int, l [3]float64) string {
 		} else {
 			fmt.Fprintf(&b, "%d min, ", mins)
 		}
-		fmt.Fprintf(&b, "%2d %s,  load average: %.2f, %.2f, %.2f", users, plural(users, "user", "users"), l[0], l[1], l[2])
+		noun := plural(users, "user", "users")
+		if users == 0 && h.NoUser != "" {
+			noun = h.NoUser
+		}
+		fmt.Fprintf(&b, "%2d %s,  load average: %.2f, %.2f, %.2f", users, noun, l[0], l[1], l[2])
 	case BSD, BSD43, Darwin:
 		// w.c pr_header, which each BSD prints a little differently.
 		switch h.Style {

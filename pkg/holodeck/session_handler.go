@@ -392,6 +392,7 @@ func (h *Holodeck) handlePersona(
 			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", cmd, output, exitCode)
 		h.flushTransfers(ctx, sess, transfers.Drain())
+		h.harvestInputTCP(ctx, sess, fsys, cmd, 0, transfers.AttemptedTCP())
 		h.harvestInputURLs(ctx, sess, cmd, cmd, 0)
 	}
 
@@ -426,11 +427,12 @@ func (h *Holodeck) handlePersona(
 				len(outStr), len(errStr), sess.LoginCommand, previewText(outStr, maxLogOutput), previewText(errStr, maxLogOutput))
 			h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, combinedBuf.String(), status)
 			h.flushTransfers(ctx, sess, transfers.Drain())
+			h.harvestInputTCP(ctx, sess, fsys, sess.LoginCommand, 0, transfers.AttemptedTCP())
 			h.harvestInputURLs(ctx, sess, sess.LoginCommand, sess.LoginCommand, 0)
 		} else {
 			curEnv.LoginDelay(ctx, true)
 			_, _, hasPTY := session.Pty()
-			motd := renderLoginBanner(curEnv, fsys, home, hasPTY, sess.RemoteIP)
+			motd := renderLoginBanner(curEnv, fsys, home, hasPTY, false, sess.RemoteIP)
 			if motd != "" {
 				writeLoginBanner(session, motd, hasPTY)
 			}
@@ -506,6 +508,11 @@ func (h *Holodeck) handlePersona(
 		combinedBuf := &cappedBuffer{max: maxExecCapture}
 		sh.Stdout = io.MultiWriter(session, outBuf, combinedBuf)
 		sh.Stderr = io.MultiWriter(session.Stderr(), errBuf, combinedBuf)
+		if _, _, hasPTY := session.Pty(); hasPTY { // ssh -tt
+			sh.Stdin = &shell.TerminalReader{Reader: sh.Stdin}
+			sh.Stdout = &shell.TerminalWriter{Writer: sh.Stdout}
+			sh.Stderr = &shell.TerminalWriter{Writer: sh.Stderr}
+		}
 		status = sh.RunCommand(ctx, sess.LoginCommand)
 		outStr := outBuf.String()
 		errStr := errBuf.String()
@@ -518,6 +525,7 @@ func (h *Holodeck) handlePersona(
 			sess.LoginCommand, previewText(outStr, maxLogOutput), previewText(errStr, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, combined, status)
 		h.flushTransfers(ctx, sess, transfers.Drain())
+		h.harvestInputTCP(ctx, sess, fsys, sess.LoginCommand, 0, transfers.AttemptedTCP())
 		h.harvestInputURLs(ctx, sess, sess.LoginCommand, sess.LoginCommand, 0)
 	} else {
 		curEnv.LoginDelay(ctx, true)
@@ -539,7 +547,7 @@ func (h *Holodeck) handlePersona(
 			}()
 		}
 		sh.SetLoginShell()
-		motd := renderLoginBanner(curEnv, fsys, home, hasPTY, sess.RemoteIP)
+		motd := renderLoginBanner(curEnv, fsys, home, hasPTY, false, sess.RemoteIP)
 		if motd != "" {
 			writeLoginBanner(session, motd, hasPTY)
 		}
@@ -684,7 +692,7 @@ func writeLoginBanner(w io.Writer, motd string, hasPTY bool) {
 	_, _ = io.WriteString(w, motd) //nolint:errcheck // best-effort motd
 }
 
-func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY bool, remoteIP string) string {
+func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY, telnet bool, remoteIP string) string {
 	if curEnv == nil || !hasPTY {
 		return ""
 	}
@@ -694,6 +702,14 @@ func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY boo
 		}
 	}
 	now := time.Now().UTC()
+	if prov, ok := curEnv.(env.SessionBannerProvider); ok && fsys != nil && fsys.User != "" {
+		l := &env.Login{FS: fsys, Now: now, Telnet: telnet}
+		l.Last, l.From = swapLastLogin(fsys, now, remoteIP)
+		if l.Last.IsZero() {
+			l.Last, l.From = dailyLogin(now, curEnv.Info().Hostname+":"+fsys.User), env.SubnetJumpIP(curEnv.Info().IPv4, "")
+		}
+		return prov.SessionBanner(l)
+	}
 	var banner string
 	if prov, ok := curEnv.(env.LoginBannerProvider); ok {
 		banner = prov.LoginBanner(now)
@@ -703,23 +719,13 @@ func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY boo
 	if fsys == nil || fsys.User == "" {
 		return banner
 	}
-	metaKey := "last_login:" + fsys.User
-	lastLoginMu.Lock()
-	prev, hasPrev := fsys.Meta(metaKey)
-	if remoteIP != "" {
-		fsys.SetMeta(metaKey, now.Format(time.RFC3339)+"|"+remoteIP)
-	}
-	lastLoginMu.Unlock()
+	last, from := swapLastLogin(fsys, now, remoteIP)
 	loc := time.UTC
 	if tz, ok := curEnv.(env.TimeZoneProvider); ok && tz.TimeZone() != nil {
 		loc = tz.TimeZone()
 	}
-	if hasPrev && banner != "" {
-		if prevTS, prevIP, ok := strings.Cut(prev, "|"); ok {
-			if t, err := time.Parse(time.RFC3339, prevTS); err == nil && prevIP != "" {
-				banner = replaceLastLoginLine(banner, t.In(loc), prevIP)
-			}
-		}
+	if !last.IsZero() {
+		banner = replaceLastLoginLine(banner, last.In(loc), from)
 	} else if banner != "" {
 		var recs []env.LoginRecord
 		if prior := curEnv.Info().PriorLogins; prior != nil {
@@ -733,6 +739,35 @@ func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY boo
 		}
 	}
 	return banner
+}
+
+// swapLastLogin records a login by fsys.User from remoteIP and returns the
+// one before it, or a zero time if this is the first.
+func swapLastLogin(fsys *vfs.FS, now time.Time, remoteIP string) (last time.Time, from string) {
+	key := "last_login:" + fsys.User
+	lastLoginMu.Lock()
+	defer lastLoginMu.Unlock()
+	prev, _ := fsys.Meta(key)
+	if remoteIP != "" {
+		fsys.SetMeta(key, now.Format(time.RFC3339)+"|"+remoteIP)
+	}
+	ts, from, _ := strings.Cut(prev, "|")
+	last, err := time.Parse(time.RFC3339, ts)
+	if err != nil || from == "" {
+		return time.Time{}, ""
+	}
+	return last, from
+}
+
+// dailyLogin returns when the administrator behind an account that logs in
+// once a day, at a time seed determines, last did so before now. Unlike an
+// offset from now, it does not move as visitors come and go.
+func dailyLogin(now time.Time, seed string) time.Time {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(seed)) // a hash accepts every write
+	const day = 24 * time.Hour
+	at := time.Duration(h.Sum32()%86400) * time.Second
+	return now.Add(-at).Truncate(day).Add(at)
 }
 
 // logAcceptedLogin adds the session's login to auth.log, for personas whose

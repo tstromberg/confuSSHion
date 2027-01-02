@@ -6,6 +6,7 @@
 package vfs
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
@@ -20,7 +21,9 @@ import (
 	"time"
 )
 
-// Limits on what one overlay may hold beyond the base tree.
+// Limits on what one overlay may hold beyond the base tree. Files with the
+// same content share it and count once towards MaxBytes, so a bot that drops
+// its payload under a new random name on every visit does not fill the disk.
 const (
 	MaxBytes = 64 << 20
 	MaxNodes = 1000
@@ -404,11 +407,16 @@ type FS struct {
 	// OnSampleWrite, when set, is called with the full contents after a regular
 	// file write. appended is true when the write added to existing content.
 	OnSampleWrite func(path string, data []byte, appended bool)
+	// OnPartialSample, when set, is called with a download that was cut short.
+	OnPartialSample func(path string, data []byte)
 	// OnTransfer, when set, is notified whenever a simulated tool completes a
 	// network or file transfer (nc, scp, sftp, wget, curl, bash /dev/tcp).
 	OnTransfer func(Transfer)
-	User       string
-	Group      string
+	// OnPackage, when set, receives the package URL of each artifact, such as
+	// a container image, that a simulated tool pulls.
+	OnPackage func(purl string)
+	User      string
+	Group     string
 	// ProcSelf, when set (typically by a shell running an external command),
 	// overrides Linux /proc/self and /proc/<PID> with the active process's own
 	// identity.
@@ -426,6 +434,9 @@ type FS struct {
 	// System marks writes the system image itself makes, such as account
 	// provisioning, which a read-only root does not stop.
 	System bool
+	// Interrupted is set once the connection carrying this view's transfers
+	// has failed, so the files it then saves hold only what had arrived.
+	Interrupted bool
 }
 
 // readOnly reports whether the resolved path rp is on a read-only
@@ -474,6 +485,13 @@ type Transfer struct {
 	Duration time.Duration
 }
 
+// OutboundDisabled is the Status of a Transfer that was never attempted.
+const OutboundDisabled = "outbound disabled"
+
+// TransferAbandoned is the Status of a Transfer that ended because whoever
+// asked for it interrupted it or hung up, or its command ran out of time.
+const TransferAbandoned = "abandoned"
+
 // RecordTransfer notifies the transfer hook, if one is attached to f.
 func (f *FS) RecordTransfer(t Transfer) {
 	if f == nil || f.OnTransfer == nil {
@@ -497,6 +515,30 @@ func (f *FS) CaptureSample(p, sourceURL string, data []byte) {
 	if hook != nil {
 		hook(path.Clean(p), data, false)
 	}
+}
+
+// CapturePartial is CaptureSample for a transfer that was cut short.
+func (f *FS) CapturePartial(p, sourceURL string, data []byte) {
+	if f == nil || f.OnPartialSample == nil {
+		f.CaptureSample(p, sourceURL, data)
+		return
+	}
+	if f.Over == nil || f.SkipSampleHooks || len(data) == 0 {
+		return
+	}
+	f.SetSourceURL(p, sourceURL)
+	f.OnPartialSample(path.Clean(p), data)
+}
+
+// WriteDownload writes data, received from sourceURL, to p. partial marks the
+// sample of one that was cut short.
+func (f *FS) WriteDownload(p, sourceURL string, data []byte, partial bool) error {
+	f.SetSourceURL(p, sourceURL)
+	view := *f
+	if partial && f.OnPartialSample != nil {
+		view.OnSampleWrite = func(p string, data []byte, _ bool) { f.OnPartialSample(p, data) }
+	}
+	return view.WriteFile(p, data, 0o644, false)
 }
 
 // SourceURL returns the recorded provenance URL for p, or "".
@@ -697,10 +739,15 @@ func (f *FS) ReadDir(p string) ([]string, error) {
 
 // WriteFile stores data at p, creating the file with mode if it does not
 // exist. If app is set, data is added to the end of any existing content.
-// Writes to devices are discarded. The filesystem keeps data, so the caller
-// must not modify it afterwards.
+// Writes to devices are discarded, except that /dev/full has no room. The filesystem keeps data, so the caller
+// must not modify it afterwards. Data of up to MaxBytes refused with
+// ErrNoSpace still goes to the sample hooks, so a full disk does not lose a
+// payload.
 func (f *FS) WriteFile(p string, data []byte, mode fs.FileMode, app bool) error {
 	ev, err := f.write(p, data, mode, app)
+	if errors.Is(err, ErrNoSpace) && len(data) <= MaxBytes && p != fullDevice {
+		f.CaptureSample(p, f.SourceURL(p), data)
+	}
 	if err == nil && ev.node != nil {
 		f.Over.notify([]changeEvent{ev})
 		hook := f.Over.onWrite
@@ -713,6 +760,9 @@ func (f *FS) WriteFile(p string, data []byte, mode fs.FileMode, app bool) error 
 	}
 	return err
 }
+
+// fullDevice is the device that is always full.
+const fullDevice = "/dev/full"
 
 // write stores a file for WriteFile, returning the change event if a regular
 // file was updated.
@@ -740,6 +790,8 @@ func (f *FS) write(p string, data []byte, mode fs.FileMode, app bool) (changeEve
 		return changeEvent{}, ErrReadOnly // a device on it may still be written
 	case !f.can(n, 2):
 		return changeEvent{}, ErrPerm
+	case rp == fullDevice && len(data) > 0:
+		return changeEvent{}, ErrNoSpace
 	case !n.Mode.IsRegular():
 		return changeEvent{}, nil
 	default:
@@ -1179,17 +1231,38 @@ func (f *FS) tree(p string) []string {
 // put stores n at p in the overlay, or reports ErrNoSpace and changes
 // nothing if that would exceed the overlay's limits. Changes to base paths
 // do not count as new nodes, since the base bounds how many there can be.
+// Content another file already holds is shared with it and counted once.
 func (f *FS) put(p string, n *Node) error {
+	if len(n.Data) > 0 {
+		for _, v := range f.Over.nodes {
+			if v != nil && bytes.Equal(v.Data, n.Data) {
+				n.Data = v.Data
+				break
+			}
+		}
+	}
 	old, had := f.Over.nodes[p]
 	f.Over.nodes[p] = n
 
+	// content identifies shared file content by where it is in memory.
+	type content struct {
+		start *byte
+		size  int
+	}
+	counted := make(map[content]bool)
 	var size int64
 	var count int
 	for k, v := range f.Over.nodes {
 		if v == nil {
 			continue
 		}
-		size += int64(len(v.Data)) + int64(len(v.Target))
+		size += int64(len(v.Target))
+		if len(v.Data) > 0 {
+			if c := (content{&v.Data[0], len(v.Data)}); !counted[c] {
+				counted[c] = true
+				size += int64(len(v.Data))
+			}
+		}
 		if f.Base.nodes[k] == nil {
 			count++
 		}

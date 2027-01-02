@@ -76,6 +76,9 @@ func runSubShell(ctx context.Context, proc *Proc, dialect Dialect, banner string
 			}
 			return `\s-\v\$ `
 		}
+		if dialect == DialectBusyBox && proc.Sh.Dialect == dialect && proc.Sh.promptFn != nil {
+			return proc.Sh.promptFn(cur) // the same build, so the same prompt
+		}
 		if cur.FS.Superuser() {
 			return "# "
 		}

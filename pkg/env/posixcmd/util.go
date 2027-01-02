@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
 	"net/netip"
@@ -1025,65 +1024,6 @@ func cmdSeq(_ context.Context, proc *shell.Proc) int {
 		proc.Printf("\n")
 	}
 	return 0
-}
-
-// cmdXargs implements Solaris 11.2 /usr/bin/xargs (including bare `xargs` used
-// to collapse/trim whitespace from stdin).
-func cmdXargs(ctx context.Context, proc *shell.Proc) int {
-	nulDelim := false
-	noRunEmpty := false
-	var cmdArgs []string
-	for i := 1; i < len(proc.Args); i++ {
-		arg := proc.Args[i]
-		if len(cmdArgs) > 0 {
-			cmdArgs = append(cmdArgs, arg)
-			continue
-		}
-		switch {
-		case arg == "-0":
-			nulDelim = true
-		case arg == "-r":
-			noRunEmpty = true
-		case (arg == "-n" || arg == "-P" || arg == "-L" || arg == "-I") && i+1 < len(proc.Args):
-			i++
-		case strings.HasPrefix(arg, "-"):
-		default:
-			cmdArgs = append(cmdArgs, arg)
-		}
-	}
-	raw, err := io.ReadAll(io.LimitReader(proc.Stdin, 1<<20))
-	if err != nil {
-		return 1
-	}
-	var items []string
-	if nulDelim {
-		for part := range bytes.SplitSeq(raw, []byte{0}) {
-			if len(part) > 0 {
-				items = append(items, string(part))
-			}
-		}
-	} else {
-		items = strings.Fields(string(raw))
-	}
-	if len(items) == 0 && noRunEmpty {
-		return 0
-	}
-	if len(cmdArgs) == 0 {
-		proc.Printf("%s\n", strings.Join(items, " "))
-		return 0
-	}
-	cmdArgs = append(cmdArgs, items...)
-	quoted := make([]string, len(cmdArgs))
-	for i, a := range cmdArgs {
-		quoted[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
-	}
-	sub := shell.New(proc.Sh.FS, proc.PID, proc.Sh.Dir, proc.Env)
-	sub.Cmds = proc.Sh.Cmds
-	sub.Unknown = proc.Sh.Unknown
-	sub.Stdin = strings.NewReader("")
-	sub.Stdout = proc.Stdout
-	sub.Stderr = proc.Stderr
-	return sub.RunCommand(ctx, strings.Join(quoted, " "))
 }
 
 // cmdRenice implements Solaris 11.2 /usr/bin/renice.

@@ -1,3 +1,4 @@
+// Package posixcmd implements the commands that Unix personas share.
 package posixcmd
 
 import (
@@ -13,7 +14,7 @@ import (
 // by short command name so VFS-backed personas can register them at their own
 // paths without duplicating code.
 func PortableCommands() map[string]shell.Command {
-	return map[string]shell.Command{
+	m := map[string]shell.Command{
 		"true":       func(context.Context, *shell.Proc) int { return 0 },
 		"false":      func(context.Context, *shell.Proc) int { return 1 },
 		"echo":       shell.Echo,
@@ -22,16 +23,8 @@ func PortableCommands() map[string]shell.Command {
 		"test":       shell.Test,
 		"[":          shell.Test,
 		"sleep":      cmdSleep,
-		"nohup":      cmdNohup,
-		"setsid":     cmdSetsid,
-		"nice":       cmdNice,
-		"ionice":     cmdIonice,
-		"timeout":    cmdTimeout,
-		"screen":     cmdScreen,
-		"tmux":       cmdTmux,
 		"unzip":      cmdUnzip,
 		"pwd":        cmdPwd,
-		"env":        cmdEnv,
 		"printenv":   cmdPrintenv,
 		"which":      cmdWhich,
 		"basename":   cmdBasename,
@@ -49,7 +42,6 @@ func PortableCommands() map[string]shell.Command {
 		"users":      cmdUsers,
 		"hostid":     cmdHostid,
 		"seq":        cmdSeq,
-		"xargs":      cmdXargs,
 		"renice":     cmdRenice,
 		"strip":      cmdStrip,
 		"cat":        cmdCat,
@@ -107,6 +99,8 @@ func PortableCommands() map[string]shell.Command {
 		"apropos":    cmdMan,
 		"whatis":     cmdMan,
 	}
+	solarisWrapper.commands(m)
+	return m
 }
 
 // CmdSolarisTar implements Solaris tar(1).
@@ -152,8 +146,10 @@ func CopyPath(fsys *vfs.FS, src, dst string, recursive bool) error {
 // Personas shipping GNU grep >= 3.8 may additionally override egrep/fgrep
 // with CmdGNUEgrep and CmdGNUFgrep for the obsolescence warning.
 func ApplyGNUCoreutils(portable map[string]shell.Command) {
+	gnuWrapper.commands(portable)
 	portable["chmod"] = CmdGNUChmod
 	portable["cp"] = CmdGNUCp
+	portable["date"] = cmdGNUDate
 	portable["mv"] = CmdGNUMv
 	portable["rm"] = CmdGNURm
 	portable["rmdir"] = CmdGNURmdir
@@ -167,6 +163,7 @@ func ApplyGNUCoreutils(portable map[string]shell.Command) {
 // portable with BSD equivalents for FreeBSD, OpenBSD, NetBSD, DragonFly BSD,
 // macOS, Rhapsody, NeXTSTEP, and ULTRIX personas.
 func ApplyBSDCoreutils(portable map[string]shell.Command) {
+	bsdWrapper.commands(portable)
 	portable["chmod"] = CmdBSDChmod
 	portable["cp"] = CmdBSDCp
 	portable["mv"] = CmdBSDMv
@@ -180,7 +177,9 @@ func ApplyBSDCoreutils(portable map[string]shell.Command) {
 // ApplyBusyBoxCoreutils replaces Solaris-flavored file and text commands in
 // portable with BusyBox equivalents.
 func ApplyBusyBoxCoreutils(portable map[string]shell.Command) {
+	busyBoxWrapper.commands(portable)
 	portable["cat"] = CmdBusyBoxCat
+	portable["base64"] = CmdBusyBoxBase64
 	portable["chmod"] = CmdBusyBoxChmod
 	portable["cp"] = CmdBusyBoxCp
 	portable["mv"] = CmdBusyBoxMv

@@ -224,16 +224,22 @@ func (w *vfsWriterAt) WriteAt(p []byte, off int64) (int, error) {
 	end := off + int64(len(p))
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if int(end) > len(w.buf) {
-		grown := make([]byte, int(end))
-		copy(grown, w.buf)
-		w.buf = grown
+	if grow := int(end) - len(w.buf); grow > 0 {
+		// append reserves room to spare, so that a large upload arriving in
+		// small blocks is not copied again for each of them.
+		w.buf = append(w.buf, make([]byte, grow)...)
 	}
 	copy(w.buf[off:], p)
 	if w.rxBytes != nil {
 		w.rxBytes.Add(int64(len(p)))
 	}
 	return len(p), nil
+}
+
+// TransferError is called before Close when the connection is lost with the
+// file still open.
+func (w *vfsWriterAt) TransferError(error) {
+	w.fsys.Interrupted = true
 }
 
 func (w *vfsWriterAt) Close() error {

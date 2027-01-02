@@ -97,7 +97,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		LibcPath:      "/usr/lib/riscv64-linux-gnu/libc.so.6",
 		Bits:          64,
 		DmesgRestrict: "1",
-		IPForward:     "0",
+		IPForward:     "1",
 		Interfaces: []linuxfs.NetInterface{
 			{
 				Name: "end0", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: "255.255.255.0",
@@ -527,7 +527,7 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 
 	usrBinTools := []string{
 		"bash", "sh", "dash", "true", "false", "echo", "test", "[",
-		"sleep", "nohup", "setsid", "nice", "ionice", "timeout", "screen", "tmux",
+		"sleep", "nohup", "setsid", "nice", "ionice", "timeout", "printf", "stdbuf", "screen", "tmux",
 		"pwd", "env", "which", "basename", "dirname",
 		"readlink", "seq", "xargs", "renice", "strip", "cat", "more", "less",
 		"rm", "mkdir", "rmdir", "cp", "mv", "touch", "chmod", "chown", "ln",

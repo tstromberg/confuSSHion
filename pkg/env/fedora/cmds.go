@@ -114,6 +114,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 912},
 		{Command: "systemd", User: "root", Proto: "TCP", Addr: "*:9090", Port: 9090, PID: 1},
 	}, posixcmd.WebPortListeners(e.webDaemons())...)
+	fedoraListeners = append(fedoraListeners, e.k3s.Listeners()...)
 	reg(posixcmd.NewLsofCommand(fedoraListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(posixcmd.NewFuserCommand(fedoraListeners), "/usr/bin/fuser", "/usr/sbin/fuser")
 	reg(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
@@ -193,6 +194,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.mt.HttpdCommand(), e.mt.Httpd, "/usr/sbin/httpd")
 	e.pgCommands(reg)
 	reg(unixcmd.Outbound(e.OnOutbound), "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
+	e.k3s.Wrap(cmds)
 	return cmds
 }
 

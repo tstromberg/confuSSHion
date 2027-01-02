@@ -17,6 +17,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/k3s"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/redis"
@@ -76,6 +77,7 @@ type Env struct {
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
 	docker     *dockerapi.App
+	k3s        *k3s.Node
 	redis      *redis.Instance
 	Config     Config
 	MOTD       string
@@ -183,6 +185,9 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e.addDocker(nodes)
 	e.addRedis(nodes)
 	e.Users = parseUsers(nodes)
+	if err := e.addKubernetes(nodes); err != nil {
+		return nil, fmt.Errorf("debianamd64: %w", err)
+	}
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
 		return nil, fmt.Errorf("debianamd64: build base vfs: %w", err)

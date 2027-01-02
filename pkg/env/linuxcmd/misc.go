@@ -1,9 +1,6 @@
 package linuxcmd
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
 	"context"
 	"errors"
 	"io"
@@ -36,7 +33,7 @@ func CmdSystemdDetectVirt(_ context.Context, p *shell.Proc) int {
 	return 1
 }
 
-// cmdChroot implements GNU chroot(8). The persona has one filesystem, so
+// CmdChroot implements GNU chroot(8). The persona has one filesystem, so
 // the command runs in it as is: chrooting into the host's root through a
 // container's bind mount, the common escape, lands where it would.
 // CmdChroot handles GNU chroot(8).
@@ -69,15 +66,18 @@ func CmdChroot(ctx context.Context, p *shell.Proc) int {
 		return 0 // an interactive shell, with no input to read
 	default:
 	}
-	quoted := make([]string, len(args)-1)
-	for i, a := range args[1:] {
-		quoted[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	c := p.Child(p.Env)
+	c.Dir = "/"
+	switch err := c.CanRun(args[1]); {
+	case errors.Is(err, vfs.ErrPerm):
+		p.Errorf("chroot: failed to run command '%s': Permission denied", args[1])
+		return 126
+	case err != nil:
+		p.Errorf("chroot: failed to run command '%s': No such file or directory", args[1])
+		return 127
+	default:
+		return c.Exec(ctx, args[1], args[1:])
 	}
-	sub := shell.New(p.Sh.FS, p.PID, "/", p.Env)
-	sub.Cmds, sub.Unknown, sub.OnUnsupported = p.Sh.Cmds, p.Sh.Unknown, p.Sh.OnUnsupported
-	sub.Bash = p.Sh.Bash
-	sub.Stdin, sub.Stdout, sub.Stderr = p.Stdin, p.Stdout, p.Stderr
-	return sub.RunCommand(ctx, strings.Join(quoted, " "))
 }
 
 // CmdChattr handles chattr(1).
@@ -191,160 +191,6 @@ func CmdChpasswd(_ context.Context, proc *shell.Proc) int {
 		}
 	}
 	return 0
-}
-
-// CmdGNUTar handles GNU tar(1).
-func CmdGNUTar(_ context.Context, proc *shell.Proc) int {
-	extract, list, useGzip, verbose := false, false, false, false
-	archive, chdir := "", ""
-	for i := 1; i < len(proc.Args); i++ {
-		arg := proc.Args[i]
-		switch {
-		case arg == "-C" && i+1 < len(proc.Args):
-			i++
-			chdir = proc.Args[i]
-		case arg == "-f" && i+1 < len(proc.Args):
-			i++
-			archive = proc.Args[i]
-		case strings.HasPrefix(arg, "--file="):
-			archive = strings.TrimPrefix(arg, "--file=")
-		case arg == "--extract" || arg == "--get":
-			extract = true
-		case arg == "--list":
-			list = true
-		case arg == "--verbose":
-			verbose = true
-		case arg == "--gzip" || arg == "--gunzip":
-			useGzip = true
-		case strings.HasPrefix(arg, "--"):
-		case strings.HasPrefix(arg, "-") || i == 1:
-			flags := strings.TrimPrefix(arg, "-")
-		flagLoop:
-			for j := range len(flags) {
-				switch flags[j] {
-				case 'x':
-					extract = true
-				case 't':
-					list = true
-				case 'v':
-					verbose = true
-				case 'z':
-					useGzip = true
-				case 'f':
-					if j+1 < len(flags) {
-						archive = flags[j+1:]
-						break flagLoop
-					} else if i+1 < len(proc.Args) {
-						i++
-						archive = proc.Args[i]
-					}
-				default:
-				}
-			}
-		default:
-		}
-	}
-	if !extract && !list {
-		proc.Errorf("tar: You must specify one of the '-Acdtrux' options")
-		return 2
-	}
-	var raw []byte
-	var err error
-	if archive == "" || archive == "-" {
-		raw, err = io.ReadAll(io.LimitReader(proc.Stdin, vfs.MaxBytes))
-	} else {
-		raw, err = proc.Sh.FS.ReadFile(proc.Abs(archive))
-	}
-	if err != nil {
-		proc.Errorf("tar: %s: Cannot open: No such file or directory", archive)
-		return 2
-	}
-	var reader io.Reader = bytes.NewReader(raw)
-	if useGzip || bytes.HasPrefix(raw, []byte("\x1f\x8b")) {
-		gz, gzErr := gzip.NewReader(reader)
-		if gzErr != nil {
-			proc.Errorf("tar: %v", gzErr)
-			return 2
-		}
-		defer gz.Close() //nolint:errcheck // read-only gzip stream
-		reader = io.LimitReader(gz, vfs.MaxBytes)
-	}
-	baseDir := proc.Sh.Dir
-	if chdir != "" {
-		baseDir = proc.Abs(chdir)
-	}
-	return extractTarStream(proc, tar.NewReader(reader), baseDir, extract, verbose)
-}
-
-func extractTarStream(p *shell.Proc, tr *tar.Reader, baseDir string, extract, verbose bool) int {
-	const maxEntries = 2048
-	entries := 0
-	var totalBytes int64
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			return 0
-		}
-		if err != nil {
-			p.Errorf("tar: Error is not recoverable: exiting now")
-			return 2
-		}
-		entries++
-		if entries > maxEntries {
-			p.Errorf("tar: archive exceeds entry limit")
-			return 2
-		}
-		if !extract {
-			p.Printf("%s\n", hdr.Name)
-			continue
-		}
-		if verbose {
-			p.Printf("%s\n", hdr.Name)
-		}
-		rel := strings.TrimPrefix(path.Clean("/"+hdr.Name), "/")
-		if rel == "" {
-			continue
-		}
-		dst := path.Join(baseDir, rel)
-		switch hdr.Typeflag {
-		case tar.TypeDir:
-			_ = mkdirParents(p.Sh.FS, dst, fs.FileMode(hdr.Mode&0o777)) //nolint:errcheck // best-effort dir create
-		case tar.TypeSymlink:
-			_ = mkdirParents(p.Sh.FS, path.Dir(dst), 0o755) //nolint:errcheck // ensure parent dir
-			_ = p.Sh.FS.Symlink(hdr.Linkname, dst)          //nolint:errcheck // best-effort symlink
-		case tar.TypeLink:
-			linkRel := strings.TrimPrefix(path.Clean("/"+hdr.Linkname), "/")
-			linkSrc := path.Join(baseDir, linkRel)
-			if linkRel != "" && linkSrc != dst {
-				if data, rErr := p.Sh.FS.ReadFile(linkSrc); rErr == nil {
-					_ = mkdirParents(p.Sh.FS, path.Dir(dst), 0o755) //nolint:errcheck // ensure parent dir
-					_ = p.Sh.FS.WriteFile(dst, data, 0o755, false)  //nolint:errcheck // best-effort hardlink copy
-				}
-			}
-		case tar.TypeReg:
-			rem := int64(vfs.MaxBytes) - totalBytes
-			if rem <= 0 {
-				p.Errorf("tar: %s: No space left on device", hdr.Name)
-				return 2
-			}
-			_ = mkdirParents(p.Sh.FS, path.Dir(dst), 0o755) //nolint:errcheck // ensure parent dir
-			data, readErr := io.ReadAll(io.LimitReader(tr, rem+1))
-			if readErr != nil || int64(len(data)) > rem {
-				p.Errorf("tar: %s: No space left on device", hdr.Name)
-				return 2
-			}
-			totalBytes += int64(len(data))
-			mode := fs.FileMode(hdr.Mode & 0o777)
-			if mode == 0 {
-				mode = 0o644
-			}
-			if err := p.Sh.FS.WriteFile(dst, data, mode, false); err != nil {
-				p.Errorf("tar: %s: %v", hdr.Name, err)
-				return 2
-			}
-		default:
-		}
-	}
 }
 
 func mkdirParents(fsys *vfs.FS, abs string, mode fs.FileMode) error {

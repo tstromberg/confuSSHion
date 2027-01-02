@@ -281,13 +281,13 @@ func (b *localBackend) Run(stmt, cmd string) (stdout string, code int) {
 
 func (b *localBackend) RunStdin(_, cmd, stdin string) (stdout string, code int) {
 	var out capped
-	sh := shell.New(b.fs, b.p.PID+2, webapp.VFSPath(b.dir), map[string]string{
-		"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": webapp.VFSPath(b.dir), "USER": b.fs.User, "LOGNAME": b.fs.User,
+	dir := webapp.VFSPath(b.dir)
+	sh := b.p.As(shell.Identity{User: b.fs.User, Group: b.fs.Group, Dir: dir, Env: map[string]string{
+		"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": dir, "USER": b.fs.User, "LOGNAME": b.fs.User,
 		"SHELL": "/bin/sh", "PGDATA": b.dir,
-	})
-	sh.Cmds, sh.Unknown = b.p.Sh.Cmds, b.p.Sh.Unknown
-	sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(stdin), &out, io.Discard
-	code = sh.RunCommand(b.ctx, cmd)
+	}})
+	sh.TTY, sh.Stdin, sh.Stdout, sh.Stderr = nil, strings.NewReader(stdin), &out, io.Discard
+	code = sh.Exec(b.ctx, "/bin/sh", []string{"sh", "-c", cmd})
 	return out.String(), code
 }
 
@@ -434,10 +434,9 @@ func (r *psqlRun) meta(cmd string) bool {
 		}
 		r.p.Printf("You are now connected to database \"%s\" as user \"%s\".\n", r.s.database, r.s.user)
 	case `\!`:
-		sh := shell.New(r.p.Sh.FS, r.p.PID+2, r.p.Sh.Dir, r.p.Env)
-		sh.Cmds, sh.Unknown = r.p.Sh.Cmds, r.p.Sh.Unknown
-		sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(""), r.p.Stdout, r.p.Stderr
-		sh.RunCommand(r.s.ctx, arg)
+		sh := r.p.Child(r.p.Env)
+		sh.TTY, sh.Stdin = nil, strings.NewReader("")
+		sh.Exec(r.s.ctx, "/bin/sh", []string{"sh", "-c", arg})
 	default:
 		r.p.Errorf("invalid command %s\nTry \\? for help.", name)
 	}

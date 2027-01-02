@@ -219,22 +219,28 @@ func (s *session) interactiveLoop(ctx context.Context) string {
 	return s.status
 }
 
-func (s *session) runStream(ctx context.Context, r io.Reader, sio stdio) string {
+// runSource runs the commands read from r, the file or standard input called
+// name, one line at a time. As in a real script, a syntax error or a program
+// that cannot be run ends it, but only once the commands before have run.
+func (s *session) runSource(ctx context.Context, r io.Reader, name string, sio stdio) (status string, err error) {
 	reader := env.NewLineReader(r)
-	for !s.exited && ctx.Err() == nil {
-		text, err := readCommand(reader)
-		if strings.TrimSpace(text) == "" {
-			if err != nil {
-				break
-			}
-			continue
-		}
-		s.status = s.runText(ctx, text, "stdin", stdio{in: strings.NewReader(""), out: sio.out, err: sio.err})
+	for line := 1; !s.exited && ctx.Err() == nil; {
+		text, readErr := readCommand(reader)
+		p := newParser(text)
+		body, err := p.parse()
 		if err != nil {
-			break
+			msg, n := p.diagnose()
+			return "parse error", fail(sio, "parse error", fmt.Sprintf("sh: %s:%d: %s", name, line+n-1, msg))
 		}
+		if status, err = s.runBody(ctx, body, sio); err != nil {
+			return status, err
+		}
+		if readErr != nil {
+			return status, nil //nolint:nilerr // the end of the commands
+		}
+		line += 1 + strings.Count(text, "\n")
 	}
-	return s.status
+	return status, nil
 }
 
 // readCommand reads a line, and the lines continuing it while its braces,
@@ -266,14 +272,18 @@ func exitCode(status string) int {
 // sh -c, "stdin" for a terminal), reporting a parse error as sh does.
 func (s *session) runText(ctx context.Context, text, src string, sio stdio) string {
 	s.steps = 0
-	body, err := parse(text)
-	if err != nil {
-		msg := "syntax error"
-		if errors.Is(err, errIncomplete) && strings.Count(text, "'")%2 == 1 {
-			msg = "unterminated string literal"
-		} else if pe := parseError(""); errors.As(err, &pe) {
-			msg = string(pe)
+	var body []*stmt
+	var msg string
+	if src == "internal" {
+		body, msg = parseArg(text)
+	} else {
+		p := newParser(text)
+		var err error
+		if body, err = p.parse(); err != nil {
+			msg, _ = p.diagnose()
 		}
+	}
+	if msg != "" {
 		wprintf(sio.err, "sh: %s: parse error: %s\n", src, msg)
 		s.status = "parse error"
 		return s.status
@@ -926,19 +936,11 @@ func (s *session) runFile(ctx context.Context, p string, args []string, sio stdi
 	if err != nil {
 		return "", fail(sio, "bad script path", "sh: cannot open "+p+": "+s.ioErr(p, err))
 	}
-	text := string(data)
-	if strings.HasPrefix(text, "#!") {
-		_, text, _ = strings.Cut(text, "\n")
-	}
-	body, err := parse(text)
-	if err != nil {
-		return "", fail(sio, "parse error", "sh: "+p+": parse error: syntax error")
-	}
 	if err := s.push(map[string][]string{"0": {p}, "*": args}); err != nil {
 		return "", err
 	}
 	defer s.pop()
-	return s.runBody(ctx, body, sio)
+	return s.runSource(ctx, bytes.NewReader(data), p, sio)
 }
 
 type builtinFunc func(ctx context.Context, s *session, args []string, sio stdio) (string, error)

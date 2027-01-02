@@ -66,6 +66,8 @@ func (e parseError) Error() string { return string(e) }
 
 type lexer struct {
 	src       string
+	err       string // the last lexical error
+	errPos    int    // where the lexer was then
 	pos       int
 	atEndWord bool
 	wasDollar bool
@@ -82,6 +84,12 @@ func (l *lexer) getc() int {
 }
 
 func (l *lexer) ungetc() { l.pos-- }
+
+// fail notes the lexical error msg, found at pos.
+func (l *lexer) fail(msg string, pos int) error {
+	l.err, l.errPos = msg, pos
+	return parseError(msg)
+}
 
 func isWordByte(c int, dollar bool) bool {
 	if c < 0 {
@@ -182,7 +190,7 @@ func (l *lexer) next() (token, error) {
 			switch l.getc() {
 			case '[':
 				if _, err := l.fdAssign(); err != nil {
-					return tok, parseError("syntax error in pipe redirection")
+					return tok, l.fail("syntax error in pipe redirection", l.pos)
 				}
 			case '|':
 				tok.kind = tOrOr
@@ -238,9 +246,11 @@ func (l *lexer) word(c int, dollar bool) string {
 // stand for one.
 func (l *lexer) quoted() (string, error) {
 	var b strings.Builder
+	start := l.pos
 	for {
 		c := l.getc()
 		if c < 0 {
+			_ = l.fail("unterminated string literal", start) //nolint:errcheck // an interactive shell may yet continue it
 			return "", errIncomplete
 		}
 		if c != '\'' {
@@ -278,7 +288,7 @@ func (l *lexer) redirect(c int) (token, error) {
 	}
 	fds, err := l.fdAssign()
 	if err != nil {
-		return tok, parseError("syntax error in redirection")
+		return tok, l.fail("syntax error in redirection", l.pos)
 	}
 	r.fd = fds[0]
 	if len(fds) > 1 {
@@ -376,7 +386,45 @@ type parser struct {
 
 // parse parses src as a block body: newlines separate commands.
 func parse(src string) ([]*stmt, error) {
-	p := &parser{lex: lexer{src: strings.ReplaceAll(src, string(globMark), "")}}
+	return newParser(src).parse()
+}
+
+func newParser(src string) *parser {
+	return &parser{lex: lexer{src: strings.ReplaceAll(src, string(globMark), "")}}
+}
+
+// diagnose returns what sh reports after parse has failed, and the line.
+// sh.y recovers from an error by reading tokens up to the end of the line,
+// and a lexical error it meets there replaces the first.
+func (p *parser) diagnose() (msg string, line int) {
+	if p.lex.err == "" {
+		_ = p.lex.fail("syntax error", p.lex.pos) //nolint:errcheck // noted in p.lex
+	}
+	for p.tok.kind != tNewline && p.tok.kind != tEnd {
+		_ = p.advance() //nolint:errcheck // noted in p.lex
+	}
+	return p.lex.err, 1 + strings.Count(p.lex.src[:min(p.lex.errPos, len(p.lex.src))], "\n")
+}
+
+// parseArg parses text, the argument of sh -c, which sh puts in braces; a
+// comment at its end hides the closing one. It returns what sh reports if
+// that fails.
+func parseArg(text string) (body []*stmt, msg string) {
+	p := newParser("{" + text + "}")
+	body, err := p.parse()
+	if err != nil {
+		msg, _ = p.diagnose()
+		return nil, msg
+	}
+	if len(body) == 1 && !body[0].bg && len(body[0].pipe) == 1 {
+		if c := body[0].pipe[0]; c.assign == nil && len(c.redirs) == 0 && len(c.words) == 1 && c.words[0].kind == wBlock {
+			return c.words[0].body, ""
+		}
+	}
+	return body, ""
+}
+
+func (p *parser) parse() ([]*stmt, error) {
 	if err := p.advance(); err != nil {
 		return nil, err
 	}

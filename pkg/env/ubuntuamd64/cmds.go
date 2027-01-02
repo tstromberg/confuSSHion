@@ -119,6 +119,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 812},
 		{Command: "docker-pr", User: "root", Proto: "TCP", Addr: "127.0.0.1:8000", Port: 8000, PID: dockerProxyPID},
 	}, linuxcmd.PortListeners(e.webSockets(nil))...)
+	ubuntuListeners = append(ubuntuListeners, e.k3s.Listeners()...)
 	reg(posixcmd.NewLsofCommand(ubuntuListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(posixcmd.NewFuserCommand(ubuntuListeners), "/usr/bin/fuser", "/bin/fuser")
 	reg(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
@@ -192,6 +193,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.mt.HttpdCommand(), e.mt.Httpd)
 	e.pgCommands(reg)
 	reg(unixcmd.Outbound(e.OnOutbound), "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc", "/usr/bin/nc.openbsd")
+	e.k3s.Wrap(cmds)
 	return cmds
 }
 

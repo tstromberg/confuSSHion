@@ -138,7 +138,7 @@ func (s *Shell) cshCommand(ctx context.Context, cmd string, f fds) bool {
 		return true
 	}
 	for _, w := range words[1:] {
-		if hasMeta(w) && !strings.ContainsAny(w, `'"$`) && len(s.glob(s.abs(w))) == 0 {
+		if w != "[" && hasMeta(w) && !strings.ContainsAny(w, `'"$`) && len(s.glob(s.abs(w))) == 0 {
 			printf(f.err, "%s: No match.\n", name)
 			s.Status = 1
 			return true
@@ -432,6 +432,8 @@ func cshBuiltin(name string) Command {
 		return cshWhich
 	case "limit":
 		return cshLimit
+	case "nice", "nohup":
+		return cshRun
 	case "alias":
 		return cshAlias
 	case "history":
@@ -451,6 +453,22 @@ func cshBuiltin(name string) Command {
 	default:
 		return nil
 	}
+}
+
+// cshRun implements nice and nohup, which run the rest of their arguments.
+func cshRun(ctx context.Context, p *Proc) int {
+	args := p.Args[1:]
+	if p.Args[0] == "nice" && len(args) > 0 && strings.ContainsRune("+-", rune(args[0][0])) {
+		if _, err := strconv.Atoi(args[0]); err != nil {
+			p.Errorf("nice: Badly formed number.")
+			return 1
+		}
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		return 0
+	}
+	return p.Sh.exec(ctx, args, p.Env, fds{in: p.Stdin, out: p.Stdout, err: p.Stderr})
 }
 
 func cshSetenv(_ context.Context, p *Proc) int {

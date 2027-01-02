@@ -124,7 +124,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"gzip", "gunzip", "grep", "egrep", "fgrep", "sed", "awk", "gawk", "head", "tail", "wc",
 		"sort", "uniq", "cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date",
 		"sleep", "true", "false", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum",
-		"crontab", "nohup", "setsid", "nice", "ionice", "timeout", "screen", "tmux", "unzip",
+		"crontab", "nohup", "setsid", "nice", "ionice", "timeout", "test", "[", "stdbuf", "screen", "tmux", "unzip",
 		"chattr", "lsattr", "chroot", "systemctl", "journalctl", "hostnamectl", "timedatectl",
 		"loginctl", "systemd-detect-virt", "pacman", "yay", "doas", "sudo", "su", "passwd",
 		"chpasswd", "useradd", "usermod", "userdel", "groupadd", "groupdel", "gpasswd",
@@ -230,6 +230,7 @@ func (*Env) populateDev(nodes map[string]*vfs.Node, mtime time.Time) {
 	}{
 		{"/dev/null", 0o666, 1, 3},
 		{"/dev/zero", 0o666, 1, 5},
+		{"/dev/full", 0o666, 1, 7},
 		{"/dev/random", 0o666, 1, 8},
 		{"/dev/urandom", 0o666, 1, 9},
 		{"/dev/tty", 0o666, 5, 0},

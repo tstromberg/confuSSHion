@@ -3,7 +3,9 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -69,6 +71,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
+	"github.com/tstromberg/confuSSHion/pkg/kubeapi"
 	"github.com/tstromberg/confuSSHion/pkg/llm"
 	"github.com/tstromberg/confuSSHion/pkg/mount"
 	"github.com/tstromberg/confuSSHion/pkg/personality"
@@ -231,7 +234,9 @@ func run() error {
 
 	// outbound makes the connections intruders' programs and Redis
 	// replication ask for, to public addresses only.
-	outbound := fetch.New(vfs.MaxBytes, 30*time.Second)
+	outbound := fetch.New(vfs.MaxBytes, time.Minute)
+	// Atomdrift fetches public artifacts, such as pulled images, itself.
+	onPackage := func(purl string) { uploader.EnqueuePURL(purl) }
 	deck := holodeck.New(holodeck.Config{
 		LLM:             llmClient,
 		Store:           st,
@@ -242,6 +247,7 @@ func run() error {
 		AuthRejectFirst: *authRejectFirstFlag,
 		AuthDelay:       true,
 		OnSample:        sampleHook(uploader),
+		OnPackage:       onPackage,
 		Net:             outbound,
 		OnSessionEnd:    sessionEndHook(shipper),
 		OnRequest:       requestHook(shipper),
@@ -257,6 +263,8 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("resolve host key path: %w", err)
 	}
+	certDir := filepath.Dir(baseKeyPath)
+	keyCluster(persona, certDir)
 	srv, err := buildSSHServerWithState(deck, sshState, personaHostKeyPath(baseKeyPath, activePersona, *rotateFlag > 0))
 	if err != nil {
 		return err
@@ -305,14 +313,17 @@ func run() error {
 		pool:        *personaPoolFlag,
 		rotatedAt:   rotatedAt,
 		interval:    *rotateFlag,
-		loader:      loadRotationPersona,
+		loader: func(ctx context.Context, dist string) (env.Persona, func() error, error) {
+			p, closeBase, err := loadRotationPersona(ctx, dist)
+			if err == nil {
+				keyCluster(p, certDir)
+			}
+			return p, closeBase, err
+		},
 	}
 	rotator.swapCloser(closeBase)
 	defer rotator.closeAll()
 
-	// Atomdrift fetches public artifacts, such as pulled images, itself.
-	onPackage := func(purl string) { uploader.EnqueuePURL(purl) }
-	certDir := filepath.Dir(baseKeyPath)
 	webDecoy := startWebDecoy(ctx, deck, onPackage, *webListenFlag, webPorts, sockets.web, certDir, *webDeviceFixturesFlag)
 	defer webDecoy.close()
 	rotator.webDecoy = webDecoy
@@ -448,6 +459,39 @@ func netAddrString(addr net.Addr) string {
 		return ""
 	}
 	return addr.String()
+}
+
+// clusterRenewal is how long a cluster keeps its keys. Certificates last a
+// year, and k3s renews them before that.
+const clusterRenewal = 250 * 24 * time.Hour
+
+// keyCluster gives the Kubernetes cluster that p runs, if it does, the age
+// and keys it had before. They follow from a secret and the time k3s was
+// installed, kept in dir for each host. It is for before p is served.
+func keyCluster(p env.Persona, dir string) {
+	host, ok := p.(interface{ Kubernetes() *kubeapi.App })
+	if !ok {
+		return
+	}
+	cluster := host.Kubernetes()
+	file := filepath.Join(dir, "k3s_"+filepath.Base(cluster.Hostname))
+	var installed time.Time
+	saved, err := os.ReadFile(file)
+	if err == nil && len(saved) == kubeapi.SecretSize+8 {
+		installed = time.Unix(int64(binary.BigEndian.Uint64(saved[kubeapi.SecretSize:])), 0).UTC() //nolint:gosec // written below
+	}
+	if age := time.Since(installed); age < 0 || age > clusterRenewal {
+		installed = cluster.Installed
+		saved = make([]byte, kubeapi.SecretSize, kubeapi.SecretSize+8)
+		rand.Read(saved) //nolint:errcheck // never fails: it crashes the program instead
+		saved = binary.BigEndian.AppendUint64(saved, uint64(installed.Unix()))
+		if err := writeHostKeyFile(file, saved); err != nil {
+			klog.Warningf("cluster keys will not outlive this process: %v", err)
+		}
+	}
+	if err := cluster.Rekey(saved[:kubeapi.SecretSize], installed); err != nil {
+		klog.Errorf("cluster keys: %v", err)
+	}
 }
 
 // loadRotationPersona loads the next persona for rotation from its default
@@ -636,7 +680,7 @@ func backfillPendingBlobs(ctx context.Context, st *store.Store, uploader *atomdr
 }
 
 func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.Persona, error) {
-	fetcher := fetch.New(vfs.MaxBytes, 30*time.Second)
+	fetcher := fetch.New(vfs.MaxBytes, time.Minute)
 	scpClient := xfer.NewClient(vfs.MaxBytes, 30*time.Second)
 	switch dist {
 	case "macos", "mac", "osx", "darwin":
@@ -886,7 +930,7 @@ func loadPersona(dist, baseMountsPath string) (env.Persona, func() error, error)
 }
 
 func buildTreePersona(dist string, nodes map[string]*vfs.Node, onOutbound func(string, []string)) (env.Persona, error) {
-	fetcher := fetch.New(vfs.MaxBytes, 30*time.Second)
+	fetcher := fetch.New(vfs.MaxBytes, time.Minute)
 	scpClient := xfer.NewClient(vfs.MaxBytes, 30*time.Second)
 	host, role := *hostnameFlag, *promptFlag
 	switch dist {

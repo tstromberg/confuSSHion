@@ -1123,11 +1123,11 @@ func crayExec(size int64) []byte {
 
 func (e *Env) cmdOutbound(ctx context.Context, p *shell.Proc) int {
 	name := path.Base(p.Args[0])
-	if e.OnOutbound != nil {
-		e.OnOutbound(name, p.Args[1:])
-	}
 	if code, ok := p.Netcat(ctx); ok {
 		return code
+	}
+	if e.OnOutbound != nil {
+		e.OnOutbound(name, p.Args[1:])
 	}
 	switch name {
 	case "telnet", "ftp", "tftp":

@@ -130,6 +130,16 @@ func (h *Holodeck) flushTransfers(ctx context.Context, sess *store.Session, batc
 		return
 	}
 	for i, transfer := range batch.items {
+		// What a simulated program asked for is not harvested as well, which its
+		// server would see as the same request from another program. A redirect
+		// it did not follow, a file it only looked at, or a download it was
+		// stopped in the middle of still is.
+		switch {
+		case transfer.Status == vfs.OutboundDisabled, transfer.Status == vfs.TransferAbandoned,
+			strings.HasPrefix(transfer.Status, "3"), strings.HasSuffix(transfer.Tool, "-head"):
+		default:
+			h.markURLFetched(transfer.Target)
+		}
 		output := formatTransferEvent(transfer)
 		if i == len(batch.items)-1 && batch.omitted > 0 {
 			output += fmt.Sprintf(" omitted=%d", batch.omitted)

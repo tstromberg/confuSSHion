@@ -1,7 +1,9 @@
 package vfs
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
@@ -228,6 +230,53 @@ func TestLimits(t *testing.T) {
 	// Changing a base node does not use up a node.
 	if err := root.Chtimes("/etc/motd", time.Unix(0, 0)); err != nil {
 		t.Errorf("Chtimes() on a base file at MaxNodes error = %v", err)
+	}
+}
+
+// TestRepeatedPayloadFitsOverlay drops one payload under many names, as
+// P2PInfect does on every visit, past what MaxBytes holds of full copies.
+func TestRepeatedPayloadFitsOverlay(t *testing.T) {
+	root := &FS{Base: testBase(t), Over: NewOverlay(nil), User: "root", Group: "root"}
+	const size = 1_458_464
+	payload := func(fill byte) []byte { return bytes.Repeat([]byte{fill}, size) }
+	for i := range 2 * MaxBytes / size {
+		p := fmt.Sprintf("/tmp/drop%d", i)
+		if err := root.WriteFile(p, payload('a'), 0o644, false); err != nil {
+			t.Fatalf("WriteFile(%s) error = %v", p, err)
+		}
+	}
+	// Files that share content still change separately.
+	if err := root.WriteFile("/tmp/drop0", []byte("b"), 0o644, true); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := root.ReadFile("/tmp/drop1"); err != nil || !bytes.Equal(data, payload('a')) {
+		t.Errorf("appending to /tmp/drop0 changed /tmp/drop1: %d bytes, %v", len(data), err)
+	}
+	// Distinct content is still bounded.
+	var err error
+	for i := range MaxBytes/size + 1 {
+		if err = root.WriteFile(fmt.Sprintf("/tmp/other%d", i), payload(byte(i)), 0o644, false); err != nil {
+			break
+		}
+	}
+	if !errors.Is(err, ErrNoSpace) {
+		t.Errorf("distinct payloads past MaxBytes error = %v, want ErrNoSpace", err)
+	}
+}
+
+func TestFullOverlayStillCapturesSample(t *testing.T) {
+	var got []string
+	over := NewOverlay(func(p string, data []byte, _ bool) { got = append(got, p+"="+string(data[:min(len(data), 8)])) })
+	root := &FS{Base: testBase(t), Over: over, User: "root", Group: "root"}
+	if err := root.WriteFile("/tmp/big", make([]byte, MaxBytes), 0o644, false); err != nil {
+		t.Fatal(err)
+	}
+	got = nil
+	if err := root.WriteFile("/tmp/bot", []byte("payload"), 0o644, false); !errors.Is(err, ErrNoSpace) {
+		t.Fatalf("WriteFile() on a full overlay error = %v, want ErrNoSpace", err)
+	}
+	if !slices.Equal(got, []string{"/tmp/bot=payload"}) {
+		t.Errorf("samples = %q, want the refused payload", got)
 	}
 }
 

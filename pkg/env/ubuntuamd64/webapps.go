@@ -267,7 +267,7 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 		Ports: []int{runnerPort}, CPU: 12 * time.Second, RSSKB: 88_412, VSZKB: 412_772,
 	}
 	return slices.Concat([]webapp.Daemon{e.traefik.Daemon(), e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon(), e.vite.Daemon(), runner},
-		e.laravel.Daemons(), e.mt.Daemons(), e.docker.Daemons(), e.pg.Daemons(), e.redis.Daemons())
+		e.laravel.Daemons(), e.mt.Daemons(), e.docker.Daemons(), e.k3s.Daemons(), e.pg.Daemons(), e.redis.Daemons())
 }
 
 // webSockets returns the web daemons' listening sockets as ss and netstat
@@ -328,7 +328,7 @@ func (e *Env) baseWebSites() []webapp.Site {
 	for i := range mt {
 		mt[i].Addr = e.Config.IPv4 // docker-proxy holds 127.0.0.1:8000
 	}
-	return slices.Concat(e.next.Sites(), e.kestra.Sites(), mt, e.docker.Sites(), e.vite.Sites())
+	return slices.Concat(e.next.Sites(), e.kestra.Sites(), mt, e.docker.Sites(), e.k3s.Sites(), e.vite.Sites())
 }
 
 // frontFallback is the application Traefik sends unmatched paths to.

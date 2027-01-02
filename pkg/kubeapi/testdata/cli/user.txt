@@ -1,0 +1,176 @@
+### crictl ps
+time="2027-01-01T19:02:39-05:00" level=warning msg="Failed to stat /var/lib/rancher/k3s/agent/etc/crictl.yaml: permission denied"
+time="2027-01-01T19:02:39-05:00" level=warning msg="Config \"\" does not exist, trying next: \"/var/lib/rancher/k3s/data/97f55854dc933ef9d82847ba48f4ca34ef7f6c2866f3ea4c40577d1ce342d410/bin/crictl.yaml\""
+time="2027-01-01T19:02:39-05:00" level=fatal msg="load config file: stat /var/lib/rancher/k3s/data/97f55854dc933ef9d82847ba48f4ca34ef7f6c2866f3ea4c40577d1ce342d410/bin/crictl.yaml: no such file or directory"
+[1]
+### crictl pods
+time="2027-01-01T19:02:39-05:00" level=warning msg="Failed to stat /var/lib/rancher/k3s/agent/etc/crictl.yaml: permission denied"
+time="2027-01-01T19:02:39-05:00" level=warning msg="Config \"\" does not exist, trying next: \"/var/lib/rancher/k3s/data/97f55854dc933ef9d82847ba48f4ca34ef7f6c2866f3ea4c40577d1ce342d410/bin/crictl.yaml\""
+time="2027-01-01T19:02:39-05:00" level=fatal msg="load config file: stat /var/lib/rancher/k3s/data/97f55854dc933ef9d82847ba48f4ca34ef7f6c2866f3ea4c40577d1ce342d410/bin/crictl.yaml: no such file or directory"
+[1]
+### crictl images
+time="2027-01-01T19:02:39-05:00" level=warning msg="Failed to stat /var/lib/rancher/k3s/agent/etc/crictl.yaml: permission denied"
+time="2027-01-01T19:02:39-05:00" level=warning msg="Config \"\" does not exist, trying next: \"/var/lib/rancher/k3s/data/97f55854dc933ef9d82847ba48f4ca34ef7f6c2866f3ea4c40577d1ce342d410/bin/crictl.yaml\""
+time="2027-01-01T19:02:39-05:00" level=fatal msg="load config file: stat /var/lib/rancher/k3s/data/97f55854dc933ef9d82847ba48f4ca34ef7f6c2866f3ea4c40577d1ce342d410/bin/crictl.yaml: no such file or directory"
+[1]
+### crictl version
+time="2027-01-01T19:02:39-05:00" level=warning msg="Failed to stat /var/lib/rancher/k3s/agent/etc/crictl.yaml: permission denied"
+time="2027-01-01T19:02:39-05:00" level=warning msg="Config \"\" does not exist, trying next: \"/var/lib/rancher/k3s/data/97f55854dc933ef9d82847ba48f4ca34ef7f6c2866f3ea4c40577d1ce342d410/bin/crictl.yaml\""
+time="2027-01-01T19:02:39-05:00" level=fatal msg="load config file: stat /var/lib/rancher/k3s/data/97f55854dc933ef9d82847ba48f4ca34ef7f6c2866f3ea4c40577d1ce342d410/bin/crictl.yaml: no such file or directory"
+[1]
+### crictl ps -a -q
+time="2027-01-01T19:02:39-05:00" level=warning msg="Failed to stat /var/lib/rancher/k3s/agent/etc/crictl.yaml: permission denied"
+time="2027-01-01T19:02:39-05:00" level=warning msg="Config \"\" does not exist, trying next: \"/var/lib/rancher/k3s/data/97f55854dc933ef9d82847ba48f4ca34ef7f6c2866f3ea4c40577d1ce342d410/bin/crictl.yaml\""
+time="2027-01-01T19:02:39-05:00" level=fatal msg="load config file: stat /var/lib/rancher/k3s/data/97f55854dc933ef9d82847ba48f4ca34ef7f6c2866f3ea4c40577d1ce342d410/bin/crictl.yaml: no such file or directory"
+[1]
+### crictl
+time="2027-01-01T19:02:39-05:00" level=warning msg="Failed to stat /var/lib/rancher/k3s/agent/etc/crictl.yaml: permission denied"
+time="2027-01-01T19:02:39-05:00" level=warning msg="Config \"\" does not exist, trying next: \"/var/lib/rancher/k3s/data/97f55854dc933ef9d82847ba48f4ca34ef7f6c2866f3ea4c40577d1ce342d410/bin/crictl.yaml\""
+time="2027-01-01T19:02:39-05:00" level=fatal msg="load config file: stat /var/lib/rancher/k3s/data/97f55854dc933ef9d82847ba48f4ca34ef7f6c2866f3ea4c40577d1ce342d410/bin/crictl.yaml: no such file or directory"
+[1]
+### crictl info
+time="2027-01-01T19:02:39-05:00" level=warning msg="Failed to stat /var/lib/rancher/k3s/agent/etc/crictl.yaml: permission denied"
+time="2027-01-01T19:02:39-05:00" level=warning msg="Config \"\" does not exist, trying next: \"/var/lib/rancher/k3s/data/97f55854dc933ef9d82847ba48f4ca34ef7f6c2866f3ea4c40577d1ce342d410/bin/crictl.yaml\""
+time="2027-01-01T19:02:39-05:00" level=fatal msg="load config file: stat /var/lib/rancher/k3s/data/97f55854dc933ef9d82847ba48f4ca34ef7f6c2866f3ea4c40577d1ce342d410/bin/crictl.yaml: no such file or directory"
+[1]
+### crictl pull alpine:3.19
+time="2027-01-01T19:02:39-05:00" level=warning msg="Failed to stat /var/lib/rancher/k3s/agent/etc/crictl.yaml: permission denied"
+time="2027-01-01T19:02:39-05:00" level=warning msg="Config \"\" does not exist, trying next: \"/var/lib/rancher/k3s/data/97f55854dc933ef9d82847ba48f4ca34ef7f6c2866f3ea4c40577d1ce342d410/bin/crictl.yaml\""
+time="2027-01-01T19:02:39-05:00" level=fatal msg="load config file: stat /var/lib/rancher/k3s/data/97f55854dc933ef9d82847ba48f4ca34ef7f6c2866f3ea4c40577d1ce342d410/bin/crictl.yaml: no such file or directory"
+[1]
+### ctr version
+Client:
+  Version:  v2.2.5-k3s2
+  Revision: 
+  Go version: go1.25.11
+
+time="2027-01-01T19:02:39-05:00" level=warning msg="Failed to check deprecations" error="connection error: desc = \"transport: Error while dialing: dial unix /run/k3s/containerd/containerd.sock: connect: permission denied\""
+ctr: rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: dial unix /run/k3s/containerd/containerd.sock: connect: permission denied"
+[1]
+### ctr -n k8s.io images ls -q
+time="2027-01-01T19:02:39-05:00" level=warning msg="Failed to check deprecations" error="connection error: desc = \"transport: Error while dialing: dial unix /run/k3s/containerd/containerd.sock: connect: permission denied\""
+ctr: failed to list images: connection error: desc = "transport: Error while dialing: dial unix /run/k3s/containerd/containerd.sock: connect: permission denied"
+[1]
+### ctr images ls
+time="2027-01-01T19:02:39-05:00" level=warning msg="Failed to check deprecations" error="connection error: desc = \"transport: Error while dialing: dial unix /run/k3s/containerd/containerd.sock: connect: permission denied\""
+ctr: failed to list images: connection error: desc = "transport: Error while dialing: dial unix /run/k3s/containerd/containerd.sock: connect: permission denied"
+[1]
+### ctr containers ls
+time="2027-01-01T19:02:39-05:00" level=warning msg="Failed to check deprecations" error="connection error: desc = \"transport: Error while dialing: dial unix /run/k3s/containerd/containerd.sock: connect: permission denied\""
+ctr: connection error: desc = "transport: Error while dialing: dial unix /run/k3s/containerd/containerd.sock: connect: permission denied"
+[1]
+### ctr image pull docker.io/library/alpine:3.18
+time="2027-01-01T19:02:39-05:00" level=warning msg="Failed to check deprecations" error="connection error: desc = \"transport: Error while dialing: dial unix /run/k3s/containerd/containerd.sock: connect: permission denied\""
+ctr: connection error: desc = "transport: Error while dialing: dial unix /run/k3s/containerd/containerd.sock: connect: permission denied"
+[1]
+### ctr namespaces ls
+time="2027-01-01T19:02:39-05:00" level=warning msg="Failed to check deprecations" error="connection error: desc = \"transport: Error while dialing: dial unix /run/k3s/containerd/containerd.sock: connect: permission denied\""
+ctr: connection error: desc = "transport: Error while dialing: dial unix /run/k3s/containerd/containerd.sock: connect: permission denied"
+[1]
+### k3s --version
+k3s version v1.34.9+k3s1 (5f72184f)
+go version go1.25.11
+[0]
+### k3s
+NAME:
+   k3s - Kubernetes, but small and simple
+
+USAGE:
+   k3s [global options] command [command options]
+
+VERSION:
+   v1.34.9+k3s1 (5f72184f)
+
+COMMANDS:
+   server           Run management server
+   agent            Run node agent
+   kubectl          Run kubectl
+   crictl           Run crictl
+   ctr              Run ctr
+   check-config     Run config check
+   token            Manage tokens
+   etcd-snapshot    Manage etcd snapshots
+   secrets-encrypt  Control secrets encryption and keys rotation
+   certificate      Manage K3s certificates
+   completion       Install shell completion script
+   help, h          Shows a list of commands or help for one command
+
+GLOBAL OPTIONS:
+   --debug                     (logging) Turn on debug logs (default: false) [$K3S_DEBUG]
+   --data-dir value, -d value  (data) Folder to hold state default /var/lib/rancher/k3s or ${HOME}/.rancher/k3s if not root [$K3S_DATA_DIR]
+   --help, -h                  show help
+   --version, -v               print the version
+[0]
+### k3s kubectl get nodes
+NAME          STATUS   ROLES           AGE     VERSION
+lima-k3sref   Ready    control-plane   8m12s   v1.34.9+k3s1
+[0]
+### k3s token list
+TOKEN     TTL       EXPIRES   USAGES    DESCRIPTION   EXTRA GROUPS
+[0]
+### kubectl get nope1
+error: the server doesn't have a resource type "nope1"
+[1]
+### kubectl create
+error: must specify one of -f and -k
+[1]
+### kubectl describe deploy web
+Error from server (NotFound): deployments.apps "web" not found
+[1]
+### kubectl describe svc kubernetes
+Name:                     kubernetes
+Namespace:                default
+Labels:                   component=apiserver
+                          provider=kubernetes
+Annotations:              <none>
+Selector:                 <none>
+Type:                     ClusterIP
+IP Family Policy:         SingleStack
+IP Families:              IPv4
+IP:                       10.43.0.1
+IPs:                      10.43.0.1
+Port:                     https  443/TCP
+TargetPort:               6443/TCP
+Endpoints:                192.168.5.15:6443
+Session Affinity:         None
+Internal Traffic Policy:  Cluster
+Events:                   <none>
+[0]
+### kubectl create clusterrolebinding zz --clusterrole=cluster-admin --serviceaccount=default:default
+clusterrolebinding.rbac.authorization.k8s.io/zz created
+[0]
+### kubectl rollout status deploy/coredns -n kube-system
+deployment "coredns" successfully rolled out
+[0]
+### kubectl label node lima-k3sref a=b
+node/lima-k3sref labeled
+[0]
+### kubectl config get-contexts
+CURRENT   NAME      CLUSTER   AUTHINFO   NAMESPACE
+*         default   default   default    
+[0]
+### kubectl delete pod nope
+Error from server (NotFound): pods "nope" not found
+[1]
+### kubectl apply -f /nope.yaml
+error: the path "/nope.yaml" does not exist
+[1]
+### kubectl apply
+error: must specify one of -f and -k
+[1]
+### kubectl get pods -l app=web
+No resources found in default namespace.
+[0]
+### kubectl run
+error: required flag(s) "image" not set
+[1]
+### kubectl exec live
+error: you must specify at least one command for the container
+[1]
+### kubectl exec live id
+error: exec [POD] [COMMAND] is not supported anymore. Use exec [POD] -- [COMMAND] instead
+See 'kubectl exec -h' for help and examples
+[1]
+### kubectl get pods --context=x
+Error in configuration: context was not found for specified context: x
+[1]

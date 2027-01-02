@@ -261,7 +261,7 @@ func (e *Env) baseWebSites() []webapp.Site {
 	sites = append(sites, e.next.Sites()...)
 	sites = append(sites, e.kestra.Sites()...)
 	sites = append(sites, e.mt.Sites()...)
-	return append(sites, e.docker.Sites()...)
+	return slices.Concat(sites, e.docker.Sites(), e.k3s.Sites())
 }
 
 // webDaemons returns the processes of every web application, in PID order.
@@ -273,6 +273,7 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 	}
 	ds = append(ds, e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon())
 	ds = append(ds, e.docker.Daemons()...)
+	ds = append(ds, e.k3s.Daemons()...)
 	ds = append(ds, e.pg.RPMDaemons()...)
 	ds = append(ds, e.redis.Daemons()...)
 	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })

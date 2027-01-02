@@ -432,6 +432,7 @@ func (h *Holodeck) runTelnetSession(
 			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", cmd, output, exitCode)
 		h.flushTransfers(ctx, sess, transfers.Drain())
+		h.harvestInputTCP(ctx, sess, fsys, cmd, 0, transfers.AttemptedTCP())
 		h.harvestInputURLs(ctx, sess, cmd, cmd, 0)
 	}
 
@@ -441,7 +442,7 @@ func (h *Holodeck) runTelnetSession(
 		// line editing/echo rather than term.Terminal.
 		_, echoes := curEnv.(env.InputEchoer)
 		_ = tconn.SetServerEcho(echoes) //nolint:errcheck // best-effort echo negotiation
-		motd := renderLoginBanner(curEnv, fsys, home, true, sess.RemoteIP)
+		motd := renderLoginBanner(curEnv, fsys, home, true, true, sess.RemoteIP)
 		if motd != "" {
 			_, _ = io.WriteString(rw, motd) //nolint:errcheck // best-effort motd
 		}
@@ -516,7 +517,7 @@ func (h *Holodeck) runTelnetSession(
 		})
 		return nil
 	}
-	motd := renderLoginBanner(curEnv, fsys, home, true, sess.RemoteIP)
+	motd := renderLoginBanner(curEnv, fsys, home, true, true, sess.RemoteIP)
 	if motd != "" {
 		_, _ = io.WriteString(rw, motd) //nolint:errcheck // best-effort motd
 	}

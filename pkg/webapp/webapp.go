@@ -11,6 +11,7 @@ package webapp
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"io"
 	"io/fs"
 	"maps"
@@ -24,6 +25,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
@@ -47,6 +49,10 @@ type Response struct {
 	// connection (or appended to Raw when hijacking is unavailable) so callers
 	// can flush upgrade headers immediately before streaming output.
 	Stream func(w io.Writer)
+	// Live, if set, writes the response itself, after the request has been
+	// recorded, as for a watch that lasts or a protocol upgrade. Status and
+	// Header then only describe it for the record.
+	Live http.HandlerFunc
 	// Packages are the package URLs of artifacts the request fetched, such
 	// as a pulled container image, for Atomdrift to analyze.
 	Packages []string
@@ -113,6 +119,8 @@ type (
 	jsSimulatorKey        struct{}
 	fileReaderKey         struct{}
 	fileWriterKey         struct{}
+	laterKey              struct{}
+	terminalKey           struct{}
 )
 
 // FileReader is an optional capability implemented by runners (such as
@@ -313,10 +321,71 @@ func RecordSubmission(r *http.Request, fallback Runner, method, user, cmd string
 	}
 }
 
+// WithLater lets the listener run what an application puts off.
+func WithLater(r *http.Request, run func(func(*http.Request))) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), laterKey{}, run))
+}
+
+// Later has f called in the background once r has been handled, with a
+// request like r whose commands are recorded as sessions of their own. It
+// reports whether the listener does so; otherwise f is never called.
+func Later(r *http.Request, f func(r *http.Request)) bool {
+	run, ok := r.Context().Value(laterKey{}).(func(func(*http.Request)))
+	if ok {
+		run(f)
+	}
+	return ok
+}
+
+// Terminal is an interactive shell a client opened through an application.
+type Terminal struct {
+	RW        io.ReadWriter
+	Container *env.ContainerConfig
+	// Resize delivers the sizes the client's window takes, if not nil.
+	Resize <-chan [2]int // columns, rows
+	Method string
+	User   string
+	Cmd    string // what the client asked to run, for the record
+}
+
+// WithTerminal lets the listener run interactive shells.
+func WithTerminal(r *http.Request, run func(*http.Request, *Terminal) int) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), terminalKey{}, run))
+}
+
+// RunTerminal runs an interactive shell on t until it ends and returns its
+// exit status; false if the listener has none to offer.
+func RunTerminal(r *http.Request, t *Terminal) (int, bool) {
+	run, ok := r.Context().Value(terminalKey{}).(func(*http.Request, *Terminal) int)
+	if !ok {
+		return 0, false
+	}
+	return run(r, t), true
+}
+
 // App is a web application.
 type App interface {
 	// Respond answers r, whose body has been read into body.
 	Respond(r *http.Request, body []byte, run Runner) Response
+}
+
+// ProcServer is implemented by applications that can run what a program of
+// the simulation asks for, such as a container, as part of its session.
+type ProcServer interface {
+	App
+	// ForProc returns r, which p sent, as one to respond to, and a function
+	// that runs what the application puts off, for once r is answered.
+	ForProc(p *shell.Proc, r *http.Request) (*http.Request, func())
+}
+
+// TLSServer is implemented by applications that stand for a server written
+// in Go and reached over TLS, so that net/http's behavior, HTTP/2 included,
+// is their own. The listener serves them as they are: no other application's
+// exploits are answered on their ports.
+type TLSServer interface {
+	App
+	// TLSConfig returns how the server on port negotiates TLS.
+	TLSConfig(port int) *tls.Config
 }
 
 // Site is an application listening on a TCP port.
@@ -360,6 +429,12 @@ func Local(app App) http.Handler {
 // nothing is recorded as an external intrusion, and simulated VFS reads and
 // writes see the caller's per-IP overlay under the web service's identity.
 func LocalFS(app App, fsys *vfs.FS) http.Handler {
+	return LocalProc(app, fsys, nil)
+}
+
+// LocalProc is LocalFS for requests of the program p, if not nil. What those
+// have app fetch or run is part of p's session.
+func LocalProc(app App, fsys *vfs.FS, p *shell.Proc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body []byte
 		if r.Body != nil {
@@ -377,7 +452,20 @@ func LocalFS(app App, fsys *vfs.FS) http.Handler {
 				return view.WriteFile(path.Clean("/"+VFSPath(p)), data, mode, false)
 			})
 		}
-		Write(w, r, app.Respond(r, body, nil))
+		var run Runner
+		finish := func() {}
+		if host, ok := app.(ProcServer); ok && p != nil {
+			r, finish = host.ForProc(p, r)
+			run = func(string, string, string) (stdout, stderr string) { return "", "" } // p's session has what it asks for
+		}
+		resp := app.Respond(r, body, run)
+		if p != nil && p.Sh.FS.OnPackage != nil {
+			for _, purl := range resp.Packages {
+				p.Sh.FS.OnPackage(purl)
+			}
+		}
+		Write(w, r, resp)
+		finish()
 	})
 }
 
@@ -418,6 +506,10 @@ func localIdentity(fsys *vfs.FS, user string) (name, group string) {
 // for requests from inside the persona, Raw is sent as an ordinary body.
 // Write returns the response body bytes accepted by the writer.
 func Write(w http.ResponseWriter, r *http.Request, resp Response) int64 {
+	if resp.Live != nil {
+		resp.Live(w, r)
+		return 0
+	}
 	var rawHeaderBytes int
 	if resp.Raw != nil {
 		if head, _, ok := bytes.Cut(resp.Raw, []byte("\r\n\r\n")); ok {
@@ -525,6 +617,8 @@ func EntryApp(authMethod string) string {
 		return "aiapi"
 	case strings.Contains(m, "docker"):
 		return "docker"
+	case strings.Contains(m, "k8s-"):
+		return "kubernetes"
 	case strings.Contains(m, "redis"):
 		return "redis"
 	case strings.Contains(m, "pgsql"), strings.Contains(m, "postgres"):
@@ -552,6 +646,8 @@ func daemonApp(d *Daemon) string {
 		return "screenconnect"
 	case strings.Contains(s, "vite"):
 		return "vite"
+	case strings.Contains(s, "k3s"):
+		return "kubernetes"
 	case strings.Contains(s, "dockerd"), strings.Contains(s, "containerd"):
 		return "docker"
 	case strings.Contains(s, "redis"):

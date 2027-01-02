@@ -169,6 +169,11 @@ func TestUIHTTPHeadersAndProtoFilter(t *testing.T) {
 			User: "root", AuthMethod: "docker/api", RemoteAddr: "198.51.100.91:2375", RemoteIP: "198.51.100.91",
 			LocalAddr: "10.0.0.1:2375", StartTime: now, EndTime: now.Add(time.Second),
 		},
+		{
+			SID: "k8-1", Env: "ubuntu-amd64", Hostname: "ml-node-01", OS: "Ubuntu 24.04.5 LTS", Arch: "x86_64",
+			User: "root", AuthMethod: "https/k8s-exec", RemoteAddr: "198.51.100.92:6443", RemoteIP: "198.51.100.92",
+			LocalAddr: "10.0.0.1:6443", StartTime: now, EndTime: now.Add(time.Second),
+		},
 	} {
 		if err := st.SaveSession(ctx, s); err != nil {
 			t.Fatal(err)
@@ -209,7 +214,9 @@ func TestUIHTTPHeadersAndProtoFilter(t *testing.T) {
 		{"ssh", "ssh-1", []string{"http-deadbeef", "pg-1", "dk-1"}},
 		{"http", "http-deadbeef", []string{"ssh-1", "pg-1", "dk-1"}},
 		{"postgres", "pg-1", []string{"ssh-1", "http-deadbeef", "dk-1"}},
-		{"docker", "dk-1", []string{"ssh-1", "http-deadbeef", "pg-1"}},
+		{"docker", "dk-1", []string{"ssh-1", "http-deadbeef", "pg-1", "k8-1"}},
+		{"kubernetes", "k8-1", []string{"ssh-1", "http-deadbeef", "pg-1", "dk-1"}},
+		{"https", "No sessions", []string{"k8-1"}},
 	} {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/?proto="+tc.proto, http.NoBody))

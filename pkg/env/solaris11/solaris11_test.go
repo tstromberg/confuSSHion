@@ -24,6 +24,12 @@ func syntheticNodes() map[string]*vfs.Node {
 	return map[string]*vfs.Node{
 		"/":                dir(),
 		"/reconfigure":     file("", 0o644),
+		"/usr":             dir(),
+		"/usr/bin":         dir(),
+		"/usr/bin/bash":    {Mode: 0o555, Owner: "root", Group: "bin", Size: 1_234_568},
+		"/usr/bin/ksh93":   {Mode: 0o555, Owner: "root", Group: "bin", Size: 1_662_208},
+		"/usr/bin/sh":      {Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", Target: "ksh93"},
+		"/bin":             {Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", Target: "./usr/bin"},
 		"/etc":             dir(),
 		"/etc/inet":        dir(),
 		"/etc/ftpd":        dir(),

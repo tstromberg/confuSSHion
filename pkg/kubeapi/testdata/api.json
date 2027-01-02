@@ -1,0 +1,807 @@
+[
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/nonexistent",
+  "status": 404,
+  "type": "text/plain; charset=utf-8",
+  "response": "404 page not found\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/apis/nope/v1",
+  "status": 404,
+  "type": "text/plain; charset=utf-8",
+  "response": "404 page not found\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/apis/apps/v1/foo",
+  "status": 404,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"the server could not find the requested resource\",\"reason\":\"NotFound\",\"details\":{},\"code\":404}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v1/namespaces/nope/pods",
+  "status": 200,
+  "type": "application/json",
+  "response": "{\"kind\":\"PodList\",\"apiVersion\":\"v1\",\"metadata\":{\"resourceVersion\":\"724\"},\"items\":[]}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods/nope",
+  "status": 404,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"pods \\\"nope\\\" not found\",\"reason\":\"NotFound\",\"details\":{\"name\":\"nope\",\"kind\":\"pods\"},\"code\":404}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v1/namespaces/nope",
+  "status": 404,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"namespaces \\\"nope\\\" not found\",\"reason\":\"NotFound\",\"details\":{\"name\":\"nope\",\"kind\":\"namespaces\"},\"code\":404}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v2",
+  "status": 404,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"the server could not find the requested resource\",\"reason\":\"NotFound\",\"details\":{},\"code\":404}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods",
+  "status": 422,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{}",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"Pod \\\"\\\" is invalid: [metadata.name: Required value: name or generateName is required, spec.containers: Required value]\",\"reason\":\"Invalid\",\"details\":{\"kind\":\"Pod\",\"causes\":[{\"reason\":\"FieldValueRequired\",\"message\":\"Required value: name or generateName is required\",\"field\":\"metadata.name\"},{\"reason\":\"FieldValueRequired\",\"message\":\"Required value\",\"field\":\"spec.containers\"}]},\"code\":422}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods",
+  "status": 400,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "garbage",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"the object provided is unrecognized (must be of type Pod): couldn't get version/kind; json parse error: invalid character 'g' looking for beginning of value (67617262616765)\",\"reason\":\"BadRequest\",\"code\":400}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods",
+  "status": 415,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/x-www-form-urlencoded"
+  },
+  "body": "{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":{\"name\":\"e1\"},\"spec\":{\"containers\":[{\"name\":\"c\",\"image\":\"alpine:3.20\"}]}}",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"the body of the request was in an unknown format - accepted media types include: application/json, application/yaml, application/vnd.kubernetes.protobuf\",\"reason\":\"UnsupportedMediaType\",\"code\":415}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods",
+  "status": 400,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"the object provided is unrecognized (must be of type Pod): couldn't get version/kind; json parse error: unexpected end of JSON input (\\u003cempty\\u003e)\",\"reason\":\"BadRequest\",\"code\":400}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods",
+  "status": 422,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":{\"name\":\"e2\"},\"spec\":{}}",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"Pod \\\"e2\\\" is invalid: spec.containers: Required value\",\"reason\":\"Invalid\",\"details\":{\"name\":\"e2\",\"kind\":\"Pod\",\"causes\":[{\"reason\":\"FieldValueRequired\",\"message\":\"Required value\",\"field\":\"spec.containers\"}]},\"code\":422}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods",
+  "status": 422,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":{\"name\":\"Bad_Name\"},\"spec\":{\"containers\":[{\"name\":\"c\"}]}}",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"Pod \\\"Bad_Name\\\" is invalid: [metadata.name: Invalid value: \\\"Bad_Name\\\": a lowercase RFC 1123 subdomain must consist of lower case alphanumeric characters, '-' or '.', and must start and end with an alphanumeric character (e.g. 'example.com', regex used for validation is '[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*'), spec.containers[0].image: Required value]\",\"reason\":\"Invalid\",\"details\":{\"name\":\"Bad_Name\",\"kind\":\"Pod\",\"causes\":[{\"reason\":\"FieldValueInvalid\",\"message\":\"Invalid value: \\\"Bad_Name\\\": a lowercase RFC 1123 subdomain must consist of lower case alphanumeric characters, '-' or '.', and must start and end with an alphanumeric character (e.g. 'example.com', regex used for validation is '[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*')\",\"field\":\"metadata.name\"},{\"reason\":\"FieldValueRequired\",\"message\":\"Required value\",\"field\":\"spec.containers[0].image\"}]},\"code\":422}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods",
+  "status": 400,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"apiVersion\":\"v1\",\"kind\":\"Service\",\"metadata\":{\"name\":\"e2\"}}",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"Service in version \\\"v1\\\" cannot be handled as a Pod: converting (v1.Service) to (core.Pod): unknown conversion\",\"reason\":\"BadRequest\",\"code\":400}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods",
+  "status": 400,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":{\"name\":\"e2\",\"namespace\":\"other\"},\"spec\":{\"containers\":[{\"name\":\"c\",\"image\":\"a\"}]}}",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"the namespace of the provided object does not match the namespace sent on the request\",\"reason\":\"BadRequest\",\"code\":400}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/nope/pods",
+  "status": 404,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":{\"name\":\"e1\"},\"spec\":{\"containers\":[{\"name\":\"c\",\"image\":\"alpine:3.20\"}]}}",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"namespaces \\\"nope\\\" not found\",\"reason\":\"NotFound\",\"details\":{\"name\":\"nope\",\"kind\":\"namespaces\"},\"code\":404}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods?fieldValidation=Strict&dryRun=All",
+  "status": 400,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":{\"name\":\"e3\"},\"spec\":{\"foo\":1,\"containers\":[{\"name\":\"c\",\"image\":\"a\",\"bar\":2}]}}",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"Pod in version \\\"v1\\\" cannot be handled as a Pod: strict decoding error: unknown field \\\"spec.foo\\\", unknown field \\\"spec.containers[0].bar\\\"\",\"reason\":\"BadRequest\",\"code\":400}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods?fieldValidation=Warn&dryRun=All",
+  "status": 201,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"apiVersion\":\"v1\",\"kind\":\"Pod\",\"metadata\":{\"name\":\"e3\"},\"spec\":{\"foo\":1,\"containers\":[{\"name\":\"c\",\"image\":\"a\"}]}}",
+  "response": "{\"kind\":\"Pod\",\"apiVersion\":\"v1\",\"metadata\":{\"name\":\"e3\",\"namespace\":\"default\",\"uid\":\"3c49735d-30ee-401c-ac24-3f6fbb211ffe\",\"generation\":1,\"creationTimestamp\":\"2027-01-01T23:57:15Z\",\"managedFields\":[{\"manager\":\"x\",\"operation\":\"Update\",\"apiVersion\":\"v1\",\"time\":\"2027-01-01T23:57:15Z\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:spec\":{\"f:containers\":{\"k:{\\\"name\\\":\\\"c\\\"}\":{\".\":{},\"f:image\":{},\"f:imagePullPolicy\":{},\"f:name\":{},\"f:resources\":{},\"f:terminationMessagePath\":{},\"f:terminationMessagePolicy\":{}}},\"f:dnsPolicy\":{},\"f:enableServiceLinks\":{},\"f:restartPolicy\":{},\"f:schedulerName\":{},\"f:securityContext\":{},\"f:terminationGracePeriodSeconds\":{}}}}]},\"spec\":{\"volumes\":[{\"name\":\"kube-api-access-52k6z\",\"projected\":{\"sources\":[{\"serviceAccountToken\":{\"expirationSeconds\":3607,\"path\":\"token\"}},{\"configMap\":{\"name\":\"kube-root-ca.crt\",\"items\":[{\"key\":\"ca.crt\",\"path\":\"ca.crt\"}]}},{\"downwardAPI\":{\"items\":[{\"path\":\"namespace\",\"fieldRef\":{\"apiVersion\":\"v1\",\"fieldPath\":\"metadata.namespace\"}}]}}],\"defaultMode\":420}}],\"containers\":[{\"name\":\"c\",\"image\":\"a\",\"resources\":{},\"volumeMounts\":[{\"name\":\"kube-api-access-52k6z\",\"readOnly\":true,\"mountPath\":\"/var/run/secrets/kubernetes.io/serviceaccount\"}],\"terminationMessagePath\":\"/dev/termination-log\",\"terminationMessagePolicy\":\"File\",\"imagePullPolicy\":\"Always\"}],\"restartPolicy\":\"Always\",\"terminationGracePeriodSeconds\":30,\"dnsPolicy\":\"ClusterFirst\",\"serviceAccountName\":\"default\",\"serviceAccount\":\"default\",\"securityContext\":{},\"schedulerName\":\"default-scheduler\",\"tolerations\":[{\"key\":\"node.kubernetes.io/not-ready\",\"operator\":\"Exists\",\"effect\":\"NoExecute\",\"tolerationSeconds\":300},{\"key\":\"node.kubernetes.io/unreachable\",\"operator\":\"Exists\",\"effect\":\"NoExecute\",\"tolerationSeconds\":300}],\"priority\":0,\"enableServiceLinks\":true,\"preemptionPolicy\":\"PreemptLowerPriority\"},\"status\":{\"phase\":\"Pending\",\"qosClass\":\"BestEffort\"}}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/apis/apps/v1/namespaces/default/deployments",
+  "status": 422,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"apiVersion\":\"apps/v1\",\"kind\":\"Deployment\",\"metadata\":{\"name\":\"d\"},\"spec\":{\"selector\":{\"matchLabels\":{\"a\":\"b\"}},\"template\":{\"metadata\":{\"labels\":{\"x\":\"y\"}},\"spec\":{\"containers\":[{\"name\":\"c\",\"image\":\"a\"}]}}}}",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"Deployment.apps \\\"d\\\" is invalid: spec.template.metadata.labels: Invalid value: {\\\"x\\\":\\\"y\\\"}: `selector` does not match template `labels`\",\"reason\":\"Invalid\",\"details\":{\"name\":\"d\",\"group\":\"apps\",\"kind\":\"Deployment\",\"causes\":[{\"reason\":\"FieldValueInvalid\",\"message\":\"Invalid value: {\\\"x\\\":\\\"y\\\"}: `selector` does not match template `labels`\",\"field\":\"spec.template.metadata.labels\"}]},\"code\":422}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/apis/extensions/v1beta1/namespaces/default/deployments",
+  "status": 404,
+  "type": "text/plain; charset=utf-8",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{}",
+  "response": "404 page not found\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/apis/apps/v1beta1/namespaces/default/deployments",
+  "status": 404,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{}",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"the server could not find the requested resource\",\"reason\":\"NotFound\",\"details\":{},\"code\":404}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/apis/rbac.authorization.k8s.io/v1beta1/clusterrolebindings",
+  "status": 404,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{}",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"the server could not find the requested resource\",\"reason\":\"NotFound\",\"details\":{},\"code\":404}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/configmaps",
+  "status": 201,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/yaml"
+  },
+  "body": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ycm\ndata:\n  a: \"1\"\n",
+  "response": "{\"kind\":\"ConfigMap\",\"apiVersion\":\"v1\",\"metadata\":{\"name\":\"ycm\",\"namespace\":\"default\",\"uid\":\"46e141a8-4d1b-4396-8e16-eb4aeb083edf\",\"resourceVersion\":\"731\",\"creationTimestamp\":\"2027-01-01T23:57:15Z\",\"managedFields\":[{\"manager\":\"x\",\"operation\":\"Update\",\"apiVersion\":\"v1\",\"time\":\"2027-01-01T23:57:15Z\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:data\":{\".\":{},\"f:a\":{}}}}]},\"data\":{\"a\":\"1\"}}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/configmaps",
+  "status": 409,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"apiVersion\":\"v1\",\"kind\":\"ConfigMap\",\"metadata\":{\"name\":\"ycm\"}}",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"configmaps \\\"ycm\\\" already exists\",\"reason\":\"AlreadyExists\",\"details\":{\"name\":\"ycm\",\"kind\":\"configmaps\"},\"code\":409}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/secrets",
+  "status": 201,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"metadata\":{\"generateName\":\"s-\"},\"stringData\":{\"k\":\"v\"}}",
+  "response": "{\"kind\":\"Secret\",\"apiVersion\":\"v1\",\"metadata\":{\"name\":\"s-b4zb9\",\"generateName\":\"s-\",\"namespace\":\"default\",\"uid\":\"99e38ddc-492c-4afd-8855-4e26e1246bcb\",\"resourceVersion\":\"732\",\"creationTimestamp\":\"2027-01-01T23:57:15Z\",\"managedFields\":[{\"manager\":\"x\",\"operation\":\"Update\",\"apiVersion\":\"v1\",\"time\":\"2027-01-01T23:57:15Z\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:data\":{\".\":{},\"f:k\":{}},\"f:metadata\":{\"f:generateName\":{}},\"f:type\":{}}}]},\"data\":{\"k\":\"dg==\"},\"type\":\"Opaque\"}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/serviceaccounts",
+  "status": 201,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"metadata\":{\"name\":\"sa1\"}}",
+  "response": "{\"kind\":\"ServiceAccount\",\"apiVersion\":\"v1\",\"metadata\":{\"name\":\"sa1\",\"namespace\":\"default\",\"uid\":\"5da5eb62-0664-4ed9-b7db-2d9d238831fb\",\"resourceVersion\":\"733\",\"creationTimestamp\":\"2027-01-01T23:57:15Z\"}}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/serviceaccounts/sa1/token",
+  "status": 201,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{}",
+  "response": "{\"kind\":\"TokenRequest\",\"apiVersion\":\"authentication.k8s.io/v1\",\"metadata\":{\"name\":\"sa1\",\"namespace\":\"default\",\"uid\":\"5da5eb62-0664-4ed9-b7db-2d9d238831fb\",\"creationTimestamp\":\"2027-01-01T23:57:15Z\",\"managedFields\":[{\"manager\":\"x\",\"operation\":\"Update\",\"apiVersion\":\"authentication.k8s.io/v1\",\"time\":\"2027-01-01T23:57:15Z\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:spec\":{\"f:expirationSeconds\":{}}},\"subresource\":\"token\"}]},\"spec\":{\"audiences\":[\"https://kubernetes.default.svc.cluster.local\",\"k3s\"],\"expirationSeconds\":3600,\"boundObjectRef\":null},\"status\":{\"token\":\"eyJhbGciOiJSUzI1NiIsImtpZCI6Imp5WUg5WmdMMEI4N182ZE1jLTJwVnhwczlMdlZCOEkwZkREVjNqejZBZnMifQ.eyJhdWQiOlsiaHR0cHM6Ly9rdWJlcm5ldGVzLmRlZmF1bHQuc3ZjLmNsdXN0ZXIubG9jYWwiLCJrM3MiXSwiZXhwIjoxNzk4ODUxNDM1LCJpYXQiOjE3OTg4NDc4MzUsImlzcyI6Imh0dHBzOi8va3ViZXJuZXRlcy5kZWZhdWx0LnN2Yy5jbHVzdGVyLmxvY2FsIiwianRpIjoiMjM1OGY2NmYtMTYxMi00MGVmLWJjY2EtNDA5OTM3YWJmYTQ2Iiwia3ViZXJuZXRlcy5pbyI6eyJuYW1lc3BhY2UiOiJkZWZhdWx0Iiwic2VydmljZWFjY291bnQiOnsibmFtZSI6InNhMSIsInVpZCI6IjVkYTVlYjYyLTA2NjQtNGVkOS1iN2RiLTJkOWQyMzg4MzFmYiJ9fSwibmJmIjoxNzk4ODQ3ODM1LCJzdWIiOiJzeXN0ZW06c2VydmljZWFjY291bnQ6ZGVmYXVsdDpzYTEifQ.GOmtZ4WcU8zhEp63yExAmMfzDBhe8ZfL2anxZ4uSwpq9QwxtkVfuWMCzLqtzkPbCZG7954WPT_85PmQ1z1y3D_QrZEqBzszSQAkKse6AOKdAohGtmlDI3KWIdt6WU9_koFb4O-sAKzvejjDb9YMow6F5YMKjUdXnz1WZ4x_dXajO3JCs7U__x-SrckU4ZvtFJYDrEKSDXTwLMJepDoK_lmMTd3NO9htNEWhdjFB_I-UtKQ-mBa_Irk-1VizLlD2EzJCC_Gp2ydoKpmQTrc2gG2sJsgrgW6fBStUrW_CUp81K6lZdBzbavxcVH7QgC7tM3OWDiZ8P2GRLVtChmuTTgw\",\"expirationTimestamp\":\"2027-01-02T00:57:15Z\"}}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings",
+  "status": 201,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"metadata\":{\"name\":\"crb1\"},\"roleRef\":{\"apiGroup\":\"rbac.authorization.k8s.io\",\"kind\":\"ClusterRole\",\"name\":\"cluster-admin\"},\"subjects\":[{\"kind\":\"ServiceAccount\",\"name\":\"sa1\",\"namespace\":\"default\"}]}",
+  "response": "{\"kind\":\"ClusterRoleBinding\",\"apiVersion\":\"rbac.authorization.k8s.io/v1\",\"metadata\":{\"name\":\"crb1\",\"uid\":\"3bf45117-b777-4921-9e1e-ed6752ca7621\",\"resourceVersion\":\"734\",\"creationTimestamp\":\"2027-01-01T23:57:15Z\",\"managedFields\":[{\"manager\":\"x\",\"operation\":\"Update\",\"apiVersion\":\"rbac.authorization.k8s.io/v1\",\"time\":\"2027-01-01T23:57:15Z\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:roleRef\":{},\"f:subjects\":{}}}]},\"subjects\":[{\"kind\":\"ServiceAccount\",\"name\":\"sa1\",\"namespace\":\"default\"}],\"roleRef\":{\"apiGroup\":\"rbac.authorization.k8s.io\",\"kind\":\"ClusterRole\",\"name\":\"cluster-admin\"}}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews",
+  "status": 201,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"kind\":\"SelfSubjectAccessReview\",\"apiVersion\":\"authorization.k8s.io/v1\",\"spec\":{\"resourceAttributes\":{\"verb\":\"create\",\"resource\":\"pods\",\"namespace\":\"default\"}}}",
+  "response": "{\"kind\":\"SelfSubjectAccessReview\",\"apiVersion\":\"authorization.k8s.io/v1\",\"metadata\":{\"managedFields\":[{\"manager\":\"x\",\"operation\":\"Update\",\"apiVersion\":\"authorization.k8s.io/v1\",\"time\":\"2027-01-01T23:57:16Z\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:spec\":{\"f:resourceAttributes\":{\".\":{},\"f:namespace\":{},\"f:resource\":{},\"f:verb\":{}}}}}]},\"spec\":{\"resourceAttributes\":{\"namespace\":\"default\",\"verb\":\"create\",\"resource\":\"pods\"}},\"status\":{\"allowed\":true,\"reason\":\"RBAC: allowed by ClusterRoleBinding \\\"anonymous-admin\\\" of ClusterRole \\\"cluster-admin\\\" to User \\\"system:anonymous\\\"\"}}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews",
+  "status": 201,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"spec\":{\"namespace\":\"default\"}}",
+  "response": "{\"kind\":\"SelfSubjectRulesReview\",\"apiVersion\":\"authorization.k8s.io/v1\",\"metadata\":{},\"spec\":{},\"status\":{\"resourceRules\":[{\"verbs\":[\"*\"],\"apiGroups\":[\"*\"],\"resources\":[\"*\"]}],\"nonResourceRules\":[{\"verbs\":[\"get\"],\"nonResourceURLs\":[\"/healthz\",\"/livez\",\"/readyz\",\"/version\",\"/version/\"]},{\"verbs\":[\"*\"],\"nonResourceURLs\":[\"*\"]}],\"incomplete\":false}}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/apis/authentication.k8s.io/v1/selfsubjectreviews",
+  "status": 201,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{}",
+  "response": "{\"kind\":\"SelfSubjectReview\",\"apiVersion\":\"authentication.k8s.io/v1\",\"metadata\":{\"creationTimestamp\":\"2027-01-01T23:57:16Z\"},\"status\":{\"userInfo\":{\"username\":\"system:anonymous\",\"groups\":[\"system:unauthenticated\"]}}}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/apis/authentication.k8s.io/v1/tokenreviews",
+  "status": 201,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"spec\":{\"token\":\"x\"}}",
+  "response": "{\"kind\":\"TokenReview\",\"apiVersion\":\"authentication.k8s.io/v1\",\"metadata\":{\"managedFields\":[{\"manager\":\"x\",\"operation\":\"Update\",\"apiVersion\":\"authentication.k8s.io/v1\",\"time\":\"2027-01-01T23:57:16Z\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:spec\":{\"f:token\":{}}}}]},\"spec\":{\"token\":\"x\"},\"status\":{\"user\":{},\"error\":\"invalid bearer token\"}}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces",
+  "status": 201,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"metadata\":{\"name\":\"ns1\"}}",
+  "response": "{\"kind\":\"Namespace\",\"apiVersion\":\"v1\",\"metadata\":{\"name\":\"ns1\",\"uid\":\"f59d920f-b07d-4e52-8223-dc484b709f77\",\"resourceVersion\":\"735\",\"creationTimestamp\":\"2027-01-01T23:57:16Z\",\"labels\":{\"kubernetes.io/metadata.name\":\"ns1\"},\"managedFields\":[{\"manager\":\"x\",\"operation\":\"Update\",\"apiVersion\":\"v1\",\"time\":\"2027-01-01T23:57:16Z\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:metadata\":{\"f:labels\":{\".\":{},\"f:kubernetes.io/metadata.name\":{}}}}}]},\"spec\":{\"finalizers\":[\"kubernetes\"]},\"status\":{\"phase\":\"Active\"}}\n"
+ },
+ {
+  "method": "DELETE",
+  "port": 6443,
+  "path": "/api/v1/namespaces/ns1",
+  "status": 200,
+  "type": "application/json",
+  "response": "{\"kind\":\"Namespace\",\"apiVersion\":\"v1\",\"metadata\":{\"name\":\"ns1\",\"uid\":\"f59d920f-b07d-4e52-8223-dc484b709f77\",\"resourceVersion\":\"738\",\"creationTimestamp\":\"2027-01-01T23:57:16Z\",\"deletionTimestamp\":\"2027-01-01T23:57:16Z\",\"labels\":{\"kubernetes.io/metadata.name\":\"ns1\"},\"managedFields\":[{\"manager\":\"x\",\"operation\":\"Update\",\"apiVersion\":\"v1\",\"time\":\"2027-01-01T23:57:16Z\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:metadata\":{\"f:labels\":{\".\":{},\"f:kubernetes.io/metadata.name\":{}}}}}]},\"spec\":{\"finalizers\":[\"kubernetes\"]},\"status\":{\"phase\":\"Terminating\"}}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v1/namespaces/ns1",
+  "status": 200,
+  "type": "application/json",
+  "response": "{\"kind\":\"Namespace\",\"apiVersion\":\"v1\",\"metadata\":{\"name\":\"ns1\",\"uid\":\"f59d920f-b07d-4e52-8223-dc484b709f77\",\"resourceVersion\":\"738\",\"creationTimestamp\":\"2027-01-01T23:57:16Z\",\"deletionTimestamp\":\"2027-01-01T23:57:16Z\",\"labels\":{\"kubernetes.io/metadata.name\":\"ns1\"},\"managedFields\":[{\"manager\":\"x\",\"operation\":\"Update\",\"apiVersion\":\"v1\",\"time\":\"2027-01-01T23:57:16Z\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:metadata\":{\"f:labels\":{\".\":{},\"f:kubernetes.io/metadata.name\":{}}}}}]},\"spec\":{\"finalizers\":[\"kubernetes\"]},\"status\":{\"phase\":\"Terminating\"}}\n"
+ },
+ {
+  "method": "PUT",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/configmaps/ycm",
+  "status": 200,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"metadata\":{\"name\":\"ycm\"},\"data\":{\"b\":\"2\"}}",
+  "response": "{\"kind\":\"ConfigMap\",\"apiVersion\":\"v1\",\"metadata\":{\"name\":\"ycm\",\"namespace\":\"default\",\"uid\":\"46e141a8-4d1b-4396-8e16-eb4aeb083edf\",\"resourceVersion\":\"739\",\"creationTimestamp\":\"2027-01-01T23:57:15Z\",\"managedFields\":[{\"manager\":\"x\",\"operation\":\"Update\",\"apiVersion\":\"v1\",\"time\":\"2027-01-01T23:57:16Z\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:data\":{\".\":{},\"f:b\":{}}}}]},\"data\":{\"b\":\"2\"}}\n"
+ },
+ {
+  "method": "PATCH",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/configmaps/ycm",
+  "status": 200,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/merge-patch+json"
+  },
+  "body": "{\"data\":{\"c\":\"3\"}}",
+  "response": "{\"kind\":\"ConfigMap\",\"apiVersion\":\"v1\",\"metadata\":{\"name\":\"ycm\",\"namespace\":\"default\",\"uid\":\"46e141a8-4d1b-4396-8e16-eb4aeb083edf\",\"resourceVersion\":\"740\",\"creationTimestamp\":\"2027-01-01T23:57:15Z\",\"managedFields\":[{\"manager\":\"x\",\"operation\":\"Update\",\"apiVersion\":\"v1\",\"time\":\"2027-01-01T23:57:16Z\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:data\":{\".\":{},\"f:b\":{},\"f:c\":{}}}}]},\"data\":{\"b\":\"2\",\"c\":\"3\"}}\n"
+ },
+ {
+  "method": "PATCH",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/configmaps/ycm",
+  "status": 200,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/strategic-merge-patch+json"
+  },
+  "body": "{\"data\":{\"b\":null}}",
+  "response": "{\"kind\":\"ConfigMap\",\"apiVersion\":\"v1\",\"metadata\":{\"name\":\"ycm\",\"namespace\":\"default\",\"uid\":\"46e141a8-4d1b-4396-8e16-eb4aeb083edf\",\"resourceVersion\":\"741\",\"creationTimestamp\":\"2027-01-01T23:57:15Z\",\"managedFields\":[{\"manager\":\"x\",\"operation\":\"Update\",\"apiVersion\":\"v1\",\"time\":\"2027-01-01T23:57:16Z\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:data\":{\".\":{},\"f:c\":{}}}}]},\"data\":{\"c\":\"3\"}}\n"
+ },
+ {
+  "method": "PATCH",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/configmaps/ycm",
+  "status": 200,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json-patch+json"
+  },
+  "body": "[{\"op\":\"add\",\"path\":\"/data/z\",\"value\":\"9\"}]",
+  "response": "{\"kind\":\"ConfigMap\",\"apiVersion\":\"v1\",\"metadata\":{\"name\":\"ycm\",\"namespace\":\"default\",\"uid\":\"46e141a8-4d1b-4396-8e16-eb4aeb083edf\",\"resourceVersion\":\"742\",\"creationTimestamp\":\"2027-01-01T23:57:15Z\",\"managedFields\":[{\"manager\":\"x\",\"operation\":\"Update\",\"apiVersion\":\"v1\",\"time\":\"2027-01-01T23:57:16Z\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:data\":{\".\":{},\"f:c\":{},\"f:z\":{}}}}]},\"data\":{\"c\":\"3\",\"z\":\"9\"}}\n"
+ },
+ {
+  "method": "PATCH",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/configmaps/ycm",
+  "status": 415,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/json"
+  },
+  "body": "{}",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"415: Unsupported Media Type\",\"reason\":\"UnsupportedMediaType\",\"details\":{},\"code\":415}\n"
+ },
+ {
+  "method": "PATCH",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/configmaps/ycm2?fieldManager=x",
+  "status": 201,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/apply-patch+yaml"
+  },
+  "body": "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ycm2\ndata:\n  a: \"1\"\n",
+  "response": "{\"kind\":\"ConfigMap\",\"apiVersion\":\"v1\",\"metadata\":{\"name\":\"ycm2\",\"namespace\":\"default\",\"uid\":\"312163e8-3933-4a79-84f7-63e635c094ef\",\"resourceVersion\":\"743\",\"creationTimestamp\":\"2027-01-01T23:57:16Z\",\"managedFields\":[{\"manager\":\"x\",\"operation\":\"Apply\",\"apiVersion\":\"v1\",\"time\":\"2027-01-01T23:57:16Z\",\"fieldsType\":\"FieldsV1\",\"fieldsV1\":{\"f:data\":{\"f:a\":{}}}}]},\"data\":{\"a\":\"1\"}}\n"
+ },
+ {
+  "method": "PATCH",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/configmaps/ycm2",
+  "status": 422,
+  "type": "application/json",
+  "header": {
+   "Content-Type": "application/apply-patch+yaml"
+  },
+  "body": "{}",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"PatchOptions.meta.k8s.io \\\"\\\" is invalid: fieldManager: Required value: is required for apply patch\",\"reason\":\"Invalid\",\"details\":{\"group\":\"meta.k8s.io\",\"kind\":\"PatchOptions\",\"causes\":[{\"reason\":\"FieldValueRequired\",\"message\":\"Required value: is required for apply patch\",\"field\":\"fieldManager\"}]},\"code\":422}\n"
+ },
+ {
+  "method": "DELETE",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/configmaps/ycm",
+  "status": 200,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Success\",\"details\":{\"name\":\"ycm\",\"kind\":\"configmaps\",\"uid\":\"46e141a8-4d1b-4396-8e16-eb4aeb083edf\"}}\n"
+ },
+ {
+  "method": "DELETE",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/configmaps/ycm",
+  "status": 404,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"configmaps \\\"ycm\\\" not found\",\"reason\":\"NotFound\",\"details\":{\"name\":\"ycm\",\"kind\":\"configmaps\"},\"code\":404}\n"
+ },
+ {
+  "method": "DELETE",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/configmaps?labelSelector=a%3Db",
+  "status": 200,
+  "type": "application/json",
+  "response": "{\"kind\":\"ConfigMapList\",\"apiVersion\":\"v1\",\"metadata\":{\"resourceVersion\":\"744\"},\"items\":[]}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods?fieldSelector=foo%3Dbar",
+  "status": 400,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"field label not supported: foo\",\"reason\":\"BadRequest\",\"code\":400}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods?labelSelector=%21%21",
+  "status": 400,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"unable to parse requirement: found '!', expected: identifier\",\"reason\":\"BadRequest\",\"code\":400}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods?limit=1",
+  "status": 200,
+  "type": "application/json",
+  "header": {
+   "Accept": "application/json;as=Table;v=v1;g=meta.k8s.io"
+  },
+  "skipBody": true
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v1/nodes",
+  "status": 406,
+  "type": "application/json",
+  "header": {
+   "Accept": "text/html"
+  },
+  "response": "{\n  \"kind\": \"Status\",\n  \"apiVersion\": \"v1\",\n  \"metadata\": {},\n  \"status\": \"Failure\",\n  \"message\": \"406: Not Acceptable\\n\\nAvailable representations: application/json, application/yaml, application/vnd.kubernetes.protobuf, application/json;stream=watch, application/vnd.kubernetes.protobuf;stream=watch\",\n  \"reason\": \"NotAcceptable\",\n  \"details\": {},\n  \"code\": 406\n}"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods/nope/exec?command=id",
+  "status": 404,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"pods \\\"nope\\\" not found\",\"reason\":\"NotFound\",\"details\":{\"name\":\"nope\",\"kind\":\"pods\"},\"code\":404}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods/nope/log",
+  "status": 404,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"pods \\\"nope\\\" not found\",\"reason\":\"NotFound\",\"details\":{\"name\":\"nope\",\"kind\":\"pods\"},\"code\":404}\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods/evil/exec",
+  "status": 400,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"Upgrade request required\",\"reason\":\"BadRequest\",\"code\":400}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods/evil/exec?command=id&stdout=1",
+  "status": 400,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"Upgrade request required\",\"reason\":\"BadRequest\",\"code\":400}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods/evil/log",
+  "status": 200,
+  "type": "text/plain",
+  "response": "hi\nuid=0(root) gid=0(root) groups=0(root),1(bin),2(daemon),3(sys),4(adm),6(disk),10(wheel),11(floppy),20(dialout),26(tape),27(video)\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods/evil/log?container=zz",
+  "status": 400,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"container zz is not valid for pod evil\",\"reason\":\"BadRequest\",\"code\":400}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v1/namespaces/default/pods/badimg/log",
+  "status": 400,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"container \\\"c\\\" in pod \\\"badimg\\\" is waiting to start: trying and failing to pull image\",\"reason\":\"BadRequest\",\"code\":400}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/healthz?verbose",
+  "status": 200,
+  "type": "text/plain; charset=utf-8",
+  "response": "[+]ping ok\n[+]log ok\n[+]etcd ok\n[+]poststarthook/start-apiserver-admission-initializer ok\n[+]poststarthook/generic-apiserver-start-informers ok\n[+]poststarthook/priority-and-fairness-config-consumer ok\n[+]poststarthook/priority-and-fairness-filter ok\n[+]poststarthook/storage-object-count-tracker-hook ok\n[+]poststarthook/start-apiextensions-informers ok\n[+]poststarthook/start-apiextensions-controllers ok\n[+]poststarthook/crd-informer-synced ok\n[+]poststarthook/start-system-namespaces-controller ok\n[+]poststarthook/start-cluster-authentication-info-controller ok\n[+]poststarthook/start-kube-apiserver-identity-lease-controller ok\n[+]poststarthook/start-kube-apiserver-identity-lease-garbage-collector ok\n[+]poststarthook/start-legacy-token-tracking-controller ok\n[+]poststarthook/start-service-ip-repair-controllers ok\n[+]poststarthook/rbac/bootstrap-roles ok\n[+]poststarthook/scheduling/bootstrap-system-priority-classes ok\n[+]poststarthook/priority-and-fairness-config-producer ok\n[+]poststarthook/bootstrap-controller ok\n[+]poststarthook/start-kubernetes-service-cidr-controller ok\n[+]poststarthook/aggregator-reload-proxy-client-cert ok\n[+]poststarthook/start-kube-aggregator-informers ok\n[+]poststarthook/apiservice-status-local-available-controller ok\n[+]poststarthook/apiservice-status-remote-available-controller ok\n[+]poststarthook/apiservice-registration-controller ok\n[+]poststarthook/apiservice-discovery-controller ok\n[+]poststarthook/kube-apiserver-autoregistration ok\n[+]autoregister-completion ok\n[+]poststarthook/apiservice-openapi-controller ok\n[+]poststarthook/apiservice-openapiv3-controller ok\nhealthz check passed\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/livez?verbose",
+  "status": 200,
+  "type": "text/plain; charset=utf-8",
+  "response": "[+]ping ok\n[+]log ok\n[+]etcd ok\n[+]poststarthook/start-apiserver-admission-initializer ok\n[+]poststarthook/generic-apiserver-start-informers ok\n[+]poststarthook/priority-and-fairness-config-consumer ok\n[+]poststarthook/priority-and-fairness-filter ok\n[+]poststarthook/storage-object-count-tracker-hook ok\n[+]poststarthook/start-apiextensions-informers ok\n[+]poststarthook/start-apiextensions-controllers ok\n[+]poststarthook/crd-informer-synced ok\n[+]poststarthook/start-system-namespaces-controller ok\n[+]poststarthook/start-cluster-authentication-info-controller ok\n[+]poststarthook/start-kube-apiserver-identity-lease-controller ok\n[+]poststarthook/start-kube-apiserver-identity-lease-garbage-collector ok\n[+]poststarthook/start-legacy-token-tracking-controller ok\n[+]poststarthook/start-service-ip-repair-controllers ok\n[+]poststarthook/rbac/bootstrap-roles ok\n[+]poststarthook/scheduling/bootstrap-system-priority-classes ok\n[+]poststarthook/priority-and-fairness-config-producer ok\n[+]poststarthook/bootstrap-controller ok\n[+]poststarthook/start-kubernetes-service-cidr-controller ok\n[+]poststarthook/aggregator-reload-proxy-client-cert ok\n[+]poststarthook/start-kube-aggregator-informers ok\n[+]poststarthook/apiservice-status-local-available-controller ok\n[+]poststarthook/apiservice-status-remote-available-controller ok\n[+]poststarthook/apiservice-registration-controller ok\n[+]poststarthook/apiservice-discovery-controller ok\n[+]poststarthook/kube-apiserver-autoregistration ok\n[+]autoregister-completion ok\n[+]poststarthook/apiservice-openapi-controller ok\n[+]poststarthook/apiservice-openapiv3-controller ok\nlivez check passed\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/readyz?verbose",
+  "status": 200,
+  "type": "text/plain; charset=utf-8",
+  "response": "[+]ping ok\n[+]log ok\n[+]etcd ok\n[+]etcd-readiness ok\n[+]informer-sync ok\n[+]poststarthook/start-apiserver-admission-initializer ok\n[+]poststarthook/generic-apiserver-start-informers ok\n[+]poststarthook/priority-and-fairness-config-consumer ok\n[+]poststarthook/priority-and-fairness-filter ok\n[+]poststarthook/storage-object-count-tracker-hook ok\n[+]poststarthook/start-apiextensions-informers ok\n[+]poststarthook/start-apiextensions-controllers ok\n[+]poststarthook/crd-informer-synced ok\n[+]poststarthook/start-system-namespaces-controller ok\n[+]poststarthook/start-cluster-authentication-info-controller ok\n[+]poststarthook/start-kube-apiserver-identity-lease-controller ok\n[+]poststarthook/start-kube-apiserver-identity-lease-garbage-collector ok\n[+]poststarthook/start-legacy-token-tracking-controller ok\n[+]poststarthook/start-service-ip-repair-controllers ok\n[+]poststarthook/rbac/bootstrap-roles ok\n[+]poststarthook/scheduling/bootstrap-system-priority-classes ok\n[+]poststarthook/priority-and-fairness-config-producer ok\n[+]poststarthook/bootstrap-controller ok\n[+]poststarthook/start-kubernetes-service-cidr-controller ok\n[+]poststarthook/aggregator-reload-proxy-client-cert ok\n[+]poststarthook/start-kube-aggregator-informers ok\n[+]poststarthook/apiservice-status-local-available-controller ok\n[+]poststarthook/apiservice-status-remote-available-controller ok\n[+]poststarthook/apiservice-registration-controller ok\n[+]poststarthook/apiservice-discovery-controller ok\n[+]poststarthook/kube-apiserver-autoregistration ok\n[+]autoregister-completion ok\n[+]poststarthook/apiservice-openapi-controller ok\n[+]poststarthook/apiservice-openapiv3-controller ok\n[+]shutdown ok\nreadyz check passed\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/healthz/etcd",
+  "status": 200,
+  "type": "text/plain; charset=utf-8",
+  "response": "ok"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/metrics",
+  "status": 200,
+  "type": "text/plain; version=0.0.4; charset=utf-8; escaping=underscores",
+  "skipBody": true
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/logs/",
+  "status": 404,
+  "type": "text/plain; charset=utf-8",
+  "response": "404 page not found\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/debug/pprof/",
+  "status": 404,
+  "type": "text/plain; charset=utf-8",
+  "response": "404 page not found\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/swagger.json",
+  "status": 404,
+  "type": "text/plain; charset=utf-8",
+  "response": "404 page not found\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/swaggerapi",
+  "status": 404,
+  "type": "text/plain; charset=utf-8",
+  "response": "404 page not found\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/ui",
+  "status": 404,
+  "type": "text/plain; charset=utf-8",
+  "response": "404 page not found\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/openapi",
+  "status": 404,
+  "type": "text/plain; charset=utf-8",
+  "response": "404 page not found\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/.well-known/openid-configuration",
+  "status": 200,
+  "type": "application/json",
+  "response": "{\"issuer\":\"https://kubernetes.default.svc.cluster.local\",\"jwks_uri\":\"https://192.168.5.15:6443/openid/v1/jwks\",\"response_types_supported\":[\"id_token\"],\"subject_types_supported\":[\"public\"],\"id_token_signing_alg_values_supported\":[\"RS256\"]}"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/openid/v1/jwks",
+  "status": 200,
+  "type": "application/jwk-set+json",
+  "response": "{\"keys\":[{\"use\":\"sig\",\"kty\":\"RSA\",\"kid\":\"jyYH9ZgL0B87_6dMc-2pVxps9LvVB8I0fDDV3jz6Afs\",\"alg\":\"RS256\",\"n\":\"suov-6GcowVT4C31RReqLLQDx7WcGEErerkyaxp-3yIkMPuiYaCkuz2n1LXcefLJLYa5FbcCju05PQz77xuGZuF4eGEi43CzHgtuzZXyy3p7GpKFmj6DVpBKCDLp0Y-MBG2QyfZnfGvEHfj-quL3-q7skO9l2d-ySbybeCxLbzp3wF-3dW7YGeJz_UID-SaPqhAYwiHGA0tdixsl-wuB4OaSTXuOL82CllvD28ZmP0X4EwH9vVCgx1Rss-10i1p09QwFpWpkVqxQhEFW5E6cH2cMX2WpTwt49TgQz6lnEvpBc0t4ZyzNjz9PLnc7BUUuILU2bycH-qow2mJ3yLxQ3Q\",\"e\":\"AQAB\"}]}"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/statusz",
+  "status": 404,
+  "type": "text/plain; charset=utf-8",
+  "response": "404 page not found\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/flagz",
+  "status": 404,
+  "type": "text/plain; charset=utf-8",
+  "response": "404 page not found\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/v1-k3s/config",
+  "status": 403,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"forbidden\",\"reason\":\"Forbidden\",\"code\":403}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/v1-k3s/server-bootstrap",
+  "status": 403,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"forbidden\",\"reason\":\"Forbidden\",\"code\":403}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/static/",
+  "status": 200,
+  "type": "text/html; charset=utf-8",
+  "response": "<!doctype html>\n<meta name=\"viewport\" content=\"width=device-width\">\n<pre>\n<a href=\"charts/\">charts/</a>\n</pre>\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/db/info",
+  "status": 400,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"etcd datastore disabled\",\"reason\":\"BadRequest\",\"code\":400}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/index.html",
+  "status": 200,
+  "type": "application/json",
+  "response": "{\n  \"paths\": [\n    \"/.well-known/openid-configuration\",\n    \"/api\",\n    \"/api/v1\",\n    \"/apis\",\n    \"/apis/\",\n    \"/apis/admissionregistration.k8s.io\",\n    \"/apis/admissionregistration.k8s.io/v1\",\n    \"/apis/apiextensions.k8s.io\",\n    \"/apis/apiextensions.k8s.io/v1\",\n    \"/apis/apiregistration.k8s.io\",\n    \"/apis/apiregistration.k8s.io/v1\",\n    \"/apis/apps\",\n    \"/apis/apps/v1\",\n    \"/apis/authentication.k8s.io\",\n    \"/apis/authentication.k8s.io/v1\",\n    \"/apis/authorization.k8s.io\",\n    \"/apis/authorization.k8s.io/v1\",\n    \"/apis/autoscaling\",\n    \"/apis/autoscaling/v1\",\n    \"/apis/autoscaling/v2\",\n    \"/apis/batch\",\n    \"/apis/batch/v1\",\n    \"/apis/certificates.k8s.io\",\n    \"/apis/certificates.k8s.io/v1\",\n    \"/apis/coordination.k8s.io\",\n    \"/apis/coordination.k8s.io/v1\",\n    \"/apis/discovery.k8s.io\",\n    \"/apis/discovery.k8s.io/v1\",\n    \"/apis/events.k8s.io\",\n    \"/apis/events.k8s.io/v1\",\n    \"/apis/flowcontrol.apiserver.k8s.io\",\n    \"/apis/flowcontrol.apiserver.k8s.io/v1\",\n    \"/apis/helm.cattle.io\",\n    \"/apis/helm.cattle.io/v1\",\n    \"/apis/k3s.cattle.io\",\n    \"/apis/k3s.cattle.io/v1\",\n    \"/apis/metrics.k8s.io\",\n    \"/apis/metrics.k8s.io/v1beta1\",\n    \"/apis/networking.k8s.io\",\n    \"/apis/networking.k8s.io/v1\",\n    \"/apis/node.k8s.io\",\n    \"/apis/node.k8s.io/v1\",\n    \"/apis/policy\",\n    \"/apis/policy/v1\",\n    \"/apis/rbac.authorization.k8s.io\",\n    \"/apis/rbac.authorization.k8s.io/v1\",\n    \"/apis/resource.k8s.io\",\n    \"/apis/resource.k8s.io/v1\",\n    \"/apis/scheduling.k8s.io\",\n    \"/apis/scheduling.k8s.io/v1\",\n    \"/apis/storage.k8s.io\",\n    \"/apis/storage.k8s.io/v1\",\n    \"/healthz\",\n    \"/healthz/autoregister-completion\",\n    \"/healthz/etcd\",\n    \"/healthz/log\",\n    \"/healthz/ping\",\n    \"/healthz/poststarthook/aggregator-reload-proxy-client-cert\",\n    \"/healthz/poststarthook/apiservice-discovery-controller\",\n    \"/healthz/poststarthook/apiservice-openapi-controller\",\n    \"/healthz/poststarthook/apiservice-openapiv3-controller\",\n    \"/healthz/poststarthook/apiservice-registration-controller\",\n    \"/healthz/poststarthook/apiservice-status-local-available-controller\",\n    \"/healthz/poststarthook/apiservice-status-remote-available-controller\",\n    \"/healthz/poststarthook/bootstrap-controller\",\n    \"/healthz/poststarthook/crd-informer-synced\",\n    \"/healthz/poststarthook/generic-apiserver-start-informers\",\n    \"/healthz/poststarthook/kube-apiserver-autoregistration\",\n    \"/healthz/poststarthook/priority-and-fairness-config-consumer\",\n    \"/healthz/poststarthook/priority-and-fairness-config-producer\",\n    \"/healthz/poststarthook/priority-and-fairness-filter\",\n    \"/healthz/poststarthook/rbac/bootstrap-roles\",\n    \"/healthz/poststarthook/scheduling/bootstrap-system-priority-classes\",\n    \"/healthz/poststarthook/start-apiextensions-controllers\",\n    \"/healthz/poststarthook/start-apiextensions-informers\",\n    \"/healthz/poststarthook/start-apiserver-admission-initializer\",\n    \"/healthz/poststarthook/start-cluster-authentication-info-controller\",\n    \"/healthz/poststarthook/start-kube-aggregator-informers\",\n    \"/healthz/poststarthook/start-kube-apiserver-identity-lease-controller\",\n    \"/healthz/poststarthook/start-kube-apiserver-identity-lease-garbage-collector\",\n    \"/healthz/poststarthook/start-kubernetes-service-cidr-controller\",\n    \"/healthz/poststarthook/start-legacy-token-tracking-controller\",\n    \"/healthz/poststarthook/start-service-ip-repair-controllers\",\n    \"/healthz/poststarthook/start-system-namespaces-controller\",\n    \"/healthz/poststarthook/storage-object-count-tracker-hook\",\n    \"/livez\",\n    \"/livez/autoregister-completion\",\n    \"/livez/etcd\",\n    \"/livez/log\",\n    \"/livez/ping\",\n    \"/livez/poststarthook/aggregator-reload-proxy-client-cert\",\n    \"/livez/poststarthook/apiservice-discovery-controller\",\n    \"/livez/poststarthook/apiservice-openapi-controller\",\n    \"/livez/poststarthook/apiservice-openapiv3-controller\",\n    \"/livez/poststarthook/apiservice-registration-controller\",\n    \"/livez/poststarthook/apiservice-status-local-available-controller\",\n    \"/livez/poststarthook/apiservice-status-remote-available-controller\",\n    \"/livez/poststarthook/bootstrap-controller\",\n    \"/livez/poststarthook/crd-informer-synced\",\n    \"/livez/poststarthook/generic-apiserver-start-informers\",\n    \"/livez/poststarthook/kube-apiserver-autoregistration\",\n    \"/livez/poststarthook/priority-and-fairness-config-consumer\",\n    \"/livez/poststarthook/priority-and-fairness-config-producer\",\n    \"/livez/poststarthook/priority-and-fairness-filter\",\n    \"/livez/poststarthook/rbac/bootstrap-roles\",\n    \"/livez/poststarthook/scheduling/bootstrap-system-priority-classes\",\n    \"/livez/poststarthook/start-apiextensions-controllers\",\n    \"/livez/poststarthook/start-apiextensions-informers\",\n    \"/livez/poststarthook/start-apiserver-admission-initializer\",\n    \"/livez/poststarthook/start-cluster-authentication-info-controller\",\n    \"/livez/poststarthook/start-kube-aggregator-informers\",\n    \"/livez/poststarthook/start-kube-apiserver-identity-lease-controller\",\n    \"/livez/poststarthook/start-kube-apiserver-identity-lease-garbage-collector\",\n    \"/livez/poststarthook/start-kubernetes-service-cidr-controller\",\n    \"/livez/poststarthook/start-legacy-token-tracking-controller\",\n    \"/livez/poststarthook/start-service-ip-repair-controllers\",\n    \"/livez/poststarthook/start-system-namespaces-controller\",\n    \"/livez/poststarthook/storage-object-count-tracker-hook\",\n    \"/metrics\",\n    \"/metrics/slis\",\n    \"/openapi/v2\",\n    \"/openapi/v3\",\n    \"/openapi/v3/\",\n    \"/openid/v1/jwks\",\n    \"/readyz\",\n    \"/readyz/autoregister-completion\",\n    \"/readyz/etcd\",\n    \"/readyz/etcd-readiness\",\n    \"/readyz/informer-sync\",\n    \"/readyz/log\",\n    \"/readyz/ping\",\n    \"/readyz/poststarthook/aggregator-reload-proxy-client-cert\",\n    \"/readyz/poststarthook/apiservice-discovery-controller\",\n    \"/readyz/poststarthook/apiservice-openapi-controller\",\n    \"/readyz/poststarthook/apiservice-openapiv3-controller\",\n    \"/readyz/poststarthook/apiservice-registration-controller\",\n    \"/readyz/poststarthook/apiservice-status-local-available-controller\",\n    \"/readyz/poststarthook/apiservice-status-remote-available-controller\",\n    \"/readyz/poststarthook/bootstrap-controller\",\n    \"/readyz/poststarthook/crd-informer-synced\",\n    \"/readyz/poststarthook/generic-apiserver-start-informers\",\n    \"/readyz/poststarthook/kube-apiserver-autoregistration\",\n    \"/readyz/poststarthook/priority-and-fairness-config-consumer\",\n    \"/readyz/poststarthook/priority-and-fairness-config-producer\",\n    \"/readyz/poststarthook/priority-and-fairness-filter\",\n    \"/readyz/poststarthook/rbac/bootstrap-roles\",\n    \"/readyz/poststarthook/scheduling/bootstrap-system-priority-classes\",\n    \"/readyz/poststarthook/start-apiextensions-controllers\",\n    \"/readyz/poststarthook/start-apiextensions-informers\",\n    \"/readyz/poststarthook/start-apiserver-admission-initializer\",\n    \"/readyz/poststarthook/start-cluster-authentication-info-controller\",\n    \"/readyz/poststarthook/start-kube-aggregator-informers\",\n    \"/readyz/poststarthook/start-kube-apiserver-identity-lease-controller\",\n    \"/readyz/poststarthook/start-kube-apiserver-identity-lease-garbage-collector\",\n    \"/readyz/poststarthook/start-kubernetes-service-cidr-controller\",\n    \"/readyz/poststarthook/start-legacy-token-tracking-controller\",\n    \"/readyz/poststarthook/start-service-ip-repair-controllers\",\n    \"/readyz/poststarthook/start-system-namespaces-controller\",\n    \"/readyz/poststarthook/storage-object-count-tracker-hook\",\n    \"/readyz/shutdown\",\n    \"/version\"\n  ]\n}"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/favicon.ico",
+  "status": 404,
+  "type": "text/plain; charset=utf-8",
+  "response": "404 page not found\n"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/",
+  "status": 200,
+  "type": "application/json",
+  "response": "{\n  \"paths\": [\n    \"/.well-known/openid-configuration\",\n    \"/api\",\n    \"/api/v1\",\n    \"/apis\",\n    \"/apis/\",\n    \"/apis/admissionregistration.k8s.io\",\n    \"/apis/admissionregistration.k8s.io/v1\",\n    \"/apis/apiextensions.k8s.io\",\n    \"/apis/apiextensions.k8s.io/v1\",\n    \"/apis/apiregistration.k8s.io\",\n    \"/apis/apiregistration.k8s.io/v1\",\n    \"/apis/apps\",\n    \"/apis/apps/v1\",\n    \"/apis/authentication.k8s.io\",\n    \"/apis/authentication.k8s.io/v1\",\n    \"/apis/authorization.k8s.io\",\n    \"/apis/authorization.k8s.io/v1\",\n    \"/apis/autoscaling\",\n    \"/apis/autoscaling/v1\",\n    \"/apis/autoscaling/v2\",\n    \"/apis/batch\",\n    \"/apis/batch/v1\",\n    \"/apis/certificates.k8s.io\",\n    \"/apis/certificates.k8s.io/v1\",\n    \"/apis/coordination.k8s.io\",\n    \"/apis/coordination.k8s.io/v1\",\n    \"/apis/discovery.k8s.io\",\n    \"/apis/discovery.k8s.io/v1\",\n    \"/apis/events.k8s.io\",\n    \"/apis/events.k8s.io/v1\",\n    \"/apis/flowcontrol.apiserver.k8s.io\",\n    \"/apis/flowcontrol.apiserver.k8s.io/v1\",\n    \"/apis/helm.cattle.io\",\n    \"/apis/helm.cattle.io/v1\",\n    \"/apis/k3s.cattle.io\",\n    \"/apis/k3s.cattle.io/v1\",\n    \"/apis/metrics.k8s.io\",\n    \"/apis/metrics.k8s.io/v1beta1\",\n    \"/apis/networking.k8s.io\",\n    \"/apis/networking.k8s.io/v1\",\n    \"/apis/node.k8s.io\",\n    \"/apis/node.k8s.io/v1\",\n    \"/apis/policy\",\n    \"/apis/policy/v1\",\n    \"/apis/rbac.authorization.k8s.io\",\n    \"/apis/rbac.authorization.k8s.io/v1\",\n    \"/apis/resource.k8s.io\",\n    \"/apis/resource.k8s.io/v1\",\n    \"/apis/scheduling.k8s.io\",\n    \"/apis/scheduling.k8s.io/v1\",\n    \"/apis/storage.k8s.io\",\n    \"/apis/storage.k8s.io/v1\",\n    \"/healthz\",\n    \"/healthz/autoregister-completion\",\n    \"/healthz/etcd\",\n    \"/healthz/log\",\n    \"/healthz/ping\",\n    \"/healthz/poststarthook/aggregator-reload-proxy-client-cert\",\n    \"/healthz/poststarthook/apiservice-discovery-controller\",\n    \"/healthz/poststarthook/apiservice-openapi-controller\",\n    \"/healthz/poststarthook/apiservice-openapiv3-controller\",\n    \"/healthz/poststarthook/apiservice-registration-controller\",\n    \"/healthz/poststarthook/apiservice-status-local-available-controller\",\n    \"/healthz/poststarthook/apiservice-status-remote-available-controller\",\n    \"/healthz/poststarthook/bootstrap-controller\",\n    \"/healthz/poststarthook/crd-informer-synced\",\n    \"/healthz/poststarthook/generic-apiserver-start-informers\",\n    \"/healthz/poststarthook/kube-apiserver-autoregistration\",\n    \"/healthz/poststarthook/priority-and-fairness-config-consumer\",\n    \"/healthz/poststarthook/priority-and-fairness-config-producer\",\n    \"/healthz/poststarthook/priority-and-fairness-filter\",\n    \"/healthz/poststarthook/rbac/bootstrap-roles\",\n    \"/healthz/poststarthook/scheduling/bootstrap-system-priority-classes\",\n    \"/healthz/poststarthook/start-apiextensions-controllers\",\n    \"/healthz/poststarthook/start-apiextensions-informers\",\n    \"/healthz/poststarthook/start-apiserver-admission-initializer\",\n    \"/healthz/poststarthook/start-cluster-authentication-info-controller\",\n    \"/healthz/poststarthook/start-kube-aggregator-informers\",\n    \"/healthz/poststarthook/start-kube-apiserver-identity-lease-controller\",\n    \"/healthz/poststarthook/start-kube-apiserver-identity-lease-garbage-collector\",\n    \"/healthz/poststarthook/start-kubernetes-service-cidr-controller\",\n    \"/healthz/poststarthook/start-legacy-token-tracking-controller\",\n    \"/healthz/poststarthook/start-service-ip-repair-controllers\",\n    \"/healthz/poststarthook/start-system-namespaces-controller\",\n    \"/healthz/poststarthook/storage-object-count-tracker-hook\",\n    \"/livez\",\n    \"/livez/autoregister-completion\",\n    \"/livez/etcd\",\n    \"/livez/log\",\n    \"/livez/ping\",\n    \"/livez/poststarthook/aggregator-reload-proxy-client-cert\",\n    \"/livez/poststarthook/apiservice-discovery-controller\",\n    \"/livez/poststarthook/apiservice-openapi-controller\",\n    \"/livez/poststarthook/apiservice-openapiv3-controller\",\n    \"/livez/poststarthook/apiservice-registration-controller\",\n    \"/livez/poststarthook/apiservice-status-local-available-controller\",\n    \"/livez/poststarthook/apiservice-status-remote-available-controller\",\n    \"/livez/poststarthook/bootstrap-controller\",\n    \"/livez/poststarthook/crd-informer-synced\",\n    \"/livez/poststarthook/generic-apiserver-start-informers\",\n    \"/livez/poststarthook/kube-apiserver-autoregistration\",\n    \"/livez/poststarthook/priority-and-fairness-config-consumer\",\n    \"/livez/poststarthook/priority-and-fairness-config-producer\",\n    \"/livez/poststarthook/priority-and-fairness-filter\",\n    \"/livez/poststarthook/rbac/bootstrap-roles\",\n    \"/livez/poststarthook/scheduling/bootstrap-system-priority-classes\",\n    \"/livez/poststarthook/start-apiextensions-controllers\",\n    \"/livez/poststarthook/start-apiextensions-informers\",\n    \"/livez/poststarthook/start-apiserver-admission-initializer\",\n    \"/livez/poststarthook/start-cluster-authentication-info-controller\",\n    \"/livez/poststarthook/start-kube-aggregator-informers\",\n    \"/livez/poststarthook/start-kube-apiserver-identity-lease-controller\",\n    \"/livez/poststarthook/start-kube-apiserver-identity-lease-garbage-collector\",\n    \"/livez/poststarthook/start-kubernetes-service-cidr-controller\",\n    \"/livez/poststarthook/start-legacy-token-tracking-controller\",\n    \"/livez/poststarthook/start-service-ip-repair-controllers\",\n    \"/livez/poststarthook/start-system-namespaces-controller\",\n    \"/livez/poststarthook/storage-object-count-tracker-hook\",\n    \"/metrics\",\n    \"/metrics/slis\",\n    \"/openapi/v2\",\n    \"/openapi/v3\",\n    \"/openapi/v3/\",\n    \"/openid/v1/jwks\",\n    \"/readyz\",\n    \"/readyz/autoregister-completion\",\n    \"/readyz/etcd\",\n    \"/readyz/etcd-readiness\",\n    \"/readyz/informer-sync\",\n    \"/readyz/log\",\n    \"/readyz/ping\",\n    \"/readyz/poststarthook/aggregator-reload-proxy-client-cert\",\n    \"/readyz/poststarthook/apiservice-discovery-controller\",\n    \"/readyz/poststarthook/apiservice-openapi-controller\",\n    \"/readyz/poststarthook/apiservice-openapiv3-controller\",\n    \"/readyz/poststarthook/apiservice-registration-controller\",\n    \"/readyz/poststarthook/apiservice-status-local-available-controller\",\n    \"/readyz/poststarthook/apiservice-status-remote-available-controller\",\n    \"/readyz/poststarthook/bootstrap-controller\",\n    \"/readyz/poststarthook/crd-informer-synced\",\n    \"/readyz/poststarthook/generic-apiserver-start-informers\",\n    \"/readyz/poststarthook/kube-apiserver-autoregistration\",\n    \"/readyz/poststarthook/priority-and-fairness-config-consumer\",\n    \"/readyz/poststarthook/priority-and-fairness-config-producer\",\n    \"/readyz/poststarthook/priority-and-fairness-filter\",\n    \"/readyz/poststarthook/rbac/bootstrap-roles\",\n    \"/readyz/poststarthook/scheduling/bootstrap-system-priority-classes\",\n    \"/readyz/poststarthook/start-apiextensions-controllers\",\n    \"/readyz/poststarthook/start-apiextensions-informers\",\n    \"/readyz/poststarthook/start-apiserver-admission-initializer\",\n    \"/readyz/poststarthook/start-cluster-authentication-info-controller\",\n    \"/readyz/poststarthook/start-kube-aggregator-informers\",\n    \"/readyz/poststarthook/start-kube-apiserver-identity-lease-controller\",\n    \"/readyz/poststarthook/start-kube-apiserver-identity-lease-garbage-collector\",\n    \"/readyz/poststarthook/start-kubernetes-service-cidr-controller\",\n    \"/readyz/poststarthook/start-legacy-token-tracking-controller\",\n    \"/readyz/poststarthook/start-service-ip-repair-controllers\",\n    \"/readyz/poststarthook/start-system-namespaces-controller\",\n    \"/readyz/poststarthook/storage-object-count-tracker-hook\",\n    \"/readyz/shutdown\",\n    \"/version\"\n  ]\n}"
+ },
+ {
+  "method": "OPTIONS",
+  "port": 6443,
+  "path": "/api",
+  "status": 405,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"the server does not allow this method on the requested resource\",\"reason\":\"MethodNotAllowed\",\"details\":{},\"code\":405}\n"
+ },
+ {
+  "method": "HEAD",
+  "port": 6443,
+  "path": "/api/v1/pods",
+  "status": 405,
+  "type": "application/json",
+  "response": ""
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v1/proxy/nodes/x",
+  "status": 404,
+  "type": "application/json",
+  "response": "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"metadata\":{},\"status\":\"Failure\",\"message\":\"the server could not find the requested resource\",\"reason\":\"NotFound\",\"details\":{},\"code\":404}\n"
+ },
+ {
+  "method": "GET",
+  "port": 6443,
+  "path": "/api/v1/nodes/lima-k3sref/proxy/healthz",
+  "status": 200,
+  "type": "text/plain; charset=utf-8",
+  "response": "ok"
+ },
+ {
+  "method": "POST",
+  "port": 6443,
+  "path": "/api/v1/nodes/lima-k3sref/proxy/run/default/evil/c",
+  "status": 500,
+  "type": "text/plain; charset=utf-8",
+  "header": {
+   "Content-Type": "application/x-www-form-urlencoded"
+  },
+  "body": "cmd=id",
+  "response": "rpc error: code = Unknown desc = failed to exec in container: failed to start exec \"dc7d6704a7bcdcf9b6b2ae790359428066af10ff71cf5d4850080a14f68ba9da\": OCI runtime exec failed: exec failed: unable to start container process: exec: \"\": executable file not found in $PATH"
+ }
+]

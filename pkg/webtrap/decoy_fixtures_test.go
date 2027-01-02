@@ -275,9 +275,9 @@ func TestWebSimulationsConsistentWithVFSAndShell(t *testing.T) {
 		// Local curl inside SSH reads per-IP VFS files through Vite /@fs/.
 		res := deck.Exec(t.Context(), &holodeck.ExecRequest{
 			RemoteAddr: ip, User: "root", AuthMethod: "ssh/password",
-			Cmd: "echo vite-live > /tmp/vite_note.txt && curl -s 'http://localhost:5173/@fs/tmp/vite_note.txt?raw??'",
+			Cmd: "echo vite-live > /tmp/vite_note.txt && curl -s 'http://localhost:5173/@fs/tmp/vite_note.txt?import&raw??'",
 		})
-		if res.ExitCode != 0 || res.Stdout != `export default "vite-live\n"` {
+		if res.ExitCode != 0 || !strings.HasPrefix(res.Stdout, `export default "vite-live\n"`+"\n//# sourceMappingURL=data:application/json;base64,") {
 			t.Fatalf("local curl vite /@fs/ = exit %d stdout=%q stderr=%q", res.ExitCode, res.Stdout, res.Stderr)
 		}
 

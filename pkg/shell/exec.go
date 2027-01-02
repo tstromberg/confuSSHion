@@ -90,7 +90,8 @@ func (s *Shell) call(ctx context.Context, c *syntax.CallExpr, f fds) int {
 		for k, v := range vars {
 			s.setVar(k, v)
 		}
-		return b(ctx, &Proc{Sh: s, Args: args, Env: s.env(), Stdin: f.in, Stdout: f.out, Stderr: f.err, PID: s.PID})
+		status := b(ctx, &Proc{Sh: s, Args: args, Env: s.env(), Stdin: f.in, Stdout: f.out, Stderr: f.err, PID: s.PID})
+		return s.wrote(f, args[0], true, status)
 	}
 	env := s.env()
 	maps.Copy(env, vars)
@@ -99,7 +100,7 @@ func (s *Shell) call(ctx context.Context, c *syntax.CallExpr, f fds) int {
 
 // exec runs the program named by args[0].
 func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, f fds) int {
-	return s.execNamed(ctx, args[0], args, env, f)
+	return s.wrote(f, args[0], false, s.execNamed(ctx, args[0], args, env, f))
 }
 
 // execNamed runs the program name with the argument vector args.

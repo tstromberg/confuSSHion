@@ -1,7 +1,7 @@
 package wolfi
 
 import (
-	"encoding/base64"
+	_ "embed"
 	"fmt"
 	"strings"
 )
@@ -101,6 +101,11 @@ nobody:x:65534:
 nonroot:x:65532:
 `
 
+// caBundle is the ca-certificates-bundle package's ca-certificates.crt.
+//
+//go:embed ca-certificates.crt
+var caBundle string
+
 // profile is wolfi-baselayout's /etc/profile.
 const profile = `# Append "$1" to $PATH when not already in.
 # Copied from Arch Linux, see #12803 for details.
@@ -160,49 +165,15 @@ SxrOb0SZs6ZFAxYYe3GlvS0CAwEAAQ==
 -----END PUBLIC KEY-----
 `
 
-// clusterCA is the cluster's CA certificate (CN=kubernetes).
-const clusterCA = `-----BEGIN CERTIFICATE-----
-MIIC+jCCAeKgAwIBAgIUYuk6KpkY0dWlbDzyrHGBugEQBSQwDQYJKoZIhvcNAQEL
-BQAwFTETMBEGA1UEAwwKa3ViZXJuZXRlczAeFw0yNjEyMDcwMjI4NTZaFw0zNjEy
-MDQwMjI4NTZaMBUxEzARBgNVBAMMCmt1YmVybmV0ZXMwggEiMA0GCSqGSIb3DQEB
-AQUAA4IBDwAwggEKAoIBAQC56I7D/D8ghK4WX4ibKDxPMa149+wNSXb9xI/DIsIc
-9yxOEKk3pABA7m1U1YgOOMqpy7MA/0Lbj46GTtPZrl9gZloYkJz+UKMr0IvWTQ6g
-MJNLS8M01oky8bb6HxMCGazST7VEfUsVi4bvztqtIo7amo88m/XMZHxqO6hOrvqh
-5LiqQgpoGhv+r8qqAoj3YPu6+IJuuS20ymSKK0P90XcT/RxJcOxa2q+60ElwlW0P
-Km4Lkr+1pGyq1VHaktHAU3wXTuQPQ8YD9e81+iEzeA24yvvIJSwPvtDJ9D9W3xYh
-dRvWw+V4IYCmbptSeEFxpD5W3bTv8hVRDFh70VSNbHqnAgMBAAGjQjBAMB0GA1Ud
-DgQWBBS+1fR2CltuAk2kuYrPBFcSsz9/ODAPBgNVHRMBAf8EBTADAQH/MA4GA1Ud
-DwEB/wQEAwICpDANBgkqhkiG9w0BAQsFAAOCAQEANIrCN7WqSO8O+yRfDurKhNZD
-/1709uAbFV6Wnxmd1GvQD4eFGkEV/r4V9kfTckJRIj9ORtNH0+qEsM5RRrKoBLkm
-cAQ54BE1jjnJ0DGKO6352jObOOjX/IWLxkgiLVXYULLYGL7auyUontD0PxyS8ePp
-vaS6pbqtzOT1UC2Wr0o7P+l/D6L4v2vOAtBOJvxy9NlyC0LpK+CvS87X9xJvwbJd
-dMbzAPASEABqtfDzeB6KQWKRp4m6er1PFnmmfCtBZb0E2rgTXG+9s+RLheMeBPub
-rz1KZELf2z8b6qteObozx9iVFkCXe8JIE2N9BSFIEHTjhP1FDefj0+xaZs/d0w==
------END CERTIFICATE-----
-`
-
 const (
 	hostKeyPub    = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHziv0nEyFhXMqIaa2ZcywbQBz6v3yiSwFSnXHuU2usu"
 	authorizedKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM437gR9mNeO9ABTVnt7k1uuE6z4iYL3XWnEQOY1B8aW ci-bot@runner-images\n"
+	// nodeKey is the key pair the node group was made with.
+	nodeKey = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCx9dEX2HlMoOXUnuFGXXwS20LqU05eBmYpOVNOcnlckyjJ03Kp" +
+		"NCKk1ivdYhRFc4HHnOoMXslCs9QP/5ox0lffO6DL/OupWUWo7APsX1FiX3UnLD+MTTTrurXiddabxkf0TJJWdFrEy2wLxuwaZ0g5JQOzb41cDl26begTzBGi" +
+		"MR4BVp5578vn7ZZ86yVtCToc44MqpxkR7YgRbM995yVw7xAs3bgr3L+YgGyBSv8CACESgG5Ug9c8yRuwa0MQtxtbOpSymd27600CR0KT3t05KXsBTfGVsZeJ" +
+		"yQ1OI8Whcsz2bMQ92/rcdEUfD3h4uGQVOieXClqkQ1GH2RY5z/Ap eks-ci-runners\n"
 )
-
-// serviceAccountToken is the projected token of the pod's service account.
-func serviceAccountToken(host string) string {
-	enc := base64.RawURLEncoding.EncodeToString
-	const iat = 1796300000
-	claims := fmt.Sprintf(`{"aud":["https://kubernetes.default.svc"],"exp":%d,"iat":%d,`+
-		`"iss":"https://oidc.eks.us-east-1.amazonaws.com/id/7E3B9C41D2A85F06B1C4E9D378A2F150",`+
-		`"jti":"0f6b2c9e-4a71-4d38-9e52-c1a7b3d8e604","kubernetes.io":{"namespace":"ci",`+
-		`"node":{"name":"ip-10-0-3-114.ec2.internal","uid":"a3e1c6f4-2b7d-4e98-8c15-6d9f0b2a7e43"},`+
-		`"pod":{"name":%q,"uid":"c84d2e17-95ab-4f63-b0d1-3e7a9c5f2b86"},`+
-		`"serviceaccount":{"name":"build-runner","uid":"e2b9f4a1-7c35-4d86-a1e0-5f3c8b6d9a27"},"warnafter":%d},`+
-		`"nbf":%d,"sub":"system:serviceaccount:ci:build-runner"}`, iat+31536000, iat, host, iat+3607, iat)
-	return enc([]byte(`{"alg":"RS256","kid":"5c1f3b0e8a7d4f62b9e04c1d7a3e6f90b2c8d415"}`)) + "." +
-		enc([]byte(claims)) + ".4YLuX0E0ntyb09dhIfA7BLwKzKCsA6Af6ZJzq2W-6zv33DQzC1q8ZkwEEAttkRe9ekles3LfzxIoV_HrYMqitkcswldH4C2Io-RS" +
-		"6xCMh0VBiSSuMXGheEQgDueDjCEbYI8R8Jj1XG_hQzMhCuOjq0YfOaINcwb1DrbaSvsSyXOOXw58txfflnCB4fC2TZ2EuxxIHIHb" +
-		"RAbRBLLirgz71idIjkDHJtIMWSfz2XSEE7v497fzUZNXki5qi_sG7EdfuA17Bkp-xPyC_W8qNzXn7FzxuzC4-64rFOg9T0A7nHOb" +
-		"-FUiYQtEuYUB2RhCUXmze2hqoPPtesDHg49jsTV9Mg"
-}
 
 // apkPackage is one entry of apk's installed database.
 type apkPackage struct {

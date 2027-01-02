@@ -101,6 +101,7 @@ func (e *Env) busyboxConfig() *busybox.Config {
 			},
 		},
 		Sites:      e.WebSites(),
+		Peers:      e.peers(),
 		LookupUser: e.LookupPersonaUser,
 		Fetcher:    e.Fetcher,
 		OnOutbound: e.OnOutbound,

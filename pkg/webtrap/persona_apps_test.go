@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -63,6 +64,7 @@ func TestViteEnvironReadAcrossPersonas(t *testing.T) {
 		"ubuntu":       {ubuntu, "PWD=/home/mchen/fleet-dash"},
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/@fs/proc/self/environ?raw??", http.NoBody)
+		req.Host = "192.0.2.10:3000"
 		req.Header.Set("Accept", "*/*")
 		rec := serve(tc.srv, req)
 		if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.HasPrefix(body, "export default \"") ||
@@ -217,7 +219,8 @@ func TestScreenConnectInstallerFollowsPersona(t *testing.T) {
 			}
 			native := site.App.Respond(req, nil, nil)
 			rec := serve(srv, req)
-			if rec.Code != native.Status || rec.Body.String() != string(native.Body) {
+			nonce := regexp.MustCompile(`"_metabaseNonce">"\w+"`) // new in every page
+			if rec.Code != native.Status || nonce.ReplaceAllString(rec.Body.String(), "") != nonce.ReplaceAllString(string(native.Body), "") {
 				t.Errorf("served response differs from the persona's route: got %d, want %d", rec.Code, native.Status)
 			}
 			if got := strings.Contains(rec.Header().Get("Server"), "Microsoft-HTTPAPI"); got != tc.hasApp {

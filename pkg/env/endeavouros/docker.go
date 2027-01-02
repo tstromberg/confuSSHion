@@ -1,6 +1,7 @@
 package endeavouros
 
 import (
+	"slices"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
@@ -100,4 +101,4 @@ func (e *Env) addDocker(nodes map[string]*vfs.Node) {
 func (e *Env) Docker() *dockerapi.App { return e.docker }
 
 // WebSites implements webapp.Host.
-func (e *Env) WebSites() []webapp.Site { return e.docker.Sites() }
+func (e *Env) WebSites() []webapp.Site { return slices.Concat(e.docker.Sites(), e.k3s.Sites()) }

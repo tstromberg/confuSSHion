@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -76,7 +77,12 @@ func get(t *testing.T, a *App, method, target, body string) (webapp.Response, []
 		calls = append(calls, call{method, user, cmd})
 		return "", ""
 	}
-	return a.Respond(httptest.NewRequest(method, target, strings.NewReader(body)), []byte(body), run), calls
+	r := httptest.NewRequest(method, target, strings.NewReader(body))
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	resp := a.Respond(r, []byte(body), run)
+	return resp, calls
 }
 
 func TestRespond(t *testing.T) {
@@ -87,8 +93,14 @@ func TestRespond(t *testing.T) {
 	if err := json.Unmarshal(resp.Body, &props); err != nil {
 		t.Fatalf("properties: %v", err)
 	}
-	if _, tokenPresent := props["setup-token"]; tokenPresent || resp.Status != http.StatusOK {
-		t.Errorf("properties status=%d tokenPresent=%t, want 200 without setup token", resp.Status, tokenPresent)
+	// A real v0.58.23 shows strangers 120 settings. The setup token is one of
+	// them even once it is set up, but the site's name and UUID are not.
+	if resp.Status != http.StatusOK || len(props) != 120 || props["has-user-setup"] != true || props["setup-token"] == nil ||
+		props["site-name"] != nil || props["site-uuid"] != nil {
+		t.Errorf("properties status=%d, %d settings, setup-token %v, site-name %v", resp.Status, len(props), props["setup-token"], props["site-name"])
+	}
+	if strings.Contains(string(resp.Body), "{{") {
+		t.Error("properties has unfilled placeholders")
 	}
 	if v, ok := props["version"].(map[string]any); !ok || v["tag"] != Version {
 		t.Errorf("version = %v, want tag %s", props["version"], Version)
@@ -102,7 +114,8 @@ func TestRespond(t *testing.T) {
 
 	index, _ := get(t, a, http.MethodGet, "/auth/login", "")
 	unmatched, _ := get(t, a, http.MethodGet, "/unrelated/client-route", "")
-	if unmatched.Status != http.StatusOK || !bytes.Equal(unmatched.Body, index.Body) {
+	generated := regexp.MustCompile(`"_metabaseNonce">"\w+"|name="uri" content="[^"]*"`)
+	if unmatched.Status != http.StatusOK || !bytes.Equal(generated.ReplaceAll(unmatched.Body, nil), generated.ReplaceAll(index.Body, nil)) {
 		t.Fatalf("unmatched GET should serve the same SPA as /auth/login, status = %d", unmatched.Status)
 	}
 	if index.Status != http.StatusOK || !strings.Contains(string(index.Body), Version) ||
@@ -115,37 +128,42 @@ func TestRespond(t *testing.T) {
 	if r, _ := get(t, a, http.MethodGet, "/api/health", ""); string(r.Body) != `{"status":"ok"}` {
 		t.Errorf("/api/health = %q", r.Body)
 	}
-	if r, _ := get(t, a, http.MethodGet, "/app/dist/app-main.bundle.js", ""); r.Status != http.StatusOK ||
-		r.Header.Get("Content-Type") != "application/javascript" {
-		t.Errorf("bundle = %d %v", r.Status, r.Header)
-	}
-	if r, _ := get(t, a, http.MethodGet, "/app/dist/nope.js", ""); r.Status != http.StatusNotFound {
-		t.Errorf("missing asset = %d, want 404", r.Status)
-	}
-	if r, _ := get(t, a, http.MethodGet, "/favicon.ico", ""); r.Status != http.StatusOK || r.Header.Get("Content-Type") != "image/x-icon" {
-		t.Errorf("/favicon.ico = %d %v, want 200 image/x-icon", r.Status, r.Header)
-	}
-	if r, _ := get(t, a, http.MethodOptions, "/", ""); r.Status != http.StatusOK || !strings.Contains(r.Header.Get("Allow"), "OPTIONS") {
-		t.Errorf("OPTIONS / = %d %v, want 200 with Allow", r.Status, r.Header)
-	}
-	for _, probe := range []string{
-		"/.git/config",
-		"/admin/config.php",
-		"/nice%20ports%2C/Tri%6Eity.txt%2ebak",
-		"/Bin/ScreenConnect.ClientSetup.msi?e=Access&y=Guest",
-		"/foo.jsp",
-		"/owa/auth/logon.aspx",
-		"/config.yaml",
-		"/application.yml",
-		"/docker-compose.yml",
-		"/docker-compose.yaml",
-		"/terraform.tfvars",
-		"/assets/index.mjs",
-		"/fonts/ftnt-icons.woff",
-		"/fonts/icon.woff2",
+	// Each of these was asked of a real v0.58.23.
+	const page = "text/html;charset=utf-8"
+	for _, tt := range []struct {
+		method, target string
+		status         int
+		contentType    string
+		body           string // its start
+	}{
+		{"GET", "/app/dist/app-main.11fa44071da7be4a.js", 200, "text/javascript", `"use strict";`},
+		{"GET", "/app/dist/nope.js", 404, "", "Not found."},
+		{"GET", "/app/assets/img/favicon.ico", 200, "image/x-icon", "\x00\x00\x01\x00\x03\x00\x30\x30"},
+		{"GET", "/app/assets/img/apple-touch-icon.png", 200, "image/png", "\x89PNG\r\n\x1a\n"},
+		{"GET", "/favicon.ico", 200, page, "<!doctype html>"},
+		{"GET", "/.git/config", 200, page, "<!doctype html>"},
+		{"GET", "/admin/config.php", 200, page, "<!doctype html>"},
+		{"GET", "/nice%20ports%2C/Tri%6Eity.txt%2ebak", 200, page, "<!doctype html>"},
+		{"GET", "/Bin/ScreenConnect.ClientSetup.msi?e=Access&y=Guest", 200, page, "<!doctype html>"},
+		{"GET", "/owa/auth/logon.aspx", 200, page, "<!doctype html>"},
+		{"GET", "/docker-compose.yml", 200, page, "<!doctype html>"},
+		{"GET", "/fonts/icon.woff2", 200, page, "<!doctype html>"},
+		{"GET", "/api/nope", 404, "application/json;charset=utf-8", `"API endpoint does not exist."`},
+		{"GET", "/api/database", 401, "text/plain", "Unauthenticated"},
+		{"GET", "/api/database/1/nope", 401, "text/plain", "Unauthenticated"},
+		{"POST", "/foo", 200, "", ""},
+		{"OPTIONS", "/", 200, "", ""},
+		{"GET", "/ews/exchange.asmx", 200, page, "<!doctype html>"},
+		{"GET", "/@fs/etc/passwd", 200, page, "<!doctype html>"},
+		{"GET", "/shell?id", 200, page, "<!doctype html>"},
+		{"GET", "/@fs/..%2F..%2Fetc%2Fpasswd", 400, "text/html;charset=iso-8859-1", "<html>\n<head>"},
+		{"GET", "/cgi-bin/.%2e/.%2e/bin/sh", 400, "text/html;charset=iso-8859-1", "<html>\n<head>"},
 	} {
-		if r, _ := get(t, a, http.MethodGet, probe, ""); r.Status != http.StatusNotFound {
-			t.Errorf("GET %s = %d, want 404", probe, r.Status)
+		r, _ := get(t, a, tt.method, tt.target, "")
+		if r.Status != tt.status || r.Header.Get("Content-Type") != tt.contentType || !strings.HasPrefix(string(r.Body), tt.body) ||
+			tt.body == "" && len(r.Body) > 0 {
+			t.Errorf("%s %s = %d %q %.60q, want %d %q %q", tt.method, tt.target, r.Status, r.Header.Get("Content-Type"), r.Body,
+				tt.status, tt.contentType, tt.body)
 		}
 	}
 
@@ -154,7 +172,7 @@ func TestRespond(t *testing.T) {
 		t.Errorf("login = %d %v", login.Status, calls)
 	}
 
-	if resp, calls := get(t, a, http.MethodPost, "/api/setup/validate", `{"token":"example"}`); resp.Status != http.StatusUnauthorized || len(calls) != 0 {
+	if resp, calls := get(t, a, http.MethodPost, "/api/setup/validate", `{"token":"example"}`); resp.Status != http.StatusNotFound || len(calls) != 0 {
 		t.Errorf("setup validation = %d, calls %v", resp.Status, calls)
 	}
 
@@ -164,7 +182,7 @@ func TestRespond(t *testing.T) {
 		{"invalid token with extra field", `{"token":"x","password":"Password@123","user-id":{"select":{"raw":"1"}}}`, `"Invalid reset token"`},
 		{"missing token", `{"password":"Password@123"}`, `"token"`},
 		{"missing password", `{"token":"x"}`, `"password"`},
-		{"malformed json", `{bad`, `Malformed JSON`},
+		{"malformed json", `{bad`, `{"error":"Unexpected character ('b' (code 98)): was expecting double-quote to start field name at 1:2"}`},
 	} {
 		resp, calls := get(t, a, http.MethodPost, "/api/session/reset_password", tc.body)
 		want := []call{{"metabase-reset-password", "metabase", ""}}
@@ -204,10 +222,10 @@ func TestRespond(t *testing.T) {
 func TestHTTPSSecurityHeaders(t *testing.T) {
 	a := testApp()
 
-	// Plaintext HTTP must not emit Strict-Transport-Security; HTTPS must.
+	// Metabase sends Strict-Transport-Security whatever the transport.
 	httpResp, _ := get(t, a, http.MethodGet, "http://bi-prod-02/api/health", "")
-	if hsts := httpResp.Header.Get("Strict-Transport-Security"); hsts != "" {
-		t.Errorf("plaintext HTTP unexpectedly emitted HSTS %q", hsts)
+	if hsts := httpResp.Header.Get("Strict-Transport-Security"); hsts != "max-age=31536000" {
+		t.Errorf("plaintext HTTP HSTS = %q, want max-age=31536000", hsts)
 	}
 	httpsResp, _ := get(t, a, http.MethodGet, "https://bi-prod-02/api/health", "")
 	if hsts := httpsResp.Header.Get("Strict-Transport-Security"); hsts != "max-age=31536000" {
@@ -233,24 +251,22 @@ func TestHTTPSSecurityHeaders(t *testing.T) {
 	if mcpResp.Header.Get("Expires") != "" {
 		t.Errorf("/mcp response leaked Metabase Expires %q", mcpResp.Header.Get("Expires"))
 	}
+}
 
-	// CONNECT returns 405; Exchange, Vite, shell, and traversal probes return 404 (not SPA 200 HTML).
-	connReq := httptest.NewRequest(http.MethodConnect, "http://example.invalid:443", http.NoBody)
-	connResp := a.Respond(connReq, nil, nil)
-	if connResp.Status != http.StatusMethodNotAllowed {
-		t.Errorf("CONNECT status = %d, want 405", connResp.Status)
-	}
-	for _, target := range []string{
-		"/ews/exchange.asmx",
-		"/@fs/etc/passwd",
-		"/@fs/..%2F..%2F..%2Fetc%2Fpasswd",
-		"/..%2F..%2F..%2Fetc%2Fpasswd",
-		"/shell?id",
+// TestBadURI checks the request paths Jetty refuses. Each was sent to a real
+// v0.58.23.
+func TestBadURI(t *testing.T) {
+	const empty, separator, suspicious = "Ambiguous URI empty segment", "Ambiguous URI path separator", "Suspicious Path Character"
+	for raw, want := range map[string]string{
+		"/": "", "/a/./b": "", "/a/../b": "", "/a%20b": "", "/a%3cb": "", "/a;x=../b": "", "/a%c3%a9": "",
+		"//": empty, "/a//": empty, "//..//": empty, "/;/b": empty,
+		"/a/%2e/b": "Ambiguous URI path segment", "/a%2fb": separator, "/static/..%5c..%5cetc": suspicious, "/a%0ab": suspicious,
+		"/a/%252e%252e/": "Ambiguous URI path encoding", "/a/..;/b": "Ambiguous URI path parameter", "/<script>": "Illegal Path Character",
+		"/a%2f%5c": separator + ", " + suspicious, "/a//%2f": empty + ", " + separator, "/a%ffb": "Bad UTF-8 encoding",
+		"/a%u0041": "UTF-16 encoding", "/../x": "Bad Request", "/.%2e/x": "Bad Request", "/a%00b": "Bad Request", "/a%": "Bad Request",
 	} {
-		req := httptest.NewRequest(http.MethodGet, target, http.NoBody)
-		resp := a.Respond(req, nil, nil)
-		if resp.Status != http.StatusNotFound {
-			t.Errorf("GET %s status = %d, want 404 (body=%q)", target, resp.Status, string(resp.Body[:min(len(resp.Body), 80)]))
+		if got := badURI(raw); got != want {
+			t.Errorf("badURI(%q) = %q, want %q", raw, got, want)
 		}
 	}
 }

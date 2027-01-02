@@ -1,11 +1,10 @@
 package posixcmd
 
 import (
+	"cmp"
 	"context"
 	"io"
-	"maps"
 	"path"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -36,75 +35,9 @@ func cmdSleep(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdNohup(ctx context.Context, p *shell.Proc) int {
-	if len(p.Args) < 2 {
-		p.Errorf("nohup: missing operand")
-		return 125
-	}
-	if p.Terminal() {
-		p.Errorf("nohup: ignoring input and appending output to 'nohup.out'")
-	}
-	var quoted []string
-	for _, a := range p.Args[1:] {
-		quoted = append(quoted, shellQuote(a))
-	}
-	sub := shell.New(p.Sh.FS, p.PID, p.Sh.Dir, p.Env)
-	sub.Cmds = p.Sh.Cmds
-	sub.Unknown = p.Sh.Unknown
-	sub.OnUnsupported = p.Sh.OnUnsupported
-	sub.Stdin = strings.NewReader("")
-	sub.Stdout = p.Stdout
-	sub.Stderr = p.Stderr
-	return sub.RunCommand(ctx, strings.Join(quoted, " "))
-}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 func cmdPwd(_ context.Context, p *shell.Proc) int {
 	p.Printf("%s\n", p.Sh.Dir)
 	return 0
-}
-
-func cmdEnv(ctx context.Context, p *shell.Proc) int {
-	args := p.Args[1:]
-	env := maps.Clone(p.Env)
-	if len(args) > 0 && (args[0] == "-i" || args[0] == "-") {
-		env = make(map[string]string)
-		args = args[1:]
-	}
-	for len(args) > 0 {
-		if args[0] == "-u" && len(args) >= 2 {
-			delete(env, args[1])
-			args = args[2:]
-			continue
-		}
-		if k, v, ok := strings.Cut(args[0], "="); ok {
-			env[k] = v
-			args = args[1:]
-			continue
-		}
-		break
-	}
-	if len(args) == 0 {
-		for _, k := range slices.Sorted(maps.Keys(env)) {
-			p.Printf("%s=%s\n", k, env[k])
-		}
-		return 0
-	}
-	var quoted []string
-	for _, a := range args {
-		quoted = append(quoted, shellQuote(a))
-	}
-	sub := shell.New(p.Sh.FS, p.PID, p.Sh.Dir, env)
-	sub.Cmds = p.Sh.Cmds
-	sub.Unknown = p.Sh.Unknown
-	sub.OnUnsupported = p.Sh.OnUnsupported
-	sub.Stdin = p.Stdin
-	sub.Stdout = p.Stdout
-	sub.Stderr = p.Stderr
-	return sub.RunCommand(ctx, strings.Join(quoted, " "))
 }
 
 func cmdWhich(_ context.Context, p *shell.Proc) int {
@@ -167,41 +100,6 @@ func cmdDirname(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-// delegateUnknownFlags checks whether p.Args contains any short or long flag
-// outside allowedShort / argFlags. When an unfamiliar flag is present and
-// p.Sh.Unknown is configured, it delegates execution to p.Sh.Unknown (the LLM
-// fallback) and returns (status, true).
-func delegateUnknownFlags(ctx context.Context, p *shell.Proc, allowedShort, argFlags string) (int, bool) {
-	if p.Sh == nil || p.Sh.Unknown == nil {
-		return 0, false
-	}
-	for i := 1; i < len(p.Args); i++ {
-		arg := p.Args[i]
-		if arg == "--" {
-			break
-		}
-		if len(arg) < 2 || arg[0] != '-' {
-			continue
-		}
-		if arg[1] == '-' {
-			return p.Sh.Unknown(ctx, p), true
-		}
-		for j := 1; j < len(arg); j++ {
-			ch := arg[j]
-			if strings.IndexByte(argFlags, ch) >= 0 {
-				if j == len(arg)-1 {
-					i++ // consume separate flag argument
-				}
-				break
-			}
-			if strings.IndexByte(allowedShort, ch) < 0 {
-				return p.Sh.Unknown(ctx, p), true
-			}
-		}
-	}
-	return 0, false
-}
-
 func cmdWhoami(_ context.Context, p *shell.Proc) int {
 	p.Printf("%s\n", p.Sh.FS.User)
 	return 0
@@ -237,6 +135,28 @@ func cmdGroups(_ context.Context, p *shell.Proc) int {
 		p.Printf("%s : %s\n", u, strings.Join(grps, " "))
 	}
 	return rc
+}
+
+// cmdGNUDate implements GNU date, whose default format is the locale's.
+func cmdGNUDate(ctx context.Context, p *shell.Proc) int {
+	if len(p.Args) > 1 {
+		return cmdDate(ctx, p)
+	}
+	p.Printf("%s\n", GNUDate(time.Now().In(env.LocalZone(p)), p.Env))
+	return 0
+}
+
+// GNUDate formats t as GNU date does by default with the variables vars set
+// and glibc 2.29 or later. Of the locales, it knows English ones.
+func GNUDate(t time.Time, vars map[string]string) string {
+	switch locale, _, _ := strings.Cut(cmp.Or(vars["LC_ALL"], vars["LC_TIME"], vars["LANG"]), "."); locale {
+	case "en_US":
+		return t.Format("Mon Jan _2 03:04:05 PM MST 2006")
+	case "en_GB":
+		return t.Format("Mon _2 Jan 15:04:05 MST 2006")
+	default:
+		return t.Format("Mon Jan _2 15:04:05 MST 2006")
+	}
 }
 
 func cmdDate(_ context.Context, p *shell.Proc) int {

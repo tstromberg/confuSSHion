@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,6 +55,27 @@ type connStats struct {
 	closed             atomic.Bool
 	algorithmsRecorded atomic.Bool
 	graceCleared       atomic.Bool
+	ioErr              atomic.Pointer[error] // the first failed read or write
+}
+
+// fail notes why the connection ended. Later errors are only its consequences.
+func (s *connStats) fail(err error) {
+	s.ioErr.CompareAndSwap(nil, &err)
+}
+
+// endReason says which side ended the connection, and how.
+func (s *connStats) endReason() string {
+	errp := s.ioErr.Load()
+	switch {
+	case errp == nil || errors.Is(*errp, net.ErrClosed):
+		return "closed by server"
+	case errors.Is(*errp, io.EOF):
+		return "closed by client"
+	case errors.Is(*errp, os.ErrDeadlineExceeded):
+		return "timed out by server" // the login grace, idle or session limit
+	default:
+		return (*errp).Error() // such as a reset, or the kernel's own timeout
+	}
 }
 
 func (s *connStats) clearLoginGrace() {
@@ -115,6 +137,9 @@ func (c *loggingConn) Read(b []byte) (int, error) {
 	if n > 0 {
 		c.stats.bytesIn.Add(int64(n))
 	}
+	if err != nil {
+		c.stats.fail(err)
+	}
 	return n, err
 }
 
@@ -122,6 +147,9 @@ func (c *loggingConn) Write(b []byte) (int, error) {
 	n, err := c.Conn.Write(b)
 	if n > 0 {
 		c.stats.bytesOut.Add(int64(n))
+	}
+	if err != nil {
+		c.stats.fail(err)
 	}
 	return n, err
 }
@@ -134,8 +162,8 @@ func (c *loggingConn) Close() error {
 		}
 		sid, user, clientVer := c.stats.snapshot(c.ctx)
 		dur := time.Since(c.stats.startedAt).Round(time.Millisecond)
-		klog.V(2).Infof("conn[%s] disconnected from=%q local=%q user=%q client=%q duration=%s rx=%dB tx=%dB channels=%d sessions=%d",
-			shortSID(sid), c.RemoteAddr(), c.LocalAddr(), user, clientVer, dur,
+		klog.Infof("conn[%s] disconnected from=%q local=%q user=%q client=%q reason=%q duration=%s rx=%dB tx=%dB channels=%d sessions=%d",
+			shortSID(sid), c.RemoteAddr(), c.LocalAddr(), user, clientVer, c.stats.endReason(), dur,
 			c.stats.bytesIn.Load(), c.stats.bytesOut.Load(),
 			c.stats.channels.Load(), c.stats.sessions.Load())
 	}

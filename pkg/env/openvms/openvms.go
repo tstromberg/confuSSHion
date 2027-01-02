@@ -133,9 +133,17 @@ func (*Env) LoginBanner(now time.Time) string {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
+	return welcome(now.Add(-(6*time.Hour + 27*time.Minute + 14*time.Second)))
+}
+
+// SessionBanner implements env.SessionBannerProvider.
+func (*Env) SessionBanner(l *env.Login) string { return welcome(l.Last) }
+
+// welcome greets a user who last logged in at last.
+func welcome(last time.Time) string {
 	return fmt.Sprintf("\r\n    Welcome to OpenVMS (TM) x86_64 Operating System, Version %s\r\n\r\n"+
 		"    Last interactive login on %s\r\n\r\n",
-		vmsVersion, formatVMSTimeLong(now.UTC().Add(-(6*time.Hour + 27*time.Minute + 14*time.Second))))
+		vmsVersion, formatVMSTimeLong(last))
 }
 
 // Prompt implements env.Persona.

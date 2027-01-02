@@ -61,6 +61,9 @@ type Host struct {
 	JumpIP string
 	// Procps is the procps version reported by -V, such as "4.0.4" or "3.2.8".
 	Procps string
+	// NoUser is the noun uptime gives no sessions, as in "0 user" of Ubuntu
+	// 24.04's procps; empty means "users".
+	NoUser string
 	// Coreutils is the GNU coreutils version, such as "9.4" or "8.4".
 	Coreutils string
 	// BadFlag formats a rejected single-letter option for BSD and SysV

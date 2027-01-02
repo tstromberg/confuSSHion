@@ -180,8 +180,13 @@ func cmdDigest(_ context.Context, proc *shell.Proc) int {
 }
 
 // cmdBase64 implements /usr/bin/base64 (encoding and -d/--decode).
-func cmdBase64(_ context.Context, proc *shell.Proc) int {
-	decode := false
+func cmdBase64(_ context.Context, p *shell.Proc) int { return runBase64(p, false) }
+
+// CmdBusyBoxBase64 implements BusyBox base64, which decodes differently.
+func CmdBusyBoxBase64(_ context.Context, p *shell.Proc) int { return runBase64(p, true) }
+
+func runBase64(proc *shell.Proc, busybox bool) int {
+	decode, garbage := false, busybox
 	wrap := 76
 	var files []string
 	for i := 1; i < len(proc.Args); i++ {
@@ -199,6 +204,7 @@ func cmdBase64(_ context.Context, proc *shell.Proc) int {
 				wrap = n
 			}
 		case arg == "-i" || arg == "--ignore-garbage":
+			garbage = true
 		default:
 			if strings.HasPrefix(arg, "-") && arg != "-" {
 				continue
@@ -216,23 +222,54 @@ func cmdBase64(_ context.Context, proc *shell.Proc) int {
 		return 1
 	}
 	if decode {
-		cleaned := bytes.Map(func(r rune) rune {
-			if r == '\n' || r == '\r' || r == ' ' || r == '\t' {
-				return -1
-			}
-			return r
-		}, data)
-		out, decErr := base64.StdEncoding.DecodeString(string(cleaned))
-		if decErr != nil {
-			proc.Errorf("base64: invalid input")
-			return 1
-		}
+		out, ok := decodeBase64(data, garbage, !busybox)
 		writeBytes(proc.Stdout, out)
-		return 0
+		switch {
+		case ok:
+			return 0
+		case busybox:
+			proc.Errorf("base64: truncated input")
+		default:
+			proc.Errorf("base64: invalid input")
+		}
+		return 1
 	}
 	encoded := base64.StdEncoding.EncodeToString(data)
 	writeWrappedBase64(proc.Stdout, encoded, wrap)
 	return 0
+}
+
+// decodeBase64 returns what data decodes to up to the first mistake, and
+// whether there was none. Characters that base64 does not use are skipped if
+// garbage is set. What an incomplete group at the end holds counts if tail is.
+func decodeBase64(data []byte, garbage, tail bool) (out []byte, ok bool) {
+	var group [4]byte
+	n, ended := 0, false
+	for _, c := range data {
+		switch {
+		case c == '\n':
+			continue
+		case c == '=' && n >= 2:
+		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '+', c == '/':
+			ended = n > 0 && group[n-1] == '='
+		case garbage:
+			continue
+		default:
+			ended = true
+		}
+		if ended {
+			break
+		}
+		group[n] = c
+		if n++; n == len(group) {
+			out, _ = base64.StdEncoding.AppendDecode(out, group[:]) //nolint:errcheck // checked above
+			n = 0
+		}
+	}
+	if tail && n > 1 {
+		out, _ = base64.RawStdEncoding.AppendDecode(out, bytes.TrimRight(group[:n], "=")) //nolint:errcheck // as above
+	}
+	return out, n == 0 && !ended
 }
 
 func writeWrappedBase64(w io.Writer, encoded string, wrap int) {

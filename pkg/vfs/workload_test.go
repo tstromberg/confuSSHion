@@ -119,10 +119,10 @@ func TestWorkloadOrphansAfterBatchLauncherDeath(t *testing.T) {
 func TestWorkloadProcMaps(t *testing.T) {
 	now := time.Now()
 	base, err := NewBase(map[string]*Node{
-		"/":                {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: now},
-		"/proc":            {Mode: fs.ModeDir | 0o555, Owner: "root", Group: "root", MTime: now},
-		"/proc/self":       {Mode: fs.ModeDir | 0o555, Owner: "root", Group: "root", MTime: now},
-		"/proc/self/exe":   {Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root", MTime: now, Target: "/usr/bin/bash"},
+		"/":               {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: now},
+		"/proc":           {Mode: fs.ModeDir | 0o555, Owner: "root", Group: "root", MTime: now},
+		"/proc/self":      {Mode: fs.ModeDir | 0o555, Owner: "root", Group: "root", MTime: now},
+		"/proc/self/exe":  {Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root", MTime: now, Target: "/usr/bin/bash"},
 		"/proc/self/maps": {Mode: 0o444, Owner: "root", Group: "root", MTime: now, Data: []byte("55a4b8200000-55a4b8312000 r-xp 00000000 08:01 131074 /usr/bin/bash\n7f8c2a400000-7f8c2a5b8000 r-xp 00000000 08:01 262148 /usr/lib/x86_64-linux-gnu/libc.so.6\n")},
 		"/usr":            {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: now},
 		"/usr/bin":        {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: now},

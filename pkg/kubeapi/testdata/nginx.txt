@@ -1,0 +1,207 @@
+@@ /
+HTTP/1.1 200 OK
+Server: nginx/1.31.11
+Date: Sat, 02 Jan 2027 02:01:02 GMT
+Content-Type: text/html
+Content-Length: 896
+Last-Modified: Wed, 02 Dec 2026 18:21:46 GMT
+Connection: keep-alive
+ETag: "6b1061ba-380"
+Accept-Ranges: bytes
+
+<!DOCTYPE html>
+<html>
+<head>
+<title>Welcome to nginx!</title>
+<style>
+html { color-scheme: light dark; }
+body { width: 35em; margin: 0 auto;
+font-family: Tahoma, Verdana, Arial, sans-serif; }
+</style>
+</head>
+<body>
+<h1>Welcome to nginx!</h1>
+<p>If you see this page, nginx is successfully installed and working.
+Further configuration is required for the web server, reverse proxy, 
+API gateway, load balancer, content cache, or other features.</p>
+
+<p>For online documentation and support please refer to
+<a href="https://nginx.org/">nginx.org</a>.<br/>
+To engage with the community please visit
+<a href="https://community.nginx.org/">community.nginx.org</a>.<br/>
+For enterprise grade support, professional services, additional 
+security features and capabilities please refer to
+<a href="https://f5.com/nginx">f5.com/nginx</a>.</p>
+
+<p><em>Thank you for using nginx.</em></p>
+</body>
+</html>
+@@ /index.html
+HTTP/1.1 200 OK
+Server: nginx/1.31.11
+Date: Sat, 02 Jan 2027 02:01:02 GMT
+Content-Type: text/html
+Content-Length: 896
+Last-Modified: Wed, 02 Dec 2026 18:21:46 GMT
+Connection: keep-alive
+ETag: "6b1061ba-380"
+Accept-Ranges: bytes
+
+<!DOCTYPE html>
+<html>
+<head>
+<title>Welcome to nginx!</title>
+<style>
+html { color-scheme: light dark; }
+body { width: 35em; margin: 0 auto;
+font-family: Tahoma, Verdana, Arial, sans-serif; }
+</style>
+</head>
+<body>
+<h1>Welcome to nginx!</h1>
+<p>If you see this page, nginx is successfully installed and working.
+Further configuration is required for the web server, reverse proxy, 
+API gateway, load balancer, content cache, or other features.</p>
+
+<p>For online documentation and support please refer to
+<a href="https://nginx.org/">nginx.org</a>.<br/>
+To engage with the community please visit
+<a href="https://community.nginx.org/">community.nginx.org</a>.<br/>
+For enterprise grade support, professional services, additional 
+security features and capabilities please refer to
+<a href="https://f5.com/nginx">f5.com/nginx</a>.</p>
+
+<p><em>Thank you for using nginx.</em></p>
+</body>
+</html>
+@@ /nope
+HTTP/1.1 404 Not Found
+Server: nginx/1.31.11
+Date: Sat, 02 Jan 2027 02:01:02 GMT
+Content-Type: text/html
+Content-Length: 154
+Connection: keep-alive
+
+<html>
+<head><title>404 Not Found</title></head>
+<body>
+<center><h1>404 Not Found</h1></center>
+<hr><center>nginx/1.31.11</center>
+</body>
+</html>
+@@ -X POST /
+HTTP/1.1 405 Not Allowed
+Server: nginx/1.31.11
+Date: Sat, 02 Jan 2027 02:01:02 GMT
+Content-Type: text/html
+Content-Length: 158
+Connection: keep-alive
+
+<html>
+<head><title>405 Not Allowed</title></head>
+<body>
+<center><h1>405 Not Allowed</h1></center>
+<hr><center>nginx/1.31.11</center>
+</body>
+</html>
+@@ -I /
+HTTP/1.1 200 OK
+Server: nginx/1.31.11
+Date: Sat, 02 Jan 2027 02:01:02 GMT
+Content-Type: text/html
+Content-Length: 896
+Last-Modified: Wed, 02 Dec 2026 18:21:46 GMT
+Connection: keep-alive
+ETag: "6b1061ba-380"
+Accept-Ranges: bytes
+
+@@ -X DELETE /x
+HTTP/1.1 405 Not Allowed
+Server: nginx/1.31.11
+Date: Sat, 02 Jan 2027 02:01:02 GMT
+Content-Type: text/html
+Content-Length: 158
+Connection: keep-alive
+
+<html>
+<head><title>405 Not Allowed</title></head>
+<body>
+<center><h1>405 Not Allowed</h1></center>
+<hr><center>nginx/1.31.11</center>
+</body>
+</html>
+@@ /../etc/passwd --path-as-is
+HTTP/1.1 400 Bad Request
+Server: nginx/1.31.11
+Date: Sat, 02 Jan 2027 02:01:02 GMT
+Content-Type: text/html
+Content-Length: 158
+Connection: close
+
+<html>
+<head><title>400 Bad Request</title></head>
+<body>
+<center><h1>400 Bad Request</h1></center>
+<hr><center>nginx/1.31.11</center>
+</body>
+</html>
+@@ /50x.html
+HTTP/1.1 200 OK
+Server: nginx/1.31.11
+Date: Sat, 02 Jan 2027 02:01:02 GMT
+Content-Type: text/html
+Content-Length: 497
+Last-Modified: Wed, 02 Dec 2026 18:21:46 GMT
+Connection: keep-alive
+ETag: "6b1061ba-1f1"
+Accept-Ranges: bytes
+
+<!DOCTYPE html>
+<html>
+<head>
+<title>Error</title>
+<style>
+html { color-scheme: light dark; }
+body { width: 35em; margin: 0 auto;
+font-family: Tahoma, Verdana, Arial, sans-serif; }
+</style>
+</head>
+<body>
+<h1>An error occurred.</h1>
+<p>Sorry, the page you are looking for is currently unavailable.<br/>
+Please try again later.</p>
+<p>If you are the system administrator of this resource then you should check
+the error log for details.</p>
+<p><em>Faithfully yours, nginx.</em></p>
+</body>
+</html>
+@@ junk
+HTTP/1.1 400 Bad Request
+Server: nginx/1.31.11
+Date: Sat, 02 Jan 2027 02:01:02 GMT
+Content-Type: text/html
+Content-Length: 158
+Connection: close
+
+<html>
+<head><title>400 Bad Request</title></head>
+<body>
+<center><h1>400 Bad Request</h1></center>
+<hr><center>nginx/1.31.11</center>
+</body>
+</html>
+@@ nohost
+HTTP/1.1 400 Bad Request
+Server: nginx/1.31.11
+Date: Sat, 02 Jan 2027 02:01:02 GMT
+Content-Type: text/html
+Content-Length: 158
+Connection: close
+
+<html>
+<head><title>400 Bad Request</title></head>
+<body>
+<center><h1>400 Bad Request</h1></center>
+<hr><center>nginx/1.31.11</center>
+</body>
+</html>

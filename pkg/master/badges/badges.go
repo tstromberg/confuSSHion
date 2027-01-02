@@ -11,6 +11,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 	"github.com/tstromberg/confuSSHion/pkg/humanoid"
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
+	"github.com/tstromberg/confuSSHion/pkg/store"
 )
 
 // BadgeHumanoid is awarded to interactive sessions exhibiting human typing
@@ -329,7 +330,7 @@ func fillFallbackRoast(authMethod, allIn string, res *Assessment, cmdCount int) 
 func countSamples(samples []ingest.Sample) (hostile, written int) {
 	for i := range samples {
 		sm := samples[i]
-		if sm.Op == "" || sm.Op == "write" {
+		if sm.Op == "" || sm.Op == "write" || sm.Op == store.OpPartial {
 			written++
 		}
 		v := atomdrift.ParseVerdict(sm.Verdict)

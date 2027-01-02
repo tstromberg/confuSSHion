@@ -1,0 +1,158 @@
+### kubectl delete clusterrolebinding nope
+Error from server (NotFound): clusterrolebindings.rbac.authorization.k8s.io "nope" not found
+[1]
+### kubectl get nodes
+NAME          STATUS   ROLES           AGE   VERSION
+lima-k3sref   Ready    control-plane   98m   v1.34.9+k3s1
+[0]
+### kubectl get nodes -o name
+node/lima-k3sref
+[0]
+### kubectl get cs
+Warning: v1 ComponentStatus is deprecated in v1.19+
+NAME                 STATUS    MESSAGE   ERROR
+etcd-0               Healthy   ok        
+controller-manager   Healthy   ok        
+scheduler            Healthy   ok        
+[0]
+### kubectl get crd
+NAME                              CREATED AT
+addons.k3s.cattle.io              2027-01-01T23:54:29Z
+etcdsnapshotfiles.k3s.cattle.io   2027-01-01T23:54:29Z
+helmchartconfigs.helm.cattle.io   2027-01-01T23:54:29Z
+helmcharts.helm.cattle.io         2027-01-01T23:54:29Z
+[0]
+### kubectl get ingress
+No resources found in default namespace.
+[0]
+### kubectl create -f /nope.yaml
+error: the path "/nope.yaml" does not exist
+[1]
+### kubectl cluster-info dump --help
+Dump cluster information out suitable for debugging and diagnosing cluster problems.  By default, dumps everything to stdout. You can optionally specify a directory with --output-directory.  If you specify a directory, Kubernetes will build a set of files in that directory.  By default, only dumps things in the current namespace and 'kube-system' namespace, but you can switch to a different namespace with the --namespaces flag, or specify --all-namespaces to dump all namespaces.
+
+ The command also dumps the logs of all of the pods in the cluster; these logs are dumped into different directories based on namespace and pod name.
+
+Examples:
+  # Dump current cluster state to stdout
+  kubectl cluster-info dump
+  
+  # Dump current cluster state to /path/to/cluster-state
+  kubectl cluster-info dump --output-directory=/path/to/cluster-state
+  
+  # Dump all namespaces to stdout
+  kubectl cluster-info dump --all-namespaces
+  
+  # Dump a set of namespaces to /path/to/cluster-state
+  kubectl cluster-info dump --namespaces default,kube-system --output-directory=/path/to/cluster-state
+
+Options:
+    -A, --all-namespaces=false:
+	If true, dump all namespaces.  If true, --namespaces is ignored.
+
+    --allow-missing-template-keys=true:
+	If true, ignore any errors in templates when a field or map key is missing in the template. Only applies to golang and jsonpath output formats.
+
+    --namespaces=[]:
+	A comma separated list of namespaces to dump.
+
+    -o, --output='json':
+	Output format. One of: (json, yaml, name, go-template, go-template-file, template, templatefile, jsonpath, jsonpath-as-json, jsonpath-file).
+
+    --output-directory='':
+	Where to output the files.  If empty or '-' uses stdout, otherwise creates a directory hierarchy in that directory
+
+    --pod-running-timeout=20s:
+	The length of time (like 5s, 2m, or 3h, higher than zero) to wait until at least one pod is running
+
+    --show-managed-fields=false:
+	If true, keep the managedFields when printing objects in JSON or YAML format.
+
+    --template='':
+	Template string or path to template file to use when -o=go-template, -o=go-template-file. The template format is golang templates [http://golang.org/pkg/text/template/#pkg-overview].
+
+Usage:
+  kubectl cluster-info dump [flags] [options]
+
+Use "kubectl options" for a list of global command-line options (applies to all commands).
+[0]
+### kubectl get clusterrolebindings
+NAME                                                            ROLE                                                                        AGE
+anonymous-admin                                                 ClusterRole/cluster-admin                                                   97m
+cluster-admin                                                   ClusterRole/cluster-admin                                                   98m
+clustercidrs-node                                               ClusterRole/clustercidrs-node                                               98m
+k3s-cloud-controller-manager                                    ClusterRole/k3s-cloud-controller-manager                                    98m
+k3s-cloud-controller-manager-auth-delegator                     ClusterRole/system:auth-delegator                                           98m
+kube-apiserver-kubelet-admin                                    ClusterRole/system:kubelet-api-admin                                        98m
+local-path-provisioner-bind                                     ClusterRole/local-path-provisioner-role                                     98m
+metrics-server:system:auth-delegator                            ClusterRole/system:auth-delegator                                           98m
+system:basic-user                                               ClusterRole/system:basic-user                                               98m
+system:controller:attachdetach-controller                       ClusterRole/system:controller:attachdetach-controller                       98m
+system:controller:certificate-controller                        ClusterRole/system:controller:certificate-controller                        98m
+system:controller:clusterrole-aggregation-controller            ClusterRole/system:controller:clusterrole-aggregation-controller            98m
+system:controller:cronjob-controller                            ClusterRole/system:controller:cronjob-controller                            98m
+system:controller:daemon-set-controller                         ClusterRole/system:controller:daemon-set-controller                         98m
+system:controller:deployment-controller                         ClusterRole/system:controller:deployment-controller                         98m
+system:controller:disruption-controller                         ClusterRole/system:controller:disruption-controller                         98m
+system:controller:endpoint-controller                           ClusterRole/system:controller:endpoint-controller                           98m
+system:controller:endpointslice-controller                      ClusterRole/system:controller:endpointslice-controller                      98m
+system:controller:endpointslicemirroring-controller             ClusterRole/system:controller:endpointslicemirroring-controller             98m
+system:controller:ephemeral-volume-controller                   ClusterRole/system:controller:ephemeral-volume-controller                   98m
+system:controller:expand-controller                             ClusterRole/system:controller:expand-controller                             98m
+system:controller:generic-garbage-collector                     ClusterRole/system:controller:generic-garbage-collector                     98m
+system:controller:horizontal-pod-autoscaler                     ClusterRole/system:controller:horizontal-pod-autoscaler                     98m
+system:controller:job-controller                                ClusterRole/system:controller:job-controller                                98m
+system:controller:legacy-service-account-token-cleaner          ClusterRole/system:controller:legacy-service-account-token-cleaner          98m
+system:controller:namespace-controller                          ClusterRole/system:controller:namespace-controller                          98m
+system:controller:node-controller                               ClusterRole/system:controller:node-controller                               98m
+system:controller:persistent-volume-binder                      ClusterRole/system:controller:persistent-volume-binder                      98m
+system:controller:pod-garbage-collector                         ClusterRole/system:controller:pod-garbage-collector                         98m
+system:controller:pv-protection-controller                      ClusterRole/system:controller:pv-protection-controller                      98m
+system:controller:pvc-protection-controller                     ClusterRole/system:controller:pvc-protection-controller                     98m
+system:controller:replicaset-controller                         ClusterRole/system:controller:replicaset-controller                         98m
+system:controller:replication-controller                        ClusterRole/system:controller:replication-controller                        98m
+system:controller:resource-claim-controller                     ClusterRole/system:controller:resource-claim-controller                     98m
+system:controller:resourcequota-controller                      ClusterRole/system:controller:resourcequota-controller                      98m
+system:controller:root-ca-cert-publisher                        ClusterRole/system:controller:root-ca-cert-publisher                        98m
+system:controller:route-controller                              ClusterRole/system:controller:route-controller                              98m
+system:controller:selinux-warning-controller                    ClusterRole/system:controller:selinux-warning-controller                    98m
+system:controller:service-account-controller                    ClusterRole/system:controller:service-account-controller                    98m
+system:controller:service-cidrs-controller                      ClusterRole/system:controller:service-cidrs-controller                      98m
+system:controller:service-controller                            ClusterRole/system:controller:service-controller                            98m
+system:controller:statefulset-controller                        ClusterRole/system:controller:statefulset-controller                        98m
+system:controller:ttl-after-finished-controller                 ClusterRole/system:controller:ttl-after-finished-controller                 98m
+system:controller:ttl-controller                                ClusterRole/system:controller:ttl-controller                                98m
+system:controller:validatingadmissionpolicy-status-controller   ClusterRole/system:controller:validatingadmissionpolicy-status-controller   98m
+system:controller:volumeattributesclass-protection-controller   ClusterRole/system:controller:volumeattributesclass-protection-controller   98m
+system:coredns                                                  ClusterRole/system:coredns                                                  98m
+system:discovery                                                ClusterRole/system:discovery                                                98m
+system:k3s-controller                                           ClusterRole/system:k3s-controller                                           98m
+system:kube-controller-manager                                  ClusterRole/system:kube-controller-manager                                  98m
+system:kube-dns                                                 ClusterRole/system:kube-dns                                                 98m
+system:kube-scheduler                                           ClusterRole/system:kube-scheduler                                           98m
+system:metrics-server                                           ClusterRole/system:metrics-server                                           98m
+system:monitoring                                               ClusterRole/system:monitoring                                               98m
+system:node                                                     ClusterRole/system:node                                                     98m
+system:node-proxier                                             ClusterRole/system:node-proxier                                             98m
+system:public-info-viewer                                       ClusterRole/system:public-info-viewer                                       98m
+system:service-account-issuer-discovery                         ClusterRole/system:service-account-issuer-discovery                         98m
+system:volume-scheduler                                         ClusterRole/system:volume-scheduler                                         98m
+[0]
+### kubectl get pvc
+No resources found in default namespace.
+[0]
+### kubectl create deployment a_b --image=x
+error: failed to create deployment: Deployment.apps "a_b" is invalid: metadata.name: Invalid value: "a_b": a lowercase RFC 1123 subdomain must consist of lower case alphanumeric characters, '-' or '.', and must start and end with an alphanumeric character (e.g. 'example.com', regex used for validation is '[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*')
+[1]
+### kubectl create secret generic zz --from-file=/nope
+error: error reading /nope: no such file or directory
+[1]
+### kubectl create cm zz --from-literal=abc
+error: invalid literal source abc, expected key=value
+[1]
+### kubectl run q --image=
+error: --image is required
+[1]
+### kubectl run q --image=alpine --port=x
+error: strconv.Atoi: parsing "x": invalid syntax
+[1]

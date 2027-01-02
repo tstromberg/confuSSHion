@@ -21,6 +21,7 @@ import (
 const (
 	maxUploadBody  = 1 << 20
 	maxUploadParts = 16
+	maxNativeBody  = 3 << 20 // the Kubernetes API server's limit
 )
 
 func uploadFormat(r *http.Request) (kind, boundary string) {
@@ -48,10 +49,13 @@ func uploadFormat(r *http.Request) (kind, boundary string) {
 	return "", ""
 }
 
-// readRequest reads r's body, up to the limit its content type allows.
-func readRequest(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+// readRequest reads r's body, up to the limit its content type allows, or
+// that of a webapp.TLSServer.
+func readRequest(w http.ResponseWriter, r *http.Request, native bool) ([]byte, error) {
 	limit := int64(webapp.MaxBody)
-	if kind, _ := uploadFormat(r); kind != "" {
+	if native {
+		limit = maxNativeBody
+	} else if kind, _ := uploadFormat(r); kind != "" {
 		limit = maxUploadBody
 	}
 	return io.ReadAll(http.MaxBytesReader(w, r.Body, limit))

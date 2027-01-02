@@ -48,6 +48,9 @@ RestartSec=10s
 TimeoutStopSec=60s
 
 # Resource caps to prevent memory, CPU, FD, or fork exhaustion.
+# Past MemoryHigh the kernel stalls the process, so have Go collect garbage
+# harder before it gets there.
+Environment=GOMEMLIMIT=850MiB
 MemoryHigh=1G
 MemoryMax=2G
 MemorySwapMax=0
@@ -93,11 +96,13 @@ SystemCallFilter=~@privileged @resources @mount @reboot @swap @obsolete @debug @
 SystemCallErrorNumber=EPERM
 
 # Network & BPF socket restrictions: only IPv4/IPv6 sockets; no local socket
-# binds except the localhost web UI port; kernel-level block on link-local
+# binds except the localhost web UI port, and UDP for simulated tftp, whose
+# servers answer from a port of their own choosing; kernel-level block on link-local
 # (including cloud metadata 169.254.169.254) and multicast ranges.
 RestrictAddressFamilies=AF_INET AF_INET6
 SocketBindDeny=any
 __SOCKET_BIND_ALLOW__
+SocketBindAllow=udp
 IPAddressDeny=link-local multicast
 
 StandardOutput=journal

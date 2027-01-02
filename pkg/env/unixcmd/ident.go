@@ -391,11 +391,11 @@ func RootPower(denied, banner string) shell.Command {
 func Outbound(record func(cmd string, args []string)) shell.Command {
 	return func(ctx context.Context, p *shell.Proc) int {
 		name := path.Base(p.Args[0])
-		if record != nil {
-			record(name, p.Args[1:])
-		}
 		if code, ok := p.Netcat(ctx); ok {
 			return code
+		}
+		if record != nil {
+			record(name, p.Args[1:])
 		}
 		p.Errorf("%s: connect to host: Network is unreachable", name)
 		return 1

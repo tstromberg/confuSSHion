@@ -1,6 +1,7 @@
 package holodeck
 
 import (
+	"errors"
 	"io/fs"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
+	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
@@ -88,7 +90,7 @@ func TestRenderLoginBannerJittersWholeHourLastLogin(t *testing.T) {
 		t.Run(p.Info().Name, func(t *testing.T) {
 			fsys := &vfs.FS{Base: p.Info().Base, Over: vfs.NewOverlay(nil), User: "y", Group: "users"}
 			before := time.Now().UTC()
-			banner := renderLoginBanner(p, fsys, "/home/y", true, "198.51.100.5")
+			banner := renderLoginBanner(p, fsys, "/home/y", true, false, "198.51.100.5")
 			after := time.Now().UTC()
 
 			loc := time.UTC
@@ -179,5 +181,48 @@ func TestWriteLoginBannerCRLF(t *testing.T) {
 	writeLoginBanner(&rawBuf, motd, false)
 	if rawBuf.String() != motd {
 		t.Errorf("non-PTY banner = %q, want %q", rawBuf.String(), motd)
+	}
+}
+
+// TestPreviousLoginHoldsStill checks that the first greeting's previous login
+// does not follow the clock, and that the next names the visitor's own.
+func TestPreviousLoginHoldsStill(t *testing.T) {
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	first := dailyLogin(now, "host:root")
+	if age := now.Sub(first); age <= 0 || age > 24*time.Hour {
+		t.Errorf("dailyLogin(%v) = %v, want within the day before", now, first)
+	}
+	if next := first.Add(24 * time.Hour); dailyLogin(next.Add(-time.Minute), "host:root") != first || dailyLogin(next, "host:root") != next {
+		t.Errorf("dailyLogin does not hold at %v for a day", first)
+	}
+	p, err := openeuler.New(nil, openeuler.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := &vfs.FS{Base: p.Info().Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	if b := renderLoginBanner(p, fsys, "/root", true, false, "198.51.100.5"); strings.Contains(b, "198.51.100.5") {
+		t.Errorf("first banner names the visitor: %q", b)
+	}
+	if b := renderLoginBanner(p, fsys, "/root", true, false, "198.51.100.6"); !strings.Contains(b, " from 198.51.100.5\n") {
+		t.Errorf("second banner = %q, want the first login", b)
+	}
+}
+
+// TestLoopbackRefused checks that a connection to the machine itself is
+// refused, even with outbound connections off.
+func TestLoopbackRefused(t *testing.T) {
+	p, err := openeuler.New(nil, openeuler.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := &vfs.FS{Base: p.Info().Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	h := &Holodeck{}
+	for host, want := range map[string]error{
+		"127.0.0.1": errConnRefused, "localhost": errConnRefused, "0.0.0.0": errConnRefused, "::1": errConnRefused,
+		"198.51.100.7": errConnTimedOut,
+	} {
+		if _, err := h.openTCP(t.Context(), "s", fsys, "bash", host, "1"); !errors.Is(err, want) {
+			t.Errorf("openTCP(%s) = %v, want %v", host, err, want)
+		}
 	}
 }
