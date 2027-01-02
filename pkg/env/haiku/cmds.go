@@ -72,7 +72,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewGroupaddCmd(uadm), "groupadd")
 	reg(e.cmdWho, "who")
 	reg(linuxcmd.CmdLs, "ls")
-	reg(linuxcmd.CmdStat, "stat")
+	reg(linuxcmd.Stat("9.5"), "stat")
 	reg(linuxcmd.CmdGNUTar, "tar")
 	reg(posixcmd.NewSshdCommand(e.SSHBanner), "sshd")
 	reg(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "ping")

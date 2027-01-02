@@ -379,6 +379,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, rc := range []string{"hostname", "devd", "syslogd", "pf", "dntpd", "sshd", "cron"} {
 		putFile("/etc/rc.d/"+rc, "#!/bin/sh\n# PROVIDE: "+rc+"\n. /etc/rc.subr\nname=\""+rc+"\"\nrun_rc_command \"$1\"\n", 0o555)
 	}
+	(&env.Installation{
+		Built:     time.Date(2023, 1, 19, 15, 14, 22, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -1131),
+	}).Date(nodes, now)
 }
 
 func (e *Env) populateConfigs(putFile func(string, string, fs.FileMode)) {

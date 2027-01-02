@@ -47,7 +47,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
 	reg(shell.DashSh, "/usr/bin/sh", "/bin/sh", "/usr/bin/dash", "/bin/dash")
 	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
-	reg(linuxcmd.CmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(linuxcmd.Stat("9.4"), "/usr/bin/stat", "/bin/stat")
 	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(posixcmd.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
 	reg(posixcmd.CmdGNUDD, "/usr/bin/dd", "/bin/dd")

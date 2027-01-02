@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gliderlabs/ssh"
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/humanoid"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -348,6 +349,14 @@ func (h *Holodeck) archFor(curEnv env.Persona) string {
 func (h *Holodeck) handlePersona(
 	ctx context.Context, session ssh.Session, sess *store.Session, curEnv env.Persona, curBase *vfs.Base,
 ) error {
+	_, _, hasPTY := session.Pty()
+	if !hasPTY {
+		// Without a terminal nothing hangs up on the programs of a client
+		// that leaves.
+		var cancel context.CancelFunc
+		ctx, cancel = clock.Attached(ctx)
+		defer cancel()
+	}
 	overlay := h.overlayForEnv(ctx, sess.RemoteIP, curEnv)
 	usr, known := curEnv.LookupPersonaUser(session.User())
 	usr, home := ensureSessionAccount(curBase, overlay, curEnv, usr, known)
@@ -403,6 +412,10 @@ func (h *Holodeck) handlePersona(
 		defer func() { sess.LLMCalls += int(llmCalls.Load()) }()
 		if sess.LoginCommand != "" {
 			curEnv.LoginDelay(ctx, false)
+			var stdin io.Reader = session
+			if hasPTY {
+				stdin = &shell.TerminalReader{Reader: session}
+			}
 			outBuf := &cappedBuffer{max: maxExecCapture}
 			errBuf := &cappedBuffer{max: maxExecCapture}
 			combinedBuf := &cappedBuffer{max: maxExecCapture}
@@ -410,9 +423,9 @@ func (h *Holodeck) handlePersona(
 				FS:       fsys,
 				Home:     home,
 				Cmd:      sess.LoginCommand,
-				Stdin:    session,
-				Stdout:   io.MultiWriter(session, outBuf, combinedBuf),
-				Stderr:   io.MultiWriter(session.Stderr(), errBuf, combinedBuf),
+				Stdin:    stdin,
+				Stdout:   io.MultiWriter(outBuf, combinedBuf, session),
+				Stderr:   io.MultiWriter(errBuf, combinedBuf, session.Stderr()),
 				OnStart:  onStart,
 				OnCmd:    onCmd,
 				Fallback: fallback,
@@ -431,13 +444,16 @@ func (h *Holodeck) handlePersona(
 			h.harvestInputURLs(ctx, sess, sess.LoginCommand, sess.LoginCommand, 0)
 		} else {
 			curEnv.LoginDelay(ctx, true)
-			_, _, hasPTY := session.Pty()
 			motd := renderLoginBanner(curEnv, fsys, home, hasPTY, false, sess.RemoteIP)
 			if motd != "" {
 				writeLoginBanner(session, motd, hasPTY)
 			}
 			h.recordEvent(ctx, sess, "login", "", motd, 0)
-			status = runner.RunInteractive(ctx, fsys, home, session, onStart, onCmd, fallback)
+			var rw io.ReadWriter = session
+			if !hasPTY {
+				rw = env.Piped{ReadWriter: session}
+			}
+			status = runner.RunInteractive(ctx, fsys, home, rw, onStart, onCmd, fallback)
 		}
 		return session.Exit(status)
 	}
@@ -506,8 +522,8 @@ func (h *Holodeck) handlePersona(
 		outBuf := &cappedBuffer{max: maxExecCapture}
 		errBuf := &cappedBuffer{max: maxExecCapture}
 		combinedBuf := &cappedBuffer{max: maxExecCapture}
-		sh.Stdout = io.MultiWriter(session, outBuf, combinedBuf)
-		sh.Stderr = io.MultiWriter(session.Stderr(), errBuf, combinedBuf)
+		sh.Stdout = io.MultiWriter(outBuf, combinedBuf, session)
+		sh.Stderr = io.MultiWriter(errBuf, combinedBuf, session.Stderr())
 		if _, _, hasPTY := session.Pty(); hasPTY { // ssh -tt
 			sh.Stdin = &shell.TerminalReader{Reader: sh.Stdin}
 			sh.Stdout = &shell.TerminalWriter{Writer: sh.Stdout}
@@ -556,9 +572,13 @@ func (h *Holodeck) handlePersona(
 			defer func() { logout(time.Now().UTC()) }()
 		}
 		h.recordEvent(ctx, sess, "login", "", motd, 0)
-		status = sh.RunInteractive(ctx, session, func(cur *shell.Shell) string {
-			return curEnv.Prompt(cur.FS.User, cur.Dir)
-		})
+		if hasPTY {
+			status = sh.RunInteractive(ctx, session, func(cur *shell.Shell) string {
+				return curEnv.Prompt(cur.FS.User, cur.Dir)
+			})
+		} else {
+			status = sh.RunLogin(ctx, session)
+		}
 	}
 	sess.LLMCalls = int(llmCalls.Load())
 	return session.Exit(status)
@@ -692,8 +712,12 @@ func writeLoginBanner(w io.Writer, motd string, hasPTY bool) {
 	_, _ = io.WriteString(w, motd) //nolint:errcheck // best-effort motd
 }
 
+// renderLoginBanner returns what a shell of fsys.User starts with. What PAM
+// prints, as Debian and Fedora have it do with /etc/motd, comes before the
+// previous login and is all that a shell without a terminal gets: sshd, which
+// prints the rest, counts that as no login.
 func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY, telnet bool, remoteIP string) string {
-	if curEnv == nil || !hasPTY {
+	if curEnv == nil {
 		return ""
 	}
 	if fsys != nil && home != "" {
@@ -702,6 +726,17 @@ func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY, te
 		}
 	}
 	now := time.Now().UTC()
+	if !hasPTY {
+		prov, ok := curEnv.(env.LoginBannerProvider)
+		if _, own := curEnv.(env.SessionBannerProvider); own || !ok {
+			return ""
+		}
+		pam, _, found := strings.Cut(prov.LoginBanner(now), "Last login: ")
+		if !found {
+			return ""
+		}
+		return pam
+	}
 	if prov, ok := curEnv.(env.SessionBannerProvider); ok && fsys != nil && fsys.User != "" {
 		l := &env.Login{FS: fsys, Now: now, Telnet: telnet}
 		l.Last, l.From = swapLastLogin(fsys, now, remoteIP)

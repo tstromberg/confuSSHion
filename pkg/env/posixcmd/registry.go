@@ -22,7 +22,7 @@ func PortableCommands() map[string]shell.Command {
 		"kill":       shell.KillCmd,
 		"test":       shell.Test,
 		"[":          shell.Test,
-		"sleep":      cmdSleep,
+		"sleep":      solarisWrapper.sleep,
 		"unzip":      cmdUnzip,
 		"pwd":        cmdPwd,
 		"printenv":   cmdPrintenv,

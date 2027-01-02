@@ -6,6 +6,7 @@ package opensuse
 import (
 	"context"
 	"debug/elf"
+	_ "embed"
 	"encoding/binary"
 	"fmt"
 	"io/fs"
@@ -31,6 +32,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
+
+// packaged is what packages of openSUSE Leap 15.6 own; see env.Installation.
+//
+//go:embed packaged.txt
+var packaged string
 
 const (
 	// DefaultSSHBanner is the stock OpenSSH banner on openSUSE Leap 15.6.
@@ -84,8 +90,8 @@ type Env struct {
 }
 
 var (
-	_ env.Persona             = (*Env)(nil)
-	_ env.LoginBannerProvider = (*Env)(nil)
+	_ env.Persona               = (*Env)(nil)
+	_ env.SessionBannerProvider = (*Env)(nil)
 )
 
 // New builds an openSUSE Leap 15.6 x86_64 server persona.
@@ -139,7 +145,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		},
 	}
 
-	e.MOTD = e.LoginBanner(time.Now().UTC())
+	e.MOTD = motd
 
 	nodes := maps.Clone(baseNodes)
 	if nodes == nil {
@@ -165,17 +171,23 @@ var cetZone = env.Zone("Europe/Berlin")
 // TimeZone implements env.TimeZoneProvider.
 func (*Env) TimeZone() *time.Location { return cetZone }
 
-// LoginBanner implements env.LoginBannerProvider.
-func (e *Env) LoginBanner(now time.Time) string {
-	cet := now.In(cetZone)
-	return fmt.Sprintf(
-		"Nur fuer autorisierte Benutzer. Alle Zugriffe werden protokolliert.\n"+
-			"Rechenzentrum Nuernberg RZ2 -- Rack B08-U14 (FUJITSU PRIMERGY RX2530 M6 / openSUSE Leap 15.6)\n\n"+
-			"Have a lot of fun...\n"+
-			"Last login: %s from %s\n",
-		cet.Add(-2*time.Hour).Format("Mon Jan _2 15:04:05 2006"),
-		env.SubnetJumpIP(e.Config.IPv4, "10.52.14.2"),
-	)
+// motd is /etc/motd, the site's text and the distribution's own.
+const motd = "Nur fuer autorisierte Benutzer. Alle Zugriffe werden protokolliert.\n" +
+	"Rechenzentrum Nuernberg RZ2 -- Rack B08-U14 (FUJITSU PRIMERGY RX2530 M6 / openSUSE Leap 15.6)\n\n" +
+	"Have a lot of fun...\n"
+
+// SessionBanner implements env.SessionBannerProvider: the previous login and
+// then /etc/motd, as sshd and login(1) print them.
+func (*Env) SessionBanner(l *env.Login) string {
+	last := l.Last.In(cetZone).Format("Mon Jan _2 15:04:05 2006") + " from " + l.From
+	if l.Telnet {
+		last = l.Last.In(cetZone).Format("Mon Jan _2 15:04:05 MST 2006") + " from " + l.From + " on pts/0"
+	}
+	text, err := l.FS.ReadFile("/etc/motd")
+	if err != nil {
+		text = nil // which neither says anything of
+	}
+	return "Last login: " + last + "\n" + string(text)
 }
 
 // Bash names the GNU bash build the persona ships (openSUSE Leap 15.6 bash-4.4).
@@ -396,7 +408,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/issue", "Welcome to openSUSE Leap 15.6 - Kernel \\r (\\l).\n\n")
 	putFile("/etc/issue.net", "Nur fuer autorisierte Benutzer. Alle Zugriffe werden protokolliert.\n"+
 		"Rechenzentrum Nuernberg RZ2 -- Rack B08-U14 (openSUSE Leap 15.6)\n")
-	putFile("/etc/motd", "Have a lot of fun...\n")
+	putFile("/etc/motd", motd)
 	if _, ok := nodes["/etc/crontab"]; !ok {
 		putFile("/etc/crontab",
 			"SHELL=/bin/sh\n"+
@@ -444,6 +456,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		putExec("/usr/sbin/" + name)
 		putExec("/sbin/" + name)
 	}
+	(&env.Installation{
+		Packaged:  packaged,
+		Built:     time.Date(2024, 5, 7, 0, 0, 0, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -391),
+		Commands:  linuxfs.Command(stub),
+	}).Date(nodes, now)
 }
 
 func populateDev(nodes map[string]*vfs.Node, now time.Time) {
@@ -493,27 +511,12 @@ func populateDev(nodes map[string]*vfs.Node, now time.Time) {
 	}
 }
 
-// cpuFlags is the flags line shared by /proc/cpuinfo and lscpu.
-const cpuFlags = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht " +
-	"syscall nx pdpe1gb rdtscp lm constant_tsc art rep_good nopl xtopology nonstop_tsc cpuid aperfmperf pni pclmulqdq vmx " +
-	"ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand fsgsbase bmi1 avx2 smep bmi2 erms " +
-	"invpcid avx512f avx512dq rdseed adx smap avx512cd sha_ni avx512bw avx512vl"
-
 func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile := func(p, body string, mode fs.FileMode) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
 	}
-	var cpu strings.Builder
-	for i := range cpuCores {
-		fmt.Fprintf(&cpu,
-			"processor\t: %d\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 106\n"+
-				"model name\t: %s\nstepping\t: 6\ncpu MHz\t\t: 2400.000\ncache size\t: 24576 KB\n"+
-				"physical id\t: 0\nsiblings\t: %d\ncore id\t\t: %d\ncpu cores\t: %d\n"+
-				"flags\t\t: %s\nbogomips\t: 4800.00\n\n",
-			i, cpuModelName, cpuCores, i, cpuCores, cpuFlags)
-	}
-	putFile("/proc/cpuinfo", cpu.String(), 0o444)
+	putFile("/proc/cpuinfo", cpu.CPUInfo(), 0o444)
 	putFile("/proc/1/cgroup", "0::/init.scope\n", 0o444)
 	putFile("/proc/1/cmdline", "/usr/lib/systemd/systemd\x00--switched-root\x00--system\x00", 0o444)
 	putFile("/proc/1/comm", "systemd\n", 0o444)

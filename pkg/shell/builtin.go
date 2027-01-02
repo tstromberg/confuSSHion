@@ -34,7 +34,9 @@ func builtin(name string, dialect Dialect) Command {
 		}
 	}
 	switch name {
-	case ":", "hash", "trap", "wait", "true":
+	case "wait":
+		return waitBuiltin
+	case ":", "hash", "trap", "true":
 		return func(context.Context, *Proc) int { return 0 }
 	case "disown":
 		if dialect == DialectBash {
@@ -899,26 +901,6 @@ func kshHistory(_ context.Context, p *Proc) int {
 	return 0
 }
 
-func jobsBuiltin(_ context.Context, p *Proc) int {
-	jobs := p.Sh.Jobs()
-	for i, job := range jobs {
-		mark := " " // the current job is +, the one before it -
-		switch i {
-		case len(jobs) - 1:
-			mark = "+"
-		case len(jobs) - 2:
-			mark = "-"
-		default:
-		}
-		width := 24 // bash 5.3 widened the state column
-		if p.Sh.Bash.atLeast(5, 3) {
-			width = 27
-		}
-		printf(p.Stdout, "[%d]%s  %-*s%s &\n", i+1, mark, width, "Running", job.Cmd)
-	}
-	return 0
-}
-
 func killBuiltin(_ context.Context, p *Proc) int {
 	args := p.Args[1:]
 	if len(args) == 0 {
@@ -951,7 +933,20 @@ func killBuiltin(_ context.Context, p *Proc) int {
 	svc, _ := p.Sh.FS.Meta("session:service") // matches env.MetaService
 	status := 0
 	for _, arg := range args {
-		pid, err := strconv.Atoi(strings.TrimPrefix(arg, "%"))
+		pid, err := strconv.Atoi(arg)
+		if strings.HasPrefix(arg, "%") {
+			j := p.Sh.job(arg)
+			if j == nil {
+				if p.Sh.Dialect == DialectBash {
+					p.Warnf("kill: %s: no such job", arg)
+				} else {
+					p.Warnf("kill: No such job: %s", arg)
+				}
+				status = 1
+				continue
+			}
+			pid, err = j.PID, nil
+		}
 		if err != nil {
 			p.Warnf("kill: %s: arguments must be process or job IDs", arg)
 			status = 1
@@ -965,7 +960,7 @@ func killBuiltin(_ context.Context, p *Proc) int {
 			continue
 		}
 		switch {
-		case p.Sh.Kill(pid):
+		case p.Sh.kill(pid, sig):
 		case pid == p.Sh.PID:
 			if killSigTerminatesShell(sig, p.Sh.TTY != nil) {
 				p.Sh.Exited = true

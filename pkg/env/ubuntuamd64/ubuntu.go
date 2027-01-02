@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -162,7 +163,8 @@ func (e *Env) FQDN() string { return e.Config.Hostname + "." + e.Config.Domain }
 // /run/motd.dynamic (excluding the PAM Last login line).
 func (e *Env) dynamicMOTD(now time.Time) string {
 	now = now.UTC()
-	root := ubuntuMounts()[2]
+	mounts := ubuntuMounts()
+	root := mounts[slices.IndexFunc(mounts, func(m linuxcmd.MountInfo) bool { return m.Mountpoint == "/" })]
 	load := env.LoadAverages(baseLoad, e.BootTime, now)
 	m := mem.At(now)
 	return fmt.Sprintf(

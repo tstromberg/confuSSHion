@@ -50,7 +50,7 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	// GNU file & archive tools with Linux/GNU flags.
 	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
-	reg(linuxcmd.CmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(linuxcmd.Stat("9.7"), "/usr/bin/stat", "/bin/stat")
 	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(posixcmd.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
 	reg(posixcmd.CmdGNUCat, "/usr/bin/cat", "/bin/cat")

@@ -39,7 +39,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
 	reg(shell.DashSh, "/usr/bin/dash", "/bin/dash", "/usr/bin/sh", "/bin/sh")
 	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
-	reg(linuxcmd.CmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(linuxcmd.Stat("9.4"), "/usr/bin/stat", "/bin/stat")
 	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(posixcmd.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
 	reg(posixcmd.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
@@ -51,7 +51,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Arch(h), "/usr/bin/arch", "/bin/arch")
 	reg(unixcmd.Hostname(h), "/usr/bin/hostname", "/bin/hostname")
 	reg(unixcmd.Nproc(h, cpuCores), "/usr/bin/nproc")
-	reg(cmdLscpu, "/usr/bin/lscpu")
+	reg(unixcmd.Lscpu(lscpuLines), "/usr/bin/lscpu")
 	reg(cmdLsblk, "/usr/bin/lsblk", "/bin/lsblk")
 	reg(unixcmd.Lspci(pciDevices), "/usr/bin/lspci", "/bin/lspci")
 	reg(cmdLsusb, "/usr/bin/lsusb", "/bin/lsusb")
@@ -295,41 +295,30 @@ func ubuntuDisks() []linuxcmd.DiskDevice {
 }
 
 func ubuntuMounts() []linuxcmd.MountInfo {
-	return []linuxcmd.MountInfo{
-		{Device: "sysfs", Mountpoint: "/sys", FSType: "sysfs", Options: "rw,nosuid,nodev,noexec,relatime"},
-		{Device: "proc", Mountpoint: "/proc", FSType: "proc", Options: "rw,nosuid,nodev,noexec,relatime"},
+	root := linuxcmd.MountInfo{
+		Device: "/dev/nvme0n1p2", Mountpoint: "/", FSType: "ext4",
+		Options: "rw,relatime,errors=remount-ro",
+		SizeKB:  982874112, UsedKB: 140509184, AvailKB: 793772032,
+	}
+	mounts := linuxcmd.SystemMounts(linuxcmd.Initramfs, &root, memTotalKB, 2152, false)
+	for i := range mounts {
+		// Ubuntu patches df to leave devtmpfs out.
+		mounts[i].Dummy = mounts[i].FSType == "devtmpfs"
+	}
+	at := slices.IndexFunc(mounts, func(m linuxcmd.MountInfo) bool { return m.Mountpoint == "/" })
+	mounts = slices.Insert(mounts, at, linuxcmd.EFIVars(false))
+	return append(mounts, []linuxcmd.MountInfo{
 		{
-			Device: "/dev/nvme0n1p2", Mountpoint: "/", FSType: "ext4",
-			Options: "rw,relatime,errors=remount-ro",
-			SizeKB:  982874112, UsedKB: 140509184, AvailKB: 793772032,
-		},
-		{
-			Device: "devtmpfs", Mountpoint: "/dev", FSType: "devtmpfs",
-			Options: "rw,nosuid,size=32882688k,nr_inodes=8220672,mode=755",
-			SizeKB:  32882688, UsedKB: 0, AvailKB: 32882688,
-		},
-		{Device: "devpts", Mountpoint: "/dev/pts", FSType: "devpts", Options: "rw,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=000"},
-		{
-			Device: "tmpfs", Mountpoint: "/dev/shm", FSType: "tmpfs",
-			Options: "rw,nosuid,nodev",
-			SizeKB:  32906240, UsedKB: 0, AvailKB: 32906240,
-		},
-		{
-			Device: "tmpfs", Mountpoint: "/run", FSType: "tmpfs",
-			Options: "rw,nosuid,nodev,noexec,relatime,size=6581248k,mode=755",
-			SizeKB:  6581248, UsedKB: 2152, AvailKB: 6579096,
+			Device: "/dev/nvme0n1p1", Mountpoint: "/boot/efi", FSType: "vfat",
+			Options: "rw,relatime,fmask=0077,dmask=0077,codepage=437,iocharset=iso8859-1,shortname=mixed,errors=remount-ro",
+			SizeKB:  523248, UsedKB: 6348, AvailKB: 516900,
 		},
 		{
 			Device: "/dev/nvme1n1p1", Mountpoint: "/srv/models", FSType: "ext4",
 			Options: "rw,noatime",
 			SizeKB:  1921802240, UsedKB: 432013312, AvailKB: 1391460352,
 		},
-		{
-			Device: "/dev/nvme0n1p1", Mountpoint: "/boot/efi", FSType: "vfat",
-			Options: "rw,relatime,fmask=0077,dmask=0077,codepage=437,iocharset=iso8859-1,shortname=mixed,errors=remount-ro",
-			SizeKB:  523248, UsedKB: 6348, AvailKB: 516900,
-		},
-	}
+	}...)
 }
 
 func ubuntuProcMounts() string     { return linuxcmd.FormatProcMounts(ubuntuMounts()) }

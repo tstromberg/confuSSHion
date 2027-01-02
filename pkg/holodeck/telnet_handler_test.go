@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1077,4 +1078,58 @@ func TestTelnetZOSOtelnetd(t *testing.T) {
 		t.Fatalf("HandleTelnetConn: %v", err)
 	}
 	<-scr.done
+}
+
+// TestTelnetPayloadAfterSleep has a bot hang up while its command sleeps.
+func TestTelnetPayloadAfterSleep(t *testing.T) {
+	t.Parallel()
+	st, err := store.Open(t.Context(), "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	mustCloseCloser(t, st)
+	owEnv, err := openwrt.New(nil, openwrt.Config{})
+	if err != nil {
+		t.Fatalf("init openwrt: %v", err)
+	}
+	h := New(Config{Store: st, Env: owEnv, AuthBehavior: AuthFirst})
+	srvConn, cliConn := newTelnetPipe("203.0.113.43")
+	done := make(chan error, 1)
+	go func() { done <- h.HandleTelnetConn(t.Context(), srvConn) }()
+	readUntil(t, cliConn, "OpenWrt login: ")
+	mustWriteStr(t, cliConn, "root\r\n")
+	readUntil(t, cliConn, "Password: ")
+	mustWriteStr(t, cliConn, "vizxv\r\n")
+	readUntil(t, cliConn, "root@OpenWrt")
+
+	start := time.Now()
+	mustWriteStr(t, cliConn, "sleep 1; echo on\r\n")
+	readUntil(t, cliConn, "\non\r\n")
+	if took := time.Since(start); took < time.Second || took > 4*time.Second {
+		t.Errorf("sleep 1 took %v", took)
+	}
+	mustWriteStr(t, cliConn, "sleep 600; echo payload\r\n")
+	readUntil(t, cliConn, "echo payload\r\n")
+	if err := cliConn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Logf("HandleTelnetConn: %v", err) // as the client is gone
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the session goes on without its client")
+	}
+	sessions, err := st.ListSessions(t.Context(), 1)
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("ListSessions = (%d, %v), want 1", len(sessions), err)
+	}
+	events, err := st.ListEvents(t.Context(), sessions[0].SID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(events, func(e store.Event) bool { return e.Output == "payload\n" }) {
+		t.Errorf("recorded %+v", events)
+	}
 }

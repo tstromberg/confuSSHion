@@ -1,6 +1,7 @@
 package kubeapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -65,7 +66,7 @@ func (e *exchange) send(t *testing.T, a *App) webapp.Response {
 	for k, v := range e.Header {
 		r.Header.Set(k, v)
 	}
-	r = webapp.WithContainerRunner(r, func(_, _, cmd string, _ *env.ContainerConfig) webapp.Result {
+	r = webapp.WithContainerRunner(r, func(_ context.Context, _, _, cmd string, _ *env.ContainerConfig) webapp.Result {
 		switch {
 		case strings.Contains(cmd, "echo hi; id"):
 			return webapp.Result{Stdout: "hi\n" + rootID}

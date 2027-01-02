@@ -371,7 +371,7 @@ func (v *view) glibc(reg func(shell.Command, ...string)) {
 	reg(linuxcmd.CmdWhich, "which", "which.debianutils")
 	reg(shell.DashSh, "dash", "sh")
 	reg(linuxcmd.CmdLs, "ls")
-	reg(linuxcmd.CmdStat, "stat")
+	reg(linuxcmd.Stat(rel.coreutils), "stat")
 	reg(linuxcmd.CmdGNUTar, "tar")
 	reg(posixcmd.CmdGNUChmod, "chmod")
 	reg(posixcmd.CmdGNUDD, "dd")

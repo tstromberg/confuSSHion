@@ -20,21 +20,6 @@ func writeBytes(w io.Writer, data []byte) {
 	_, _ = w.Write(data) //nolint:errcheck // stdout writes ignore pipe errors
 }
 
-// cmdSleep validates its duration argument and returns immediately without
-// blocking, per honeypot policy.
-func cmdSleep(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) < 2 {
-		p.Errorf("sleep: missing operand")
-		return 1
-	}
-	arg := strings.TrimRight(p.Args[1], "smhd")
-	if _, err := strconv.ParseFloat(arg, 64); err != nil {
-		p.Errorf("sleep: invalid time interval '%s'", p.Args[1])
-		return 1
-	}
-	return 0
-}
-
 func cmdPwd(_ context.Context, p *shell.Proc) int {
 	p.Printf("%s\n", p.Sh.Dir)
 	return 0

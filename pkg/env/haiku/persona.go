@@ -189,6 +189,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			}
 		}
 	}
+	(&env.Installation{
+		Built:     time.Date(2024, 9, 11, 6, 51, 47, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -470),
+	}).Date(nodes, now, e.BootTime)
 }
 
 func haikuToolSize(name string) int64 {

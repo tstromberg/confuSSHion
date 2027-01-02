@@ -150,8 +150,8 @@ func TestRedStarRootFSAndCPUInfoAccuracy(t *testing.T) {
 
 	outBuf.Reset()
 	errBuf.Reset()
-	if code := sh.RunCommand(context.Background(), "ls -lh $(which ls)"); code != 0 || !strings.Contains(outBuf.String(), "109K") {
-		t.Errorf("ls -lh $(which ls) = %d %q %q, want ~109K", code, outBuf.String(), errBuf.String())
+	if code := sh.RunCommand(context.Background(), "ls -lh $(which ls)"); code != 0 || !strings.Contains(outBuf.String(), "110K") { // 112056 bytes, rounded up
+		t.Errorf("ls -lh $(which ls) = %d %q %q, want 110K", code, outBuf.String(), errBuf.String())
 	}
 
 	outBuf.Reset()

@@ -598,7 +598,7 @@ func setGrepContext(opts *grepOpts, flag byte, n int) {
 func compileGrepRegex(patterns []string, opts grepOpts, flavor cmdFlavor) (re *regexp.Regexp, bad string, fault regexFault) {
 	syn := regexSyntax{extended: opts.syntax == grepExtended, plain: flavor == cmdFlavorSolaris, bsd: flavor == cmdFlavorBSD}
 	var parts []string
-	for _, pat := range strings.Split(strings.Join(patterns, "\n"), "\n") {
+	for pat := range strings.SplitSeq(strings.Join(patterns, "\n"), "\n") {
 		expr := pat
 		switch opts.syntax {
 		case grepFixed:
@@ -741,7 +741,7 @@ func grepMatches(re *regexp.Regexp, line string, opts grepOpts) []string {
 	var out []string
 	for {
 		m := re.FindStringSubmatchIndex(line)
-		if m == nil || m[3] == 0 {
+		if len(m) < 4 || m[3] == 0 {
 			return out
 		}
 		out = append(out, line[m[2]:m[3]])

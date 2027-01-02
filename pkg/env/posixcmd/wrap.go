@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -43,7 +44,7 @@ var (
 func (w wrapper) commands(portable map[string]shell.Command) {
 	maps.Copy(portable, map[string]shell.Command{
 		"env": w.env, "ionice": w.ionice, "nice": w.nice, "nohup": w.runNohup, "screen": w.screen, "setsid": w.setsid,
-		"stdbuf": w.stdbuf, "timeout": w.timeout, "tmux": w.tmux, "xargs": w.xargs,
+		"sleep": w.sleep, "stdbuf": w.stdbuf, "timeout": w.timeout, "tmux": w.tmux, "xargs": w.xargs,
 	})
 }
 
@@ -430,16 +431,10 @@ func (w wrapper) timeout(ctx context.Context, p *shell.Proc) int {
 	if limit == 0 { // no limit
 		return w.start(ctx, p, p.Child(p.Env), args, p.Stderr)
 	}
-	// Simulated sleeps take no time, so see which would have ended first.
-	if path.Base(args[0]) == "sleep" && len(args) == 2 {
-		if d, ok := interval(args[1]); ok && d > limit {
-			return 124
-		}
-	}
-	sub, cancel := context.WithTimeout(ctx, limit)
+	sub, cancel := clock.WithTimeout(ctx, limit)
 	defer cancel()
 	status := w.start(sub, p, p.Child(p.Env), args, p.Stderr)
-	if ctx.Err() == nil && errors.Is(sub.Err(), context.DeadlineExceeded) {
+	if ctx.Err() == nil && sub.Err() != nil {
 		return 124
 	}
 	return status
@@ -470,6 +465,7 @@ func background(ctx context.Context, p *shell.Proc, args []string) int {
 	c.TTY, c.Stdin, c.Stdout, c.Stderr = nil, strings.NewReader(""), io.Discard, io.Discard
 	if c.CanRun(args[0]) == nil {
 		detach(p, args)
+		ctx, _ = clock.Detached(ctx)
 		c.Exec(ctx, args[0], args)
 	}
 	return 0

@@ -7,12 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf16"
 
 	"github.com/tstromberg/confuSSHion/pkg/canary"
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 )
 
@@ -75,6 +79,32 @@ func extractPowerShellScript(args []string, rawLine string) (string, error) {
 	}
 	_ = rawLine
 	return "", nil
+}
+
+// startSleep implements Start-Sleep, whose parameters may be abbreviated.
+func (s *cmdSession) startSleep(ctx context.Context, args []string, stderr io.Writer) int {
+	unit := time.Second
+	for _, arg := range args {
+		if low := strings.ToLower(arg); strings.HasPrefix(low, "-m") {
+			unit = time.Millisecond
+			continue
+		} else if strings.HasPrefix(low, "-s") {
+			continue
+		}
+		n, err := strconv.ParseFloat(arg, 64)
+		if err != nil {
+			wprintf(stderr, "Start-Sleep : Cannot bind parameter 'Seconds'. "+
+				"Cannot convert value \"%s\" to type \"System.Int32\". Error: \"Input string was not in a correct format.\"\r\n", arg)
+			return 1
+		}
+		// Windows PowerShell rounds to a whole number, which is an Int32.
+		watched, stop := s.watch(ctx, func(byte) bool { return false })
+		clock.Sleep(watched, time.Duration(min(math.RoundToEven(n), math.MaxInt32))*unit)
+		if stop() {
+			return 1
+		}
+	}
+	return 0
 }
 
 func decodeUTF16LEBase64(encoded string) (string, error) {
@@ -144,6 +174,8 @@ func (s *cmdSession) evalPowerShellStmt(ctx context.Context, stmt string, stdout
 			"PSEdition                      Desktop\r\n"+
 			"CLRVersion                     4.0.30319.42000\r\n", s.env.flavor.PSVersion)
 		return 0
+	case "start-sleep", "sleep":
+		return s.startSleep(ctx, args[1:], stderr)
 	case "write-output", "write-host", "echo":
 		_, _ = fmt.Fprintf(stdout, "%s\r\n", strings.Join(args[1:], " ")) //nolint:errcheck // best-effort
 		return 0
@@ -225,7 +257,7 @@ func (s *cmdSession) evalPowerShellStmt(ctx context.Context, stmt string, stdout
 	case "nvidia-smi":
 		return s.cmdNvidiaSMI(ctx, args, stdout, stderr)
 	default:
-		return s.dispatch(ctx, args, stmt, strings.NewReader(""), stdout, stderr)
+		return s.dispatch(ctx, args, stmt, s.stdin, stdout, stderr)
 	}
 }
 

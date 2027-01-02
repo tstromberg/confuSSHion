@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"io"
 	"io/fs"
+	"math"
 	"path"
 	"time"
 
@@ -39,6 +40,16 @@ func (c CommandImage) Node(p string, mtime time.Time) *vfs.Node {
 	}
 	return &vfs.Node{Mode: mode, Owner: "root", Group: c.Group, MTime: mtime,
 		Source: &PaddedReader{Header: hdr, Size: int64(size)}, Size: int64(size)}
+}
+
+// Sized is Node for a command whose size is known. It returns nil if that is
+// too small for an executable, and so a script's.
+func (c CommandImage) Sized(p string, size int64, mtime time.Time) *vfs.Node {
+	if len(c.Header) == 0 || size < 4096 || size > math.MaxUint32 {
+		return nil
+	}
+	hdr := c.metadata(p, uint32(size))
+	return &vfs.Node{MTime: mtime, Source: &PaddedReader{Header: hdr, Size: size}, Size: size}
 }
 
 // Approximate installed sizes in KiB for stripped tools, with stable variation

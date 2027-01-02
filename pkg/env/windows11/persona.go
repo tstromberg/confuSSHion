@@ -233,6 +233,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	if !fl.UseXPApache {
 		exes = append(exes,
 			"/C/Windows/System32/vaultcmd.exe",
+			"/C/Windows/System32/timeout.exe",
 			"/C/Windows/System32/OpenSSH/sshd.exe",
 			"/C/Windows/System32/OpenSSH/ssh.exe",
 			"/C/Windows/System32/OpenSSH/scp.exe",

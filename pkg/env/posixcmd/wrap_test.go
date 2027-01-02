@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -122,10 +123,12 @@ func TestWrapperRuns(t *testing.T) {
 		{"screen -dmS job echo hidden", "", 0},
 		{"tmux new-session -d -s x 'echo hidden'", "", 0},
 	} {
-		sh, out, errs := wrapShell(t, gnuWrapper)
-		if code := sh.RunCommand(t.Context(), tt.cmd); code != tt.code || out.String() != tt.want || errs.Len() > 0 {
-			t.Errorf("%q = %d %q %q, want %d %q", tt.cmd, code, out, errs, tt.code, tt.want)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			sh, out, errs := wrapShell(t, gnuWrapper)
+			if code := sh.RunCommand(t.Context(), tt.cmd); code != tt.code || out.String() != tt.want || errs.Len() > 0 {
+				t.Errorf("%q = %d %q %q, want %d %q", tt.cmd, code, out, errs, tt.code, tt.want)
+			}
+		})
 	}
 }
 

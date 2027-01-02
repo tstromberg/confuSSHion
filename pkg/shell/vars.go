@@ -204,11 +204,82 @@ func (s *Shell) option(name string, on bool) bool {
 		return s.interactive
 	case "emacs", "monitor", "history", "histexpand":
 		return s.interactive || on
+	case "stdin":
+		return s.interactive || s.fromStdin
 	case "posix":
 		return s.posixMode()
 	default:
 		return on
 	}
+}
+
+// bashFlags and almquistFlags are the options $- shows, in its order.
+var (
+	bashFlags = []struct{ letter, name string }{
+		{"a", "allexport"},
+		{"b", "notify"},
+		{"e", "errexit"},
+		{"f", "noglob"},
+		{"h", "hashall"},
+		{"i", "interactive"},
+		{"k", "keyword"},
+		{"m", "monitor"},
+		{"n", "noexec"},
+		{"p", "privileged"},
+		{"t", "onecmd"},
+		{"u", "nounset"},
+		{"v", "verbose"},
+		{"x", "xtrace"},
+		{"B", "braceexpand"},
+		{"C", "noclobber"},
+		{"E", "errtrace"},
+		{"H", "histexpand"},
+		{"P", "physical"},
+		{"T", "functrace"},
+	}
+	almquistFlags = []struct{ letter, name string }{
+		{"e", "errexit"},
+		{"f", "noglob"},
+		{"I", "ignoreeof"},
+		{"i", "interactive"},
+		{"m", "monitor"},
+		{"n", "noexec"},
+		{"s", "stdin"},
+		{"x", "xtrace"},
+		{"v", "verbose"},
+		{"C", "noclobber"},
+		{"a", "allexport"},
+		{"b", "notify"},
+		{"u", "nounset"},
+	}
+)
+
+// flags returns the value of $-. Only Bash says c for a -c string.
+func (s *Shell) flags() string {
+	var letters strings.Builder
+	switch s.Dialect {
+	case DialectBash:
+		for _, f := range bashFlags {
+			if s.option(f.name, f.name == "hashall" || f.name == "braceexpand") {
+				letters.WriteString(f.letter)
+			}
+		}
+		switch {
+		case s.cmdString:
+			letters.WriteString("c")
+		case s.option("stdin", false):
+			letters.WriteString("s")
+		default:
+		}
+	case DialectDash, DialectAsh, DialectBusyBox:
+		for _, f := range almquistFlags {
+			if s.option(f.name, false) {
+				letters.WriteString(f.letter)
+			}
+		}
+	default:
+	}
+	return letters.String()
 }
 
 // printOptions is set -o's output, or set +o's (as commands) if on is false.

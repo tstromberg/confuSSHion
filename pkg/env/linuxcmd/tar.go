@@ -347,6 +347,9 @@ func (d *ids) number(name string, group bool) int {
 	if n, err := strconv.Atoi(name); err == nil {
 		return n
 	}
+	if name == "root" {
+		return 0
+	}
 	file := "/etc/passwd"
 	if group {
 		file = "/etc/group"

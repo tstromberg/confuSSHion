@@ -1,0 +1,329 @@
+120777 7 1793220575 /bin usr/bin
+100644 7 0 /etc/apk/arch
+100755 183 1798701916 /etc/apk/commit_hooks.d/ldconfig-commit.sh
+100644 800 1795023241 /etc/apk/keys/wolfi-signing.rsa.pub
+100644 31 0 /etc/apk/repositories
+100644 570 0 /etc/apk/world
+100444 1422 0 /etc/apko.json
+100644 3133 1795443852 /etc/busybox-paths.d/busybox
+100644 610 1793220575 /etc/group
+100644 9 1793220575 /etc/host.conf
+100644 79 1793220575 /etc/hosts
+100644 1360 0 /etc/ld.so.cache
+100644 33 1798701916 /etc/ld.so.conf
+100644 24 1798701916 /etc/ld.so.conf.d/libc.conf
+120777 12 1793220575 /etc/mtab /proc/mounts
+100644 152 1793220575 /etc/nsswitch.conf
+100644 149 1793220575 /etc/os-release
+100644 812 1793220575 /etc/passwd
+120777 38 1796303191 /etc/pki/tls/certs/ca-bundle.crt ../../../ssl/certs/ca-certificates.crt
+100644 534 1793220575 /etc/profile
+100644 61 1793220575 /etc/profile.d/locale.sh
+100644 2932 1793220575 /etc/protocols
+100644 1634 1798701916 /etc/rpc
+100644 44 1793220575 /etc/secfixes.d/wolfi
+100644 98 1795443852 /etc/securetty
+100644 12967 1793220575 /etc/services
+100000 299 1793220575 /etc/shadow
+100644 17 1793220575 /etc/shells
+100644 7881 1798509250 /etc/ssl/ca.cnf
+120777 25 1796303191 /etc/ssl/cert.pem certs/ca-certificates.crt
+100444 86 1798761389 /etc/ssl/certs/.ca-certificates.crt.sha256
+120777 19 1796303191 /etc/ssl/certs/ca-bundle.crt ca-certificates.crt
+100644 167543 1796303191 /etc/ssl/certs/ca-certificates.crt
+100644 1929 1798509250 /etc/ssl/openssl.cnf
+120777 7 1793220575 /lib usr/lib
+120777 7 1793220575 /lib64 usr/lib
+120777 7 1793220575 /sbin usr/bin
+120777 12 1795443852 /usr/bin/[ /bin/busybox
+120777 12 1795443852 /usr/bin/[[ /bin/busybox
+120777 12 1795443852 /usr/bin/add-shell /bin/busybox
+120777 12 1795443852 /usr/bin/addgroup /bin/busybox
+120777 12 1795443852 /usr/bin/adduser /bin/busybox
+120777 12 1795443852 /usr/bin/adjtimex /bin/busybox
+100755 101376 1793913838 /usr/bin/apk
+120777 12 1795443852 /usr/bin/arch /bin/busybox
+120777 12 1795443852 /usr/bin/arping /bin/busybox
+120777 12 1795443852 /usr/bin/ash /bin/busybox
+120777 12 1795443852 /usr/bin/awk /bin/busybox
+120777 12 1795443852 /usr/bin/base64 /bin/busybox
+120777 12 1795443852 /usr/bin/basename /bin/busybox
+120777 12 1795443852 /usr/bin/bbconfig /bin/busybox
+120777 12 1795443852 /usr/bin/bc /bin/busybox
+120777 12 1795443852 /usr/bin/beep /bin/busybox
+120777 12 1795443852 /usr/bin/bunzip2 /bin/busybox
+100755 694880 1795443852 /usr/bin/busybox
+120777 12 1795443852 /usr/bin/bzcat /bin/busybox
+120777 12 1795443852 /usr/bin/bzip2 /bin/busybox
+120777 12 1795443852 /usr/bin/cal /bin/busybox
+120777 12 1795443852 /usr/bin/cat /bin/busybox
+120777 12 1795443852 /usr/bin/chattr /bin/busybox
+120777 12 1795443852 /usr/bin/chgrp /bin/busybox
+120777 12 1795443852 /usr/bin/chmod /bin/busybox
+120777 12 1795443852 /usr/bin/chown /bin/busybox
+120777 12 1795443852 /usr/bin/chpasswd /bin/busybox
+120777 12 1795443852 /usr/bin/chroot /bin/busybox
+120777 12 1795443852 /usr/bin/chrt /bin/busybox
+120777 12 1795443852 /usr/bin/cksum /bin/busybox
+120777 12 1795443852 /usr/bin/clear /bin/busybox
+120777 12 1795443852 /usr/bin/cmp /bin/busybox
+120777 12 1795443852 /usr/bin/comm /bin/busybox
+120777 12 1795443852 /usr/bin/cp /bin/busybox
+120777 12 1795443852 /usr/bin/cpio /bin/busybox
+120777 12 1795443852 /usr/bin/cryptpw /bin/busybox
+120777 12 1795443852 /usr/bin/cut /bin/busybox
+120777 12 1795443852 /usr/bin/date /bin/busybox
+120777 12 1795443852 /usr/bin/dc /bin/busybox
+120777 12 1795443852 /usr/bin/dd /bin/busybox
+120777 12 1795443852 /usr/bin/delgroup /bin/busybox
+120777 12 1795443852 /usr/bin/deluser /bin/busybox
+120777 12 1795443852 /usr/bin/df /bin/busybox
+120777 12 1795443852 /usr/bin/diff /bin/busybox
+120777 12 1795443852 /usr/bin/dirname /bin/busybox
+120777 12 1795443852 /usr/bin/dmesg /bin/busybox
+120777 12 1795443852 /usr/bin/dnsdomainname /bin/busybox
+120777 12 1795443852 /usr/bin/dos2unix /bin/busybox
+120777 12 1795443852 /usr/bin/du /bin/busybox
+120777 12 1795443852 /usr/bin/echo /bin/busybox
+120777 12 1795443852 /usr/bin/ed /bin/busybox
+120777 12 1795443852 /usr/bin/egrep /bin/busybox
+120777 12 1795443852 /usr/bin/env /bin/busybox
+120777 12 1795443852 /usr/bin/expand /bin/busybox
+120777 12 1795443852 /usr/bin/expr /bin/busybox
+120777 12 1795443852 /usr/bin/factor /bin/busybox
+120777 12 1795443852 /usr/bin/fallocate /bin/busybox
+120777 12 1795443852 /usr/bin/false /bin/busybox
+120777 12 1795443852 /usr/bin/fgrep /bin/busybox
+120777 12 1795443852 /usr/bin/find /bin/busybox
+120777 12 1795443852 /usr/bin/findfs /bin/busybox
+120777 12 1795443852 /usr/bin/flock /bin/busybox
+120777 12 1795443852 /usr/bin/fold /bin/busybox
+120777 12 1795443852 /usr/bin/free /bin/busybox
+120777 12 1795443852 /usr/bin/fsync /bin/busybox
+120777 12 1795443852 /usr/bin/fuser /bin/busybox
+120777 12 1795443852 /usr/bin/getfattr /bin/busybox
+120777 12 1795443852 /usr/bin/getopt /bin/busybox
+120777 12 1795443852 /usr/bin/getty /bin/busybox
+120777 12 1795443852 /usr/bin/grep /bin/busybox
+120777 12 1795443852 /usr/bin/groups /bin/busybox
+120777 12 1795443852 /usr/bin/gunzip /bin/busybox
+120777 12 1795443852 /usr/bin/gzip /bin/busybox
+120777 12 1795443852 /usr/bin/hd /bin/busybox
+120777 12 1795443852 /usr/bin/head /bin/busybox
+120777 12 1795443852 /usr/bin/hexdump /bin/busybox
+120777 12 1795443852 /usr/bin/hostid /bin/busybox
+120777 12 1795443852 /usr/bin/hostname /bin/busybox
+120777 12 1795443852 /usr/bin/id /bin/busybox
+120777 12 1795443852 /usr/bin/inotifyd /bin/busybox
+120777 12 1795443852 /usr/bin/install /bin/busybox
+120777 12 1795443852 /usr/bin/ionice /bin/busybox
+120777 12 1795443852 /usr/bin/iostat /bin/busybox
+120777 12 1795443852 /usr/bin/ipcrm /bin/busybox
+120777 12 1795443852 /usr/bin/ipcs /bin/busybox
+120777 12 1795443852 /usr/bin/kill /bin/busybox
+120777 12 1795443852 /usr/bin/killall /bin/busybox
+120777 12 1795443852 /usr/bin/killall5 /bin/busybox
+120777 32 1798701916 /usr/bin/ld.so ../../lib64/ld-linux-x86-64.so.2
+100755 1275176 1798701916 /usr/bin/ldconfig
+120777 12 1795443852 /usr/bin/less /bin/busybox
+120777 12 1795443852 /usr/bin/link /bin/busybox
+120777 12 1795443852 /usr/bin/linux32 /bin/busybox
+120777 12 1795443852 /usr/bin/linux64 /bin/busybox
+120777 12 1795443852 /usr/bin/ln /bin/busybox
+120777 12 1795443852 /usr/bin/logger /bin/busybox
+120777 12 1795443852 /usr/bin/login /bin/busybox
+120777 12 1795443852 /usr/bin/ls /bin/busybox
+120777 12 1795443852 /usr/bin/lsattr /bin/busybox
+120777 12 1795443852 /usr/bin/lsblk /bin/busybox
+120777 12 1795443852 /usr/bin/lsof /bin/busybox
+120777 12 1795443852 /usr/bin/lzcat /bin/busybox
+120777 12 1795443852 /usr/bin/lzma /bin/busybox
+120777 12 1795443852 /usr/bin/lzop /bin/busybox
+120777 12 1795443852 /usr/bin/lzopcat /bin/busybox
+120777 12 1795443852 /usr/bin/md5sum /bin/busybox
+120777 12 1795443852 /usr/bin/microcom /bin/busybox
+120777 12 1795443852 /usr/bin/mkdir /bin/busybox
+120777 12 1795443852 /usr/bin/mkfifo /bin/busybox
+120777 12 1795443852 /usr/bin/mknod /bin/busybox
+120777 12 1795443852 /usr/bin/mkpasswd /bin/busybox
+120777 12 1795443852 /usr/bin/mktemp /bin/busybox
+120777 12 1795443852 /usr/bin/more /bin/busybox
+120777 12 1795443852 /usr/bin/mountpoint /bin/busybox
+120777 12 1795443852 /usr/bin/mpstat /bin/busybox
+120777 12 1795443852 /usr/bin/mv /bin/busybox
+120777 12 1795443852 /usr/bin/netstat /bin/busybox
+120777 12 1795443852 /usr/bin/nice /bin/busybox
+120777 12 1795443852 /usr/bin/nl /bin/busybox
+120777 12 1795443852 /usr/bin/nmeter /bin/busybox
+120777 12 1795443852 /usr/bin/nohup /bin/busybox
+120777 12 1795443852 /usr/bin/nologin /bin/busybox
+120777 12 1795443852 /usr/bin/nproc /bin/busybox
+120777 12 1795443852 /usr/bin/nsenter /bin/busybox
+120777 12 1795443852 /usr/bin/od /bin/busybox
+120777 12 1795443852 /usr/bin/passwd /bin/busybox
+120777 12 1795443852 /usr/bin/paste /bin/busybox
+120777 12 1795443852 /usr/bin/pgrep /bin/busybox
+120777 12 1795443852 /usr/bin/pidof /bin/busybox
+120777 12 1795443852 /usr/bin/ping /bin/busybox
+120777 12 1795443852 /usr/bin/ping6 /bin/busybox
+120777 12 1795443852 /usr/bin/pipe_progress /bin/busybox
+120777 12 1795443852 /usr/bin/pivot_root /bin/busybox
+120777 12 1795443852 /usr/bin/pkill /bin/busybox
+120777 12 1795443852 /usr/bin/pmap /bin/busybox
+120777 12 1795443852 /usr/bin/printenv /bin/busybox
+120777 12 1795443852 /usr/bin/printf /bin/busybox
+120777 12 1795443852 /usr/bin/ps /bin/busybox
+120777 12 1795443852 /usr/bin/pstree /bin/busybox
+120777 12 1795443852 /usr/bin/pwd /bin/busybox
+120777 12 1795443852 /usr/bin/pwdx /bin/busybox
+120777 12 1795443852 /usr/bin/rdev /bin/busybox
+120777 12 1795443852 /usr/bin/readahead /bin/busybox
+120777 12 1795443852 /usr/bin/readlink /bin/busybox
+120777 12 1795443852 /usr/bin/realpath /bin/busybox
+120777 12 1795443852 /usr/bin/remove-shell /bin/busybox
+120777 12 1795443852 /usr/bin/renice /bin/busybox
+120777 12 1795443852 /usr/bin/reset /bin/busybox
+120777 12 1795443852 /usr/bin/resize /bin/busybox
+120777 12 1795443852 /usr/bin/rev /bin/busybox
+120777 12 1795443852 /usr/bin/rm /bin/busybox
+120777 12 1795443852 /usr/bin/rmdir /bin/busybox
+120777 12 1795443852 /usr/bin/run-parts /bin/busybox
+120777 12 1795443852 /usr/bin/sed /bin/busybox
+120777 12 1795443852 /usr/bin/seq /bin/busybox
+120777 12 1795443852 /usr/bin/setpriv /bin/busybox
+120777 12 1795443852 /usr/bin/setserial /bin/busybox
+120777 12 1795443852 /usr/bin/setsid /bin/busybox
+120777 12 1795443852 /usr/bin/sh /bin/busybox
+120777 12 1795443852 /usr/bin/sha1sum /bin/busybox
+120777 12 1795443852 /usr/bin/sha256sum /bin/busybox
+120777 12 1795443852 /usr/bin/sha384sum /bin/busybox
+120777 12 1795443852 /usr/bin/sha3sum /bin/busybox
+120777 12 1795443852 /usr/bin/sha512sum /bin/busybox
+120777 12 1795443852 /usr/bin/shred /bin/busybox
+120777 12 1795443852 /usr/bin/shuf /bin/busybox
+120777 12 1795443852 /usr/bin/sleep /bin/busybox
+120777 12 1795443852 /usr/bin/sort /bin/busybox
+120777 12 1795443852 /usr/bin/split /bin/busybox
+120777 12 1795443852 /usr/bin/stat /bin/busybox
+120777 12 1795443852 /usr/bin/strings /bin/busybox
+120777 12 1795443852 /usr/bin/stty /bin/busybox
+120777 12 1795443852 /usr/bin/su /bin/busybox
+120777 12 1795443852 /usr/bin/sum /bin/busybox
+120777 12 1795443852 /usr/bin/sync /bin/busybox
+120777 12 1795443852 /usr/bin/sysctl /bin/busybox
+120777 12 1795443852 /usr/bin/tac /bin/busybox
+120777 12 1795443852 /usr/bin/tail /bin/busybox
+120777 12 1795443852 /usr/bin/tar /bin/busybox
+120777 12 1795443852 /usr/bin/tee /bin/busybox
+120777 12 1795443852 /usr/bin/test /bin/busybox
+120777 12 1795443852 /usr/bin/time /bin/busybox
+120777 12 1795443852 /usr/bin/timeout /bin/busybox
+120777 12 1795443852 /usr/bin/top /bin/busybox
+120777 12 1795443852 /usr/bin/touch /bin/busybox
+120777 12 1795443852 /usr/bin/tr /bin/busybox
+120777 12 1795443852 /usr/bin/traceroute /bin/busybox
+120777 12 1795443852 /usr/bin/traceroute6 /bin/busybox
+120777 12 1795443852 /usr/bin/tree /bin/busybox
+120777 12 1795443852 /usr/bin/true /bin/busybox
+120777 12 1795443852 /usr/bin/truncate /bin/busybox
+120777 12 1795443852 /usr/bin/tsort /bin/busybox
+120777 12 1795443852 /usr/bin/tty /bin/busybox
+120777 12 1795443852 /usr/bin/ttysize /bin/busybox
+120777 12 1795443852 /usr/bin/tunctl /bin/busybox
+120777 12 1795443852 /usr/bin/uname /bin/busybox
+120777 12 1795443852 /usr/bin/unexpand /bin/busybox
+120777 12 1795443852 /usr/bin/uniq /bin/busybox
+120777 12 1795443852 /usr/bin/unix2dos /bin/busybox
+120777 12 1795443852 /usr/bin/unlink /bin/busybox
+120777 12 1795443852 /usr/bin/unlzma /bin/busybox
+120777 12 1795443852 /usr/bin/unlzop /bin/busybox
+120777 12 1795443852 /usr/bin/unxz /bin/busybox
+120777 12 1795443852 /usr/bin/unzip /bin/busybox
+120777 12 1795443852 /usr/bin/uptime /bin/busybox
+120777 12 1795443852 /usr/bin/usleep /bin/busybox
+120777 12 1795443852 /usr/bin/uudecode /bin/busybox
+120777 12 1795443852 /usr/bin/uuencode /bin/busybox
+120777 12 1795443852 /usr/bin/uuidgen /bin/busybox
+120777 12 1795443852 /usr/bin/vconfig /bin/busybox
+120777 12 1795443852 /usr/bin/vi /bin/busybox
+120777 12 1795443852 /usr/bin/vlock /bin/busybox
+120777 12 1795443852 /usr/bin/vmstat /bin/busybox
+120777 12 1795443852 /usr/bin/watch /bin/busybox
+120777 12 1795443852 /usr/bin/wc /bin/busybox
+120777 12 1795443852 /usr/bin/which /bin/busybox
+120777 12 1795443852 /usr/bin/who /bin/busybox
+120777 12 1795443852 /usr/bin/whoami /bin/busybox
+120777 12 1795443852 /usr/bin/xargs /bin/busybox
+120777 12 1795443852 /usr/bin/xxd /bin/busybox
+120777 12 1795443852 /usr/bin/xzcat /bin/busybox
+120777 12 1795443852 /usr/bin/yes /bin/busybox
+120777 12 1795443852 /usr/bin/zcat /bin/busybox
+100644 1315 0 /usr/lib/apk/db/installed
+100644 1633 0 /usr/lib/apk/db/installed
+100644 17458 0 /usr/lib/apk/db/installed
+100644 5023 0 /usr/lib/apk/db/installed
+100644 5398 0 /usr/lib/apk/db/installed
+100644 541 0 /usr/lib/apk/db/installed
+100644 591 0 /usr/lib/apk/db/installed
+100644 669 0 /usr/lib/apk/db/installed
+100644 685 0 /usr/lib/apk/db/installed
+100644 696 0 /usr/lib/apk/db/installed
+100644 907 0 /usr/lib/apk/db/installed
+100600 0 0 /usr/lib/apk/db/lock
+100644 2048 0 /usr/lib/apk/db/scripts.tar
+100644 61 0 /usr/lib/apk/db/triggers
+100755 272272 1798701916 /usr/lib/ld-linux-x86-64.so.2
+100755 15696 1798701916 /usr/lib/libBrokenLocale.so.1
+100755 15456 1798701916 /usr/lib/libanl.so.1
+100755 275832 1793913838 /usr/lib/libapk.so.2.14.10
+120777 24 1795052150 /usr/lib/libbrotlicommon.so.1 libbrotlicommon.so.1.2.1
+100755 143320 1795052150 /usr/lib/libbrotlicommon.so.1.2.1
+120777 21 1795052150 /usr/lib/libbrotlidec.so.1 libbrotlidec.so.1.2.1
+100755 63792 1795052150 /usr/lib/libbrotlidec.so.1.2.1
+120777 21 1795052150 /usr/lib/libbrotlienc.so.1 libbrotlienc.so.1.2.1
+100755 902824 1795052150 /usr/lib/libbrotlienc.so.1.2.1
+100755 2433048 1798701916 /usr/lib/libc.so.6
+100755 63304 1798701916 /usr/lib/libc_malloc_debug.so.0
+120777 17 1793905898 /usr/lib/libcrypt.so.1 libcrypt.so.1.1.0
+100755 221496 1793905898 /usr/lib/libcrypt.so.1.1.0
+100755 6080480 1798509250 /usr/lib/libcrypto.so.4
+100755 15624 1798701916 /usr/lib/libdl.so.2
+100755 201584 1798761389 /usr/lib/libgcc_s.so.1
+100755 108 1798761389 /usr/lib/libgcc_s_asneeded.so
+100755 1248936 1798701916 /usr/lib/libm.so.6
+100755 22256 1798701916 /usr/lib/libmemusage.so
+100755 1062776 1798701916 /usr/lib/libmvec.so.1
+100755 123288 1798701916 /usr/lib/libnsl.so.1
+100755 49528 1798701916 /usr/lib/libnss_compat.so.2
+100755 15224 1798701916 /usr/lib/libnss_dns.so.2
+100755 15224 1798701916 /usr/lib/libnss_files.so.2
+100755 16472 1798701916 /usr/lib/libpthread.so.0
+100755 77408 1798701916 /usr/lib/libresolv.so.2
+100755 16352 1798701916 /usr/lib/librt.so.1
+100755 1206368 1798509250 /usr/lib/libssl.so.4
+100755 54536 1798701916 /usr/lib/libthread_db.so.1
+100755 15456 1798701916 /usr/lib/libutil.so.1
+120777 11 1796875171 /usr/lib/libz.so.1 libz.so.1.4
+100755 116936 1796875171 /usr/lib/libz.so.1.4
+100644 127 1798701916 /usr/lib/locale/C.utf8/LC_ADDRESS
+100644 1406 1798701916 /usr/lib/locale/C.utf8/LC_COLLATE
+100644 369120 1798701916 /usr/lib/locale/C.utf8/LC_CTYPE
+100644 258 1798701916 /usr/lib/locale/C.utf8/LC_IDENTIFICATION
+100644 23 1798701916 /usr/lib/locale/C.utf8/LC_MEASUREMENT
+100644 48 1798701916 /usr/lib/locale/C.utf8/LC_MESSAGES/SYS_LC_MESSAGES
+100644 270 1798701916 /usr/lib/locale/C.utf8/LC_MONETARY
+100644 62 1798701916 /usr/lib/locale/C.utf8/LC_NAME
+100644 50 1798701916 /usr/lib/locale/C.utf8/LC_NUMERIC
+100644 34 1798701916 /usr/lib/locale/C.utf8/LC_PAPER
+100644 47 1798701916 /usr/lib/locale/C.utf8/LC_TELEPHONE
+100644 3360 1798701916 /usr/lib/locale/C.utf8/LC_TIME
+100755 266352 1797255084 /usr/lib/ossl-modules-3/legacy.so
+100755 266352 1797255084 /usr/lib/ossl-modules-4/legacy.so
+100755 266352 1797255084 /usr/lib/ossl-modules/legacy.so
+120777 3 1793220575 /usr/lib64 lib
+120777 3 1793220575 /usr/local/lib64 lib
+120777 3 1793220575 /usr/sbin bin
+100644 800 1795023241 /usr/share/apk/keys/aarch64/wolfi-signing.rsa.pub
+100644 800 1795023241 /usr/share/apk/keys/x86_64/wolfi-signing.rsa.pub
+100755 193 1793913838 /usr/share/doc/apk/README.md
+120777 10 1793220575 /usr/tmp ../var/tmp

@@ -7,6 +7,7 @@ package wolfi
 import (
 	"context"
 	"debug/elf"
+	_ "embed"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -25,6 +26,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
+
+// packaged is what packages of the wolfi-base image own; see env.Installation.
+//
+//go:embed packaged.txt
+var packaged string
 
 const (
 	// DefaultSSHBanner is the banner of Wolfi's openssh-server 10.6_p2.
@@ -546,6 +552,11 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node, environ []string) {
 	}
 	nodes["/proc/self/root"] = nodes["/proc/1/root"]
 	nodes["/proc/self/mountinfo"] = info
+	(&env.Installation{
+		Packaged: packaged,
+		Built:    e.BootTime.AddDate(0, 0, -6), Installed: e.BootTime.AddDate(0, 0, -6), // when the image was
+		Commands: linuxfs.Command(linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_X86_64)),
+	}).Date(nodes, now, e.BootTime)
 }
 
 // podHosts is the /etc/hosts the kubelet gives a pod.

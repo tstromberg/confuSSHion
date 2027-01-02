@@ -3,6 +3,7 @@ package shell
 import (
 	"encoding/json"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,11 +32,13 @@ type VirtualProc struct {
 	Args    string        `json:"args"`
 	Unit    string        `json:"unit,omitempty"`
 	Started int64         `json:"started"`
+	Ends    int64         `json:"ends,omitempty"` // in Unix milliseconds, if known
 	PID     int           `json:"pid"`
 	PPID    int           `json:"ppid"`
 }
 
 var instantOneShotCmds = map[string]bool{
+	"exit": true, "return": true, "break": true, "continue": true, "wait": true, "kill": true,
 	"echo": true, "printf": true, "true": true, "false": true, ":": true,
 	"pwd": true, "whoami": true, "id": true, "uname": true, "hostname": true,
 	"date": true, "cat": true, "ls": true, "rm": true, "mkdir": true,
@@ -136,7 +139,20 @@ func listOverlayProcs(fsys *vfs.FS) []VirtualProc {
 	if err := json.Unmarshal([]byte(raw), &procs); err != nil {
 		return nil
 	}
-	return procs
+	now := time.Now().UnixMilli()
+	return slices.DeleteFunc(procs, func(vp VirtualProc) bool { return vp.Ends != 0 && vp.Ends <= now })
+}
+
+// endProc has the process pid end at t.
+func endProc(fsys *vfs.FS, pid int, t time.Time) {
+	procs := listOverlayProcs(fsys)
+	for i := range procs {
+		if procs[i].PID == pid {
+			procs[i].Ends = t.UnixMilli()
+			saveProcs(fsys, procs)
+			return
+		}
+	}
 }
 
 // RegisterProc adds or updates a simulated process in fsys's overlay and logs

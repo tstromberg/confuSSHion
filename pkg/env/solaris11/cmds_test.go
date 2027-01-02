@@ -129,7 +129,7 @@ func TestSolaris11NativeCommands(t *testing.T) {
 		{"gzip gunzip", `echo hello > /tmp/gz && gzip /tmp/gz && gunzip /tmp/gz.gz && cat /tmp/gz && rm /tmp/gz`, "hello\n", "", 0, ""},
 		{"dd zero", `dd if=/dev/zero of=/tmp/z bs=16 count=2 status=none && wc -c /tmp/z && rm /tmp/z`, "32 /tmp/z\n", "", 0, ""},
 		{"su jwalsh", `su - jwalsh -c 'whoami; pwd'`, "jwalsh\n/export/home/jwalsh\n", "", 0, ""},
-		{"sleep instant", `sleep 99999`, "", "", 0, ""},
+		{"sleep in background", `sleep 99999 & echo on`, "on\n", "", 0, ""},
 		{"ssh blocked", `ssh evil@1.2.3.4`, "", "Connection timed out", 255, ""},
 		{"telnet blocked", `telnet 1.2.3.4 80`, "Trying 1.2.3.4...", "Connection timed out", 1, ""},
 		{"finger absent", `finger`, "", "command not found", 127, "DELEGATED"},

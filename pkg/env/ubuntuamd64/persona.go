@@ -2,6 +2,7 @@ package ubuntuamd64
 
 import (
 	"debug/elf"
+	_ "embed"
 	"fmt"
 	"io"
 	"io/fs"
@@ -14,6 +15,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
+
+// packaged is what packages of Ubuntu 24.04 own; see env.Installation.
+//
+//go:embed packaged.txt
+var packaged string
 
 func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	now := e.BootTime.Add(5 * time.Minute)
@@ -73,6 +79,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	e.populateEtc(nodes, now)
 	e.populateUsersAndLogs(nodes, now)
 	e.populateCommandStubs(nodes, now)
+	(&env.Installation{
+		Packaged:  packaged,
+		Built:     time.Date(2026, 8, 25, 0, 0, 0, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -211),
+		Commands:  linuxfs.Command(linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_X86_64)),
+	}).Date(nodes, now, e.BootTime)
 }
 
 // applyLinuxFS fills in the rest of /proc and /sys once every service is
@@ -201,7 +213,7 @@ func (*Env) populateDev(nodes map[string]*vfs.Node, mtime time.Time) {
 }
 
 func (e *Env) populateProc(nodes map[string]*vfs.Node, mtime time.Time) {
-	setFile(nodes, "/proc/cpuinfo", cpuinfo(), 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/cpuinfo", cpu.CPUInfo(), 0o444, "root", "root", mtime)
 
 	setFile(nodes, "/proc/meminfo", mem.Meminfo(), 0o444, "root", "root", mtime)
 	nodes["/proc/meminfo"].Gen = func() []byte { return []byte(mem.At(time.Now()).Meminfo()) }

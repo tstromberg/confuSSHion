@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -83,6 +84,7 @@ func servePG(ctx context.Context, h *holodeck.Holodeck, nc net.Conn, tlsCfg *tls
 		return
 	}
 	cc := &countingConn{Conn: nc}
+	ctx = context.WithValue(ctx, clock.HoldKey{}, cc.hold)
 	b := &pgBackend{
 		ctx: ctx, h: h, user: inst.Account.Name,
 		remote: nc.RemoteAddr().String(), local: nc.LocalAddr().String(),
@@ -99,6 +101,13 @@ type countingConn struct {
 
 	rx atomic.Int64
 	tx atomic.Int64
+}
+
+// hold keeps the connection from timing out while a command sleeps for d.
+func (c *countingConn) hold(d time.Duration) {
+	if err := c.SetDeadline(time.Now().Add(min(d, clock.MaxSession) + 5*time.Minute)); err != nil {
+		klog.V(2).Infof("hold connection from=%s: %v", c.RemoteAddr(), err)
+	}
 }
 
 func (c *countingConn) Read(p []byte) (int, error) {

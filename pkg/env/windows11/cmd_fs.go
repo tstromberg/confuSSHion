@@ -94,7 +94,7 @@ func (s *cmdSession) renderDirListing(
 ) int {
 	entries, err := s.fsys.ReadDir(dirVFS)
 	if err != nil {
-		wprint(stderr, "File Not Found\r\n")
+		s.say(stderr, "File Not Found", "File not found")
 		return 1
 	}
 
@@ -105,7 +105,7 @@ func (s *cmdSession) renderDirListing(
 		}
 	}
 	if len(matched) == 0 && pattern != "" && !recursive {
-		wprint(stderr, "File Not Found\r\n")
+		s.say(stderr, "File Not Found", "File not found")
 		return 1
 	}
 
@@ -190,21 +190,21 @@ func (s *cmdSession) cmdCopyMove(isMove bool, args []string, stdout, stderr io.W
 		}
 	}
 	if len(pos) < 2 {
-		_, _ = io.WriteString(stderr, "The syntax of the command is incorrect.\r\n") //nolint:errcheck // best-effort
+		s.say(stderr, "The syntax of the command is incorrect.", "Required parameter missing")
 		return 1
 	}
 	dst := winToVFS(s.fsys, s.cwd, pos[1])
 	if !isMove && strings.EqualFold(strings.Trim(pos[0], `"`), "nul") {
 		if err := s.fsys.WriteFile(dst, nil, 0o644, false); err != nil {
-			_, _ = fmt.Fprintf(stderr, "%v\r\n", err) //nolint:errcheck // best-effort
+			s.say(stderr, redirectError(err), "File creation error")
 			return 1
 		}
-		wprint(stdout, "        1 file(s) copied.\r\n")
+		s.say(stdout, "        1 file(s) copied.", "        1 file(s) copied")
 		return 0
 	}
 	src := winToVFS(s.fsys, s.cwd, pos[0])
 	if info, err := s.fsys.Stat(src); err != nil || info.Mode.IsDir() {
-		_, _ = io.WriteString(stderr, "The system cannot find the file specified.\r\n") //nolint:errcheck // best-effort
+		s.say(stderr, "The system cannot find the file specified.", "File not found - "+strings.ToUpper(pos[0])+"\r\n        0 file(s) copied")
 		return 1
 	}
 	if info, statErr := s.fsys.Stat(dst); statErr == nil && info.Mode.IsDir() {
@@ -212,17 +212,17 @@ func (s *cmdSession) cmdCopyMove(isMove bool, args []string, stdout, stderr io.W
 	}
 	if isMove {
 		if err := s.fsys.Rename(src, dst); err != nil {
-			wprintf(stderr, "%v\r\n", err)
+			s.say(stderr, redirectError(err), "Unable to open source")
 			return 1
 		}
-		wprint(stdout, "        1 file(s) moved.\r\n")
+		s.say(stdout, "        1 file(s) moved.", strings.ToLower(vfsToWin(src)+" => "+vfsToWin(dst))+" [ok]")
 		return 0
 	}
 	if err := s.copyFile(src, dst); err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\r\n", err) //nolint:errcheck // best-effort
+		s.say(stderr, redirectError(err), "File creation error")
 		return 1
 	}
-	wprint(stdout, "        1 file(s) copied.\r\n")
+	s.say(stdout, "        1 file(s) copied.", "        1 file(s) copied")
 	return 0
 }
 

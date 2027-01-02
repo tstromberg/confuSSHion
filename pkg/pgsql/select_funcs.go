@@ -7,10 +7,13 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 )
 
 // call evaluates a function call.
@@ -198,9 +201,10 @@ func (s *session) callScalar(name string, args []*string, argOIDs []uint32) (val
 		return value{v: new(argString(args, 0)), oid: oidBytea}, true, nil
 	case "pg_sleep":
 		d, _ := strconv.ParseFloat(argString(args, 0), 64) //nolint:errcheck // a bad argument sleeps no time
-		select {
-		case <-time.After(min(time.Duration(d*float64(time.Second)), maxSleep)):
-		case <-s.ctx.Done():
+		if d < float64(math.MaxInt32) {
+			clock.Sleep(s.ctx, time.Duration(d*float64(time.Second)))
+		} else {
+			clock.Sleep(s.ctx, clock.Forever)
 		}
 		return value{v: new(""), oid: oidVoid}, true, nil
 	default:

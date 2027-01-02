@@ -961,41 +961,51 @@ func Lscpu(lines []string) shell.Command {
 	}
 }
 
-// PrintLscpu prints util-linux lscpu output from its tree form. Since
-// 2.38 lscpu draws the tree only on a terminal; piped or redirected, it
-// prints flat names, without section headings, and either way pads the
-// key column to two past its longest key.
+// PrintLscpu prints util-linux lscpu output from its tree form, whose lines
+// are an indented key, a colon, and a value if it is not a heading. Since 2.37
+// lscpu draws the tree only on a terminal, where it folds what does not fit;
+// piped or redirected, it prints flat names, without headings.
 func PrintLscpu(p *shell.Proc, lines []string) {
-	if p.Terminal() {
-		for _, l := range lines {
-			p.Printf("%s\n", l)
-		}
-		return
-	}
+	tree := p.Terminal()
 	type pair struct{ key, val string }
 	var rows []pair
 	width, section := 0, ""
 	for _, l := range lines {
-		key, val, _ := strings.Cut(strings.TrimLeft(l, " "), ":")
+		key, val, _ := strings.Cut(l, ":")
 		val = strings.TrimLeft(val, " ")
-		if val == "" { // a heading, as "Caches (sum of all):"
-			section = key
-			continue
-		}
-		if l[0] != ' ' {
-			section = ""
-		}
-		switch section {
-		case "Caches (sum of all)":
-			key += " cache"
-		case "Vulnerabilities":
-			key = "Vulnerability " + key
-		default:
+		if !tree {
+			key = strings.TrimLeft(key, " ")
+			if val == "" { // a heading, as "Caches (sum of all):"
+				section = key
+				continue
+			}
+			if l[0] != ' ' {
+				section = ""
+			}
+			switch section {
+			case "Caches (sum of all)":
+				key += " cache"
+			case "Vulnerabilities":
+				key = "Vulnerability " + key
+			default:
+			}
 		}
 		rows = append(rows, pair{key + ":", val})
 		width = max(width, len(key)+1)
 	}
+	cols := 0
+	if tree {
+		cols, _ = p.Sh.WindowSize()
+	}
 	for _, r := range rows {
-		p.Printf("%-*s %s\n", width+1, r.key, r.val)
+		fold := len(r.val)
+		if cols > width+1 {
+			fold = min(fold, cols-width-1)
+		}
+		p.Printf("%-*s %s\n", width, r.key, r.val[:fold])
+		for rest := r.val[fold:]; rest != ""; rest = rest[fold:] {
+			fold = min(fold, len(rest))
+			p.Printf("%*s %s\n", width, "", rest[:fold])
+		}
 	}
 }

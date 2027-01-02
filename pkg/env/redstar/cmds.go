@@ -49,7 +49,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
 	reg(shell.Bash, "/usr/bin/sh", "/bin/sh")
 	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
-	reg(linuxcmd.CmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(linuxcmd.Stat("8.4"), "/usr/bin/stat", "/bin/stat")
 	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(posixcmd.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
 	reg(posixcmd.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
@@ -285,7 +285,7 @@ func cmdFdisk(_ context.Context, p *shell.Proc) int { return linuxcmd.RunFdisk(p
 
 func cmdBlkid(_ context.Context, p *shell.Proc) int  { return linuxcmd.RunBlkid(p, redstarDisks()) }
 func cmdSwapon(_ context.Context, p *shell.Proc) int { return linuxcmd.RunSwapon(p) }
-func cmdDf(_ context.Context, p *shell.Proc) int     { return linuxcmd.RunDf(p, redstarMounts()) }
+func cmdDf(_ context.Context, p *shell.Proc) int     { return linuxcmd.RunDf84(p, redstarMounts()) }
 
 func cmdMount(_ context.Context, p *shell.Proc) int { return linuxcmd.RunMount(p, redstarMounts()) }
 

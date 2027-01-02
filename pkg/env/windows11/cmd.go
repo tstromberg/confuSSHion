@@ -23,10 +23,14 @@ type cmdSession struct {
 	fsys    *vfs.FS
 	envVars map[string]string
 	onStart func(string)
-	ps      *psState // the PowerShell run in progress, if any
+	ps      *psState      // the PowerShell run in progress, if any
+	stdin   io.Reader     // of the programs PowerShell runs
+	keys    *shell.RawMux // the terminal, or nil if there is none
 	cwd     string
 	last    int
 	exited  bool
+	// interrupted is whether Ctrl-C has ended the command line.
+	interrupted bool
 }
 
 func wprint(w io.Writer, s string) {
@@ -43,8 +47,8 @@ func (e *Env) newCmdSession(fsys *vfs.FS, home string, onStart func(string)) *cm
 	}
 	// Ensure profile directories exist for arbitrary attacker usernames.
 	if !e.flavor.isDOS() {
-		if err := mkdirAll(fsys, home); err == nil {
-			_ = mkdirAll(fsys, home+"/"+e.flavor.tempVFSRel()) //nolint:errcheck // best-effort profile temp dir
+		if err := mkdirParents(fsys, home); err == nil {
+			_ = mkdirParents(fsys, home+"/"+e.flavor.tempVFSRel()) //nolint:errcheck // best-effort profile temp dir
 		}
 	}
 	return &cmdSession{
@@ -54,16 +58,27 @@ func (e *Env) newCmdSession(fsys *vfs.FS, home string, onStart func(string)) *cm
 		envVars: e.InitialEnv(fsys.User),
 		onStart: onStart,
 		login:   time.Now().UTC(),
+		stdin:   strings.NewReader(""),
 	}
 }
 
 // RunExec implements env.ShellRunner for single-command SSH exec sessions.
 func (e *Env) RunExec(ctx context.Context, req env.ExecRequest) int {
 	sess := e.newCmdSession(req.FS, req.Home, req.OnStart)
+	stdout, stderr := req.Stdout, req.Stderr
+	if _, ok := req.Stdin.(*shell.TerminalReader); ok {
+		sess.keys = shell.NewRawMux(struct {
+			io.Reader
+			io.Writer
+		}{req.Stdin, req.Stdout})
+		req.Stdin = &shell.TerminalReader{Reader: sess.keys}
+		sess.stdin = &shell.TerminalReader{Reader: strings.NewReader("")}
+		stdout, stderr = &shell.TerminalWriter{Writer: stdout}, &shell.TerminalWriter{Writer: stderr}
+	}
 	if req.OnStart != nil {
 		req.OnStart(req.Cmd)
 	}
-	return sess.execLine(ctx, req.Cmd, req.Stdin, req.Stdout, req.Stderr)
+	return sess.execLine(ctx, req.Cmd, req.Stdin, stdout, stderr)
 }
 
 // EchoesInput implements env.InputEchoer so Telnet negotiates server-side echo
@@ -90,7 +105,12 @@ func (e *Env) RunInteractive(
 	_ env.Fallback,
 ) int {
 	sess := e.newCmdSession(fsys, home, onStart)
-	tty := term.NewTerminal(rw, "")
+	keys := shell.NewRawMux(rw)
+	tty := term.NewTerminal(keys, "")
+	if _, piped := rw.(env.Piped); !piped {
+		sess.keys = keys
+		sess.stdin = &shell.TerminalReader{Reader: strings.NewReader("")}
+	}
 	out := lfWriter{tty}
 	wprintf(out, "%s\n%s\n\n", e.flavor.VerBanner, e.flavor.Copyright)
 
@@ -116,8 +136,10 @@ func (e *Env) RunInteractive(
 			onStart(line)
 		}
 		var capBuf bytes.Buffer
-		mw := &shell.TerminalWriter{Writer: io.MultiWriter(out, &capBuf)}
-		code := sess.execLine(ctx, line, strings.NewReader(""), mw, mw)
+		// The capture comes first: it still has what a client that is gone misses.
+		mw := &shell.TerminalWriter{Writer: io.MultiWriter(&capBuf, out)}
+		sess.interrupted = false
+		code := sess.execLine(ctx, line, sess.stdin, mw, mw)
 		sess.last = code
 		if onCmd != nil {
 			onCmd(line, capBuf.String(), code)
@@ -147,7 +169,7 @@ func (s *cmdSession) execLine(ctx context.Context, line string, stdin io.Reader,
 	}
 	status := 0
 	for _, ch := range chunks {
-		if s.exited {
+		if s.exited || s.interrupted {
 			break
 		}
 		if ch.op == "&&" && status != 0 {
@@ -195,6 +217,21 @@ func (s *cmdSession) execSingle(ctx context.Context, raw string, stdin io.Reader
 		return 0
 	}
 
+	if strings.HasPrefix(redir.in, "<") {
+		s.say(stderr, "<< was unexpected at this time.", "File not found")
+		return 1
+	}
+	if redir.in != "" {
+		var data []byte
+		if !strings.EqualFold(redir.in, "nul") {
+			var err error
+			if data, err = s.fsys.ReadFile(winToVFS(s.fsys, s.cwd, redir.in)); err != nil {
+				s.say(stderr, "The system cannot find the file specified.", "File not found")
+				return 1
+			}
+		}
+		stdin = bytes.NewReader(data)
+	}
 	var fileBuf, errBuf bytes.Buffer
 	outW := stdout
 	errW := stderr
@@ -205,7 +242,7 @@ func (s *cmdSession) execSingle(ctx context.Context, raw string, stdin io.Reader
 		} else {
 			outTarget = winToVFS(s.fsys, s.cwd, redir.path)
 			if err := s.checkRedirectTarget(outTarget); err != nil {
-				wprintf(stderr, "%s\r\n", winRedirErrText(err))
+				s.say(stderr, redirectError(err), "File creation error")
 				return 1
 			}
 			outW = &fileBuf
@@ -220,7 +257,7 @@ func (s *cmdSession) execSingle(ctx context.Context, raw string, stdin io.Reader
 		} else {
 			errTarget = winToVFS(s.fsys, s.cwd, redir.errPath)
 			if err := s.checkRedirectTarget(errTarget); err != nil {
-				wprintf(stderr, "%s\r\n", winRedirErrText(err))
+				s.say(stderr, redirectError(err), "File creation error")
 				return 1
 			}
 			errW = &errBuf
@@ -234,13 +271,13 @@ func (s *cmdSession) execSingle(ctx context.Context, raw string, stdin io.Reader
 
 	if outTarget != "" {
 		if err := s.fsys.WriteFile(outTarget, fileBuf.Bytes(), 0o644, redir.append); err != nil {
-			wprintf(stderr, "%s\r\n", winRedirErrText(err))
+			s.say(stderr, redirectError(err), "File creation error")
 			return 1
 		}
 	}
 	if errTarget != "" {
 		if err := s.fsys.WriteFile(errTarget, errBuf.Bytes(), 0o644, redir.errAppend); err != nil {
-			wprintf(stderr, "%s\r\n", winRedirErrText(err))
+			s.say(stderr, redirectError(err), "File creation error")
 			return 1
 		}
 	}
@@ -262,13 +299,22 @@ func (s *cmdSession) checkRedirectTarget(vfsTarget string) error {
 	return nil
 }
 
-func winRedirErrText(err error) string {
+func redirectError(err error) string {
 	switch {
 	case errors.Is(err, vfs.ErrPerm), errors.Is(err, vfs.ErrIsDir):
 		return "Access is denied."
 	default:
 		return "The system cannot find the path specified."
 	}
+}
+
+// say prints what cmd.exe says, or what COMMAND.COM of DOS 6 and
+// Windows 95 does if this is that.
+func (s *cmdSession) say(w io.Writer, nt, dos string) {
+	if s.env.flavor.isDOS() {
+		nt = dos
+	}
+	wprintf(w, "%s\r\n", nt)
 }
 
 func (s *cmdSession) webDAV() (canary.WebDAVConfig, bool) {
@@ -288,7 +334,7 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 		if (rawName[0] == 'Z' || rawName[0] == 'z') && func() bool { _, ok := s.webDAV(); return ok }() {
 			return 0
 		}
-		wprint(stderr, "The system cannot find the drive specified.\r\n")
+		s.say(stderr, "The system cannot find the drive specified.", "Invalid drive specification")
 		return 1
 	}
 	// Strip leading drive/path for standard System32 binaries if invoked by full path.
@@ -314,6 +360,10 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 		return 0
 	case "for":
 		// Linux-style `for f in ...` triggers a cmd.exe syntax error on the loop variable.
+		if s.env.flavor.isDOS() {
+			wprint(stderr, "Syntax error\r\n")
+			return 1
+		}
 		if len(args) >= 2 && !strings.HasPrefix(args[1], "%") && !strings.HasPrefix(args[1], "/") {
 			wprintf(stderr, "%s was unexpected at this time.\r\n", args[1])
 			return 1
@@ -437,10 +487,9 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 	case "start":
 		return s.cmdStart(args[1:], stdout)
 	case "ping":
-		return s.cmdPing(args[1:], stdout)
+		return s.cmdPing(ctx, args[1:], stdout)
 	case "timeout":
-		_, _ = io.WriteString(stdout, "\r\nWaiting for 0 seconds, press a key to continue ...\r\n") //nolint:errcheck // best-effort
-		return 0
+		return s.cmdTimeout(ctx, args[1:], stdin, stdout, stderr)
 	case "ssh", "scp", "sftp":
 		if s.env.OnOutbound != nil {
 			s.env.OnOutbound(lower, args[1:])
@@ -469,7 +518,7 @@ func (s *cmdSession) execUnknown(ctx context.Context, rawName string, args []str
 			code := 0
 			for line := range strings.SplitSeq(string(data), "\n") {
 				code = s.execLine(ctx, line, stdin, stdout, stderr)
-				if s.exited {
+				if s.exited || s.interrupted {
 					break
 				}
 			}
@@ -536,6 +585,11 @@ func splitCmdOperators(line string) []cmdChunk {
 			continue
 		}
 		if !inQuote {
+			if c == '^' && i+1 < len(line) { // parseRedirections drops it
+				cur.WriteString(line[i : i+2])
+				i++
+				continue
+			}
 			if c == '(' {
 				parenDepth++
 				cur.WriteByte(c)
@@ -582,7 +636,7 @@ func splitPipe(raw string) []string {
 	var cur strings.Builder
 	inQuote := false
 	parenDepth := 0
-	for i := range len(raw) {
+	for i := 0; i < len(raw); i++ {
 		c := raw[i]
 		if c == '"' {
 			inQuote = !inQuote
@@ -590,6 +644,11 @@ func splitPipe(raw string) []string {
 			continue
 		}
 		if !inQuote {
+			if c == '^' && i+1 < len(raw) {
+				cur.WriteString(raw[i : i+2])
+				i++
+				continue
+			}
 			if c == '(' {
 				parenDepth++
 			} else if c == ')' && parenDepth > 0 {
@@ -611,6 +670,7 @@ func splitPipe(raw string) []string {
 
 type redirSpec struct {
 	cmdText   string
+	in        string
 	path      string
 	errPath   string
 	append    bool
@@ -632,6 +692,11 @@ func parseRedirections(line string, allowStderr bool) redirSpec {
 		}
 		if inQuote {
 			cmdOut.WriteByte(c)
+			continue
+		}
+		if allowStderr && c == '^' && i+1 < len(line) { // nor does COMMAND.COM escape
+			i++
+			cmdOut.WriteByte(line[i])
 			continue
 		}
 		// Handle 2>&1 (cmd.exe only, not COMMAND.COM)
@@ -677,6 +742,13 @@ func parseRedirections(line string, allowStderr bool) redirSpec {
 			r.append = isAppend
 			i = nextIdx - 1
 			continue
+		}
+		if c == '<' {
+			if target, nextIdx := readRedirTarget(line, i+1); target != "" {
+				r.in = target
+				i = nextIdx - 1
+				continue
+			}
 		}
 		cmdOut.WriteByte(c)
 	}
@@ -754,7 +826,16 @@ func formatCommas(n int64) string {
 	return out.String()
 }
 
+// mkdirAll makes the directory target and those above it. As md has it, one
+// that exists is an error.
 func mkdirAll(fsys *vfs.FS, target string) error {
+	if _, err := fsys.Stat(target); err == nil {
+		return vfs.ErrExist
+	}
+	return mkdirParents(fsys, target)
+}
+
+func mkdirParents(fsys *vfs.FS, target string) error {
 	cleaned := path.Clean(target)
 	if cleaned == "/" || cleaned == "." {
 		return nil
@@ -765,7 +846,7 @@ func mkdirAll(fsys *vfs.FS, target string) error {
 		}
 		return vfs.ErrExist
 	}
-	if err := mkdirAll(fsys, path.Dir(cleaned)); err != nil {
+	if err := mkdirParents(fsys, path.Dir(cleaned)); err != nil {
 		return err
 	}
 	err := fsys.Mkdir(cleaned, 0o755)

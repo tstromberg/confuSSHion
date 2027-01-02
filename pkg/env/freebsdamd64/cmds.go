@@ -35,6 +35,7 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	portable := posixcmd.PortableCommands()
 	posixcmd.ApplyBSDCoreutils(portable)
+	portable["sleep"] = posixcmd.CmdFreeBSDSleep
 	for name, fn := range portable {
 		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name, "/usr/local/bin/"+name)
 	}

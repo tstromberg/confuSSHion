@@ -89,40 +89,60 @@ var escapes = map[rune]string{
 	'w': `\w`, 'W': `\W`, 's': `\s`, 'S': `\S`, 'b': `\b`, 'B': `\B`, '<': `\b`, '>': `\b`, '`': `\A`, '\'': `\z`,
 }
 
+// A regexWriter writes an expression in the syntax of package regexp.
+type regexWriter struct {
+	out    []byte
+	opened []int // where the groups that are open began in out
+	groups int   // how many there have been
+	atom   int   // where what a repetition applies to began in out, or -1
+	first  bool  // nothing of this alternative has been read
+	last   byte  // the repetition just written, { for an interval
+}
+
+// add writes an atom.
+func (w *regexWriter) add(text string) {
+	w.atom, w.first, w.last = len(w.out), false, 0
+	w.out = append(w.out, text...)
+}
+
+// start writes what begins an alternative.
+func (w *regexWriter) start(op byte) {
+	w.out = append(w.out, op)
+	w.atom, w.first, w.last = -1, true, 0
+}
+
+// end writes the end of a group.
+func (w *regexWriter) end() {
+	w.out = append(w.out, ')')
+	w.atom, w.first, w.last = w.opened[len(w.opened)-1], false, 0
+	w.opened = w.opened[:len(w.opened)-1]
+}
+
+// repeat applies op to the atom. Package regexp refuses a**.
+func (w *regexWriter) repeat(op string) {
+	if w.last != 0 && w.last != '{' && len(op) == 1 {
+		if w.last != op[0] { // any two different ones allow any number
+			w.last = '*'
+		}
+		w.out[len(w.out)-2] = w.last
+		return
+	}
+	w.out = append(append(slices.Insert(w.out, w.atom, []byte("(?:")...), op...), ')')
+	w.last = op[0]
+}
+
+// empty reports an alternative of nothing, as in a| or (|a).
+func (w *regexWriter) empty() bool {
+	return w.first && len(w.out) > 0 && w.out[len(w.out)-1] == '|'
+}
+
 // translate returns pat in the syntax of package regexp.
 func (s regexSyntax) translate(pat string) (string, regexFault) {
 	if len(pat) > maxPattern {
 		return "", regexUnsupported
 	}
-	var (
-		in     = []rune(pat)
-		out    []byte
-		opened []int     // where the groups that are open began in out
-		groups int       // how many there have been
-		atom   = -1      // where what a repetition applies to began in out
-		first  = true    // nothing of this alternative has been read
-		last   = byte(0) // the repetition just written, { for an interval
-		// Operators without an operand are wrong, rather than characters.
-		strict = s.bsd || s.sed
-	)
-	add := func(text string) {
-		atom, first, last = len(out), false, 0
-		out = append(out, text...)
-	}
-	repeat := func(op string) {
-		switch {
-		case last != 0 && last != '{' && len(op) == 1:
-			if last != op[0] { // any two different ones allow any number
-				last = '*'
-			}
-			out[len(out)-2] = last
-		default:
-			out = append(append(slices.Insert(out, atom, []byte("(?:")...), op...), ')')
-			last = op[0]
-		}
-	}
-	// empty reports an alternative of nothing, as in a| or (|a).
-	empty := func() bool { return s.bsd && first && len(out) > 0 && out[len(out)-1] == '|' }
+	in := []rune(pat)
+	w := regexWriter{atom: -1, first: true}
 	for i := 0; i < len(in); {
 		c, escaped := in[i], false
 		i++
@@ -136,95 +156,118 @@ func (s regexSyntax) translate(pat string) (string, regexFault) {
 		// What is an operator in one syntax is a character in the other.
 		special := escaped != s.extended
 		extra := special && (s.extended || !s.plain)
+		n, fault := 0, regexOK
 		switch {
 		case special && c == '(':
-			opened = append(opened, len(out))
-			groups++
-			out = append(out, '(')
-			atom, first, last = -1, true, 0
-		case special && c == ')' && len(opened) > 0:
-			if empty() {
+			w.opened = append(w.opened, len(w.out))
+			w.groups++
+			w.start('(')
+		case special && c == ')' && len(w.opened) > 0:
+			if s.bsd && w.empty() {
 				return "", regexEmpty
 			}
-			out = append(out, ')')
-			atom, first, last = opened[len(opened)-1], false, 0
-			opened = opened[:len(opened)-1]
+			w.end()
 		case special && c == ')' && (!s.extended || s.sed && !s.bsd):
 			return "", regexCloseParen
 		case extra && c == '|':
-			if s.bsd && first {
+			if s.bsd && w.first {
 				return "", regexEmpty
 			}
-			out = append(out, '|')
-			atom, first, last = -1, true, 0
+			w.start('|')
 		case extra && (c == '+' || c == '?'), !escaped && c == '*':
-			switch {
-			case s.bsd && last != 0, atom < 0 && s.extended && strict:
-				return "", regexRepeat
-			case atom >= 0:
-				repeat(string(c))
-			case !s.extended:
-				add(regexp.QuoteMeta(string(c)))
-			default: // it is ignored
-			}
+			fault = s.repetition(&w, string(c))
 		case special && c == '{':
-			if strict && (atom < 0 || s.bsd && last != 0) ||
-				s.bsd && s.extended && (i == len(in) || in[i] != ',' && (in[i] < '0' || in[i] > '9')) {
-				return "", regexRepeat
-			}
-			op, n, fault := s.interval(in[i:])
-			switch {
-			case fault != regexOK && n == 0 && s.extended && !strict, atom < 0 && !s.extended:
-				add(`\{`)
-				continue
-			case fault != regexOK:
-				return "", fault
-			case atom >= 0:
-				repeat(op)
-			default: // it is ignored
-			}
-			i += n
-		case escaped && c >= '1' && c <= '9':
-			if int(c-'0') > groups {
-				return "", regexBackref
-			}
-			return "", regexUnsupported
-		case escaped && s.control(c) != 0:
-			add(regexp.QuoteMeta(string(s.control(c))))
-		case escaped && escapes[c] != "" && (!s.plain || c == '<' || c == '>'):
-			add(escapes[c])
-		case escaped && s.bsd && (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'):
-			return "", regexBackslash
+			n, fault = s.braces(&w, in[i:])
 		case escaped:
-			add(regexp.QuoteMeta(string(c)))
+			fault = s.escape(&w, c)
 		case c == '[':
-			class, n, fault := s.bracket(in[i:])
-			if fault != regexOK {
-				return "", fault
-			}
-			add(class)
-			i += n
+			var class string
+			class, n, fault = s.bracket(in[i:])
+			w.add(class)
 		case c == '.':
-			add(".")
-		case c == '^' && (s.extended || first):
-			add("^")
-			if !s.extended || strict {
-				atom = -1 // in a basic one, a * that follows is a character
+			w.add(".")
+		case c == '^' && (s.extended || w.first):
+			w.add("^")
+			if !s.extended || s.strict() {
+				w.atom = -1 // in a basic one, a * that follows is a character
 			}
 		case c == '$' && (s.extended || s.ends(in[i:])):
-			add("$")
+			w.add("$")
 		default:
-			add(regexp.QuoteMeta(string(c)))
+			w.add(regexp.QuoteMeta(string(c)))
 		}
+		if fault != regexOK {
+			return "", fault
+		}
+		i += n
 	}
 	switch {
-	case len(opened) > 0:
+	case len(w.opened) > 0:
 		return "", regexParen
-	case empty():
+	case s.bsd && w.empty():
 		return "", regexEmpty
 	default:
-		return string(out), regexOK
+		return string(w.out), regexOK
 	}
+}
+
+// strict reports whether operators without an operand are wrong, rather than
+// characters or nothing at all.
+func (s regexSyntax) strict() bool { return s.bsd || s.sed }
+
+// repetition writes a *, + or ?.
+func (s regexSyntax) repetition(w *regexWriter, op string) regexFault {
+	switch {
+	case s.bsd && w.last != 0, w.atom < 0 && s.extended && s.strict():
+		return regexRepeat
+	case w.atom >= 0:
+		w.repeat(op)
+	case !s.extended:
+		w.add(regexp.QuoteMeta(op))
+	default: // it is ignored
+	}
+	return regexOK
+}
+
+// braces writes a repetition such as {1,3}, of which in is what follows the
+// {. It returns how much of in it read.
+func (s regexSyntax) braces(w *regexWriter, in []rune) (n int, fault regexFault) {
+	count := len(in) > 0 && (in[0] == ',' || in[0] >= '0' && in[0] <= '9')
+	if s.strict() && w.atom < 0 || s.bsd && (w.last != 0 || s.extended && !count) {
+		return 0, regexRepeat
+	}
+	op, n, fault := s.interval(in)
+	switch {
+	case fault != regexOK && n == 0 && s.extended && !s.strict(), w.atom < 0 && !s.extended:
+		w.add(`\{`)
+		return 0, regexOK
+	case fault != regexOK:
+		return 0, fault
+	case w.atom >= 0:
+		w.repeat(op)
+	default: // it is ignored
+	}
+	return n, regexOK
+}
+
+// escape writes \c, where c is no operator.
+func (s regexSyntax) escape(w *regexWriter, c rune) regexFault {
+	switch {
+	case c >= '1' && c <= '9':
+		if int(c-'0') > w.groups {
+			return regexBackref
+		}
+		return regexUnsupported
+	case s.control(c) != 0:
+		w.add(regexp.QuoteMeta(string(s.control(c))))
+	case escapes[c] != "" && (!s.plain || c == '<' || c == '>'):
+		w.add(escapes[c])
+	case s.bsd && (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'):
+		return regexBackslash
+	default:
+		w.add(regexp.QuoteMeta(string(c)))
+	}
+	return regexOK
 }
 
 // control returns the character that sed has \c for, or 0. The oldest ones

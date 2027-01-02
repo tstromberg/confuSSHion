@@ -90,7 +90,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
 	reg(shell.DashSh, "/usr/bin/sh", "/bin/sh")
 	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
-	reg(linuxcmd.CmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(linuxcmd.Stat("9.7"), "/usr/bin/stat", "/bin/stat")
 	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(posixcmd.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
 	reg(posixcmd.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
@@ -477,11 +477,22 @@ func cmdSwapon(_ context.Context, p *shell.Proc) int {
 }
 
 func raspiosMounts() []linuxcmd.MountInfo {
-	return []linuxcmd.MountInfo{
-		{Device: "/dev/mmcblk0p2", Mountpoint: "/", FSType: "ext4", Options: "rw,noatime", SizeKB: 60712448, UsedKB: 14417920, AvailKB: 43202560},
-		{Device: "/dev/mmcblk0p1", Mountpoint: "/boot/firmware", FSType: "vfat", Options: "rw,relatime", SizeKB: 522230, UsedKB: 75420, AvailKB: 446810},
-		{Device: "tmpfs", Mountpoint: "/run", FSType: "tmpfs", Options: "rw,nosuid,nodev,noexec,relatime", SizeKB: 825688, UsedKB: 1840, AvailKB: 823848},
+	root := linuxcmd.MountInfo{
+		Device: "/dev/mmcblk0p2", Mountpoint: "/", FSType: "ext4", Options: "rw,noatime",
+		SizeKB: 60712448, UsedKB: 14417920, AvailKB: 43202560,
 	}
+	return append(linuxcmd.SystemMounts(linuxcmd.Initramfs, &root, memTotalKB, 1840, false), []linuxcmd.MountInfo{
+		linuxcmd.JournaldCredentials(),
+		{
+			Device: "tmpfs", Mountpoint: "/tmp", FSType: "tmpfs", Options: "rw,nosuid,nodev,nr_inodes=1048576,inode64",
+			SizeKB: memTotalKB / 2, UsedKB: 16, AvailKB: memTotalKB/2 - 16,
+		},
+		{
+			Device: "/dev/mmcblk0p1", Mountpoint: "/boot/firmware", FSType: "vfat",
+			Options: "rw,relatime,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,errors=remount-ro",
+			SizeKB:  522230, UsedKB: 75420, AvailKB: 446810,
+		},
+	}...)
 }
 
 func cmdDf(_ context.Context, p *shell.Proc) int {

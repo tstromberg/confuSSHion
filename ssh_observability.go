@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gliderlabs/ssh"
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	gossh "golang.org/x/crypto/ssh"
 	"k8s.io/klog/v2"
@@ -31,6 +32,10 @@ const (
 	// loginGraceTime matches OpenSSH's default LoginGraceTime (2m), preventing
 	// stalled pre-auth scanners from holding connections open indefinitely.
 	loginGraceTime = 2 * time.Minute
+
+	// sshIdleTimeout ends connections without traffic, unless a program
+	// sleeps.
+	sshIdleTimeout = 10 * time.Minute
 )
 
 type (
@@ -130,6 +135,7 @@ type loggingConn struct {
 	ctx     ssh.Context
 	stats   *connStats
 	onClose func()
+	busy    atomic.Int64 // until when a program sleeps, in Unix nanoseconds
 }
 
 func (c *loggingConn) Read(b []byte) (int, error) {
@@ -152,6 +158,24 @@ func (c *loggingConn) Write(b []byte) (int, error) {
 		c.stats.fail(err)
 	}
 	return n, err
+}
+
+// hold keeps the connection from timing out while a program sleeps for d.
+func (c *loggingConn) hold(d time.Duration) {
+	c.busy.Store(time.Now().Add(min(d, clock.MaxSession)).UnixNano())
+	_ = c.SetDeadline(time.Now().Add(sshIdleTimeout)) //nolint:errcheck // best-effort idle timeout
+}
+
+// SetDeadline puts an idle timeout off for as long as a program sleeps, up to
+// the end of the longest session.
+func (c *loggingConn) SetDeadline(t time.Time) error {
+	if busy := time.Unix(0, c.busy.Load()).Add(sshIdleTimeout); !t.IsZero() && busy.After(t) {
+		t = busy
+		if last := c.stats.startedAt.Add(clock.MaxSession); t.After(last) {
+			t = last
+		}
+	}
+	return c.Conn.SetDeadline(t) //nolint:wrapcheck // as the net.Conn it stands for
 }
 
 func (c *loggingConn) Close() error {

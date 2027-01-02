@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
@@ -40,7 +41,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		reg(fn, "/sbin/chown")
 	}
 	reg(linuxcmd.CmdLs, "/bin/ls")
-	reg(linuxcmd.CmdStat, "/usr/bin/stat")
+	reg(freebsdamd64.CmdStat, "/usr/bin/stat")
 	reg(linuxcmd.CmdGNUTar, "/bin/tar", "/bin/pax")
 	reg(posixcmd.CmdBSDChecksum, "/usr/bin/md5", "/usr/bin/sha1", "/usr/bin/sha256", "/usr/bin/sha512")
 	reg(posixcmd.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd")

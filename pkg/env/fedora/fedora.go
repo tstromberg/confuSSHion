@@ -5,6 +5,7 @@ package fedora
 import (
 	"context"
 	"debug/elf"
+	_ "embed"
 	"encoding/binary"
 	"fmt"
 	"io/fs"
@@ -30,6 +31,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
+
+// packaged is what packages of Fedora 42 own; see env.Installation.
+//
+//go:embed packaged.txt
+var packaged string
 
 const (
 	// DefaultSSHBanner is the stock OpenSSH banner on Fedora 42.
@@ -434,6 +440,12 @@ VARIANT_ID=server
 	} {
 		putExec("/usr/bin/" + name)
 	}
+	(&env.Installation{
+		Packaged:  packaged,
+		Built:     time.Date(2025, 4, 9, 0, 0, 0, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -266),
+		Commands:  linuxfs.Command(stub),
+	}).Date(nodes, now)
 }
 
 func populateDev(nodes map[string]*vfs.Node, now time.Time) {
@@ -486,6 +498,20 @@ func populateDev(nodes map[string]*vfs.Node, now time.Time) {
 	}
 }
 
+// cpuFlags are those of the EPYC 72F3 as Linux 6.14 lists them.
+const cpuFlags = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 " +
+	"clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc " +
+	"rep_good nopl nonstop_tsc cpuid extd_apicid aperfmperf rapl pni pclmulqdq monitor ssse3 fma " +
+	"cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand lahf_lm cmp_legacy svm " +
+	"extapic cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw ibs skinit wdt tce topoext " +
+	"perfctr_core perfctr_nb bpext perfctr_llc mwaitx cpb cat_l3 cdp_l3 hw_pstate ssbd mba " +
+	"ibrs ibpb stibp vmmcall fsgsbase bmi1 avx2 smep bmi2 erms invpcid cqm rdt_a rdseed adx " +
+	"smap clflushopt clwb sha_ni xsaveopt xsavec xgetbv1 xsaves cqm_llc cqm_occup_llc " +
+	"cqm_mbm_total cqm_mbm_local user_shstk clzero irperf xsaveerptr rdpru wbnoinvd amd_ppin " +
+	"brs arat npt lbrv svm_lock nrip_save tsc_scale vmcb_clean flushbyasid decodeassists " +
+	"pausefilter pfthreshold v_vmsave_vmload vgif v_spec_ctrl umip pku ospke vaes vpclmulqdq " +
+	"rdpid overflow_recov succor smca fsrm debug_swap"
+
 func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile := func(p, body string, mode fs.FileMode) {
 		data := []byte(body)
@@ -493,18 +519,6 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	}
 	// An EPYC 72F3 (Milan: eight CCDs with one core each) booted with nosmt,
 	// as /proc/cpuinfo on 6.14 lays it out.
-	const amdEpycFlags = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 " +
-		"clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc " +
-		"rep_good nopl nonstop_tsc cpuid extd_apicid aperfmperf rapl pni pclmulqdq monitor ssse3 fma " +
-		"cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand lahf_lm cmp_legacy svm " +
-		"extapic cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw ibs skinit wdt tce topoext " +
-		"perfctr_core perfctr_nb bpext perfctr_llc mwaitx cpb cat_l3 cdp_l3 hw_pstate ssbd mba " +
-		"ibrs ibpb stibp vmmcall fsgsbase bmi1 avx2 smep bmi2 erms invpcid cqm rdt_a rdseed adx " +
-		"smap clflushopt clwb sha_ni xsaveopt xsavec xgetbv1 xsaves cqm_llc cqm_occup_llc " +
-		"cqm_mbm_total cqm_mbm_local user_shstk clzero irperf xsaveerptr rdpru wbnoinvd amd_ppin " +
-		"brs arat npt lbrv svm_lock nrip_save tsc_scale vmcb_clean flushbyasid decodeassists " +
-		"pausefilter pfthreshold v_vmsave_vmload vgif v_spec_ctrl umip pku ospke vaes vpclmulqdq " +
-		"rdpid overflow_recov succor smca fsrm debug_swap"
 	mhz := [cpuCores]string{"3700.000", "1796.311", "3992.540", "1500.000", "3700.000", "2193.877", "1500.000", "4011.204"}
 	var cpu strings.Builder
 	for i := range cpuCores {
@@ -515,7 +529,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 			"bugs\t\t: sysret_ss_attrs spectre_v1 spectre_v2 spec_store_bypass srso\nbogomips\t: 7386.92\n"+
 			"TLB size\t: 2560 4K pages\nclflush size\t: 64\ncache_alignment\t: 64\n"+
 			"address sizes\t: 48 bits physical, 48 bits virtual\npower management: ts ttp tm hwpstate cpb eff_freq_ro [13] [14]\n\n",
-			i, cpuModelName, mhz[i], cpuCores, i*8, cpuCores, i*16, i*16, amdEpycFlags)
+			i, cpuModelName, mhz[i], cpuCores, i*8, cpuCores, i*16, i*16, cpuFlags)
 	}
 	putFile("/proc/cpuinfo", cpu.String(), 0o444)
 	putFile("/proc/1/cgroup", "0::/init.scope\n", 0o444)

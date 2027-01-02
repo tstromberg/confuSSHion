@@ -293,15 +293,19 @@ func RunResult(r *http.Request, fallback Runner, method, user, cmd string) Resul
 	return Result{Stdout: stdout, Stderr: stderr}
 }
 
+// A ContainerRunner runs cmd for user in a container, or on the host if cfg
+// is nil. It is passed the context of the request given to RunContainer.
+type ContainerRunner func(ctx context.Context, method, user, cmd string, cfg *env.ContainerConfig) Result
+
 // WithContainerRunner lets the listener run commands in a simulated container view.
-func WithContainerRunner(r *http.Request, run func(string, string, string, *env.ContainerConfig) Result) *http.Request {
+func WithContainerRunner(r *http.Request, run ContainerRunner) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), containerRunnerKey{}, run))
 }
 
 // RunContainer uses the container view when the listener supports it.
 func RunContainer(r *http.Request, fallback Runner, method, user, cmd string, cfg *env.ContainerConfig) Result {
-	if run, ok := r.Context().Value(containerRunnerKey{}).(func(string, string, string, *env.ContainerConfig) Result); ok {
-		return run(method, user, cmd, cfg)
+	if run, ok := r.Context().Value(containerRunnerKey{}).(ContainerRunner); ok {
+		return run(r.Context(), method, user, cmd, cfg)
 	}
 	return RunResult(r, fallback, method, user, cmd)
 }
@@ -520,8 +524,7 @@ func Write(w http.ResponseWriter, r *http.Request, resp Response) int64 {
 				n, writeErr := conn.Write(resp.Raw)
 				written := int64(max(0, n-rawHeaderBytes))
 				if writeErr == nil && resp.Stream != nil {
-					_ = conn.SetDeadline(time.Now().Add(30 * time.Second)) //nolint:errcheck // best-effort stream bound
-					stream := &countingWriter{Writer: conn}
+					stream := &countingWriter{Writer: patientWriter{conn}}
 					resp.Stream(stream)
 					written += stream.written
 				}
@@ -555,6 +558,15 @@ func Write(w http.ResponseWriter, r *http.Request, resp Response) int64 {
 	}
 	n, _ := w.Write(resp.Body) //nolint:errcheck // best-effort response
 	return int64(max(0, n-rawHeaderBytes))
+}
+
+// A patientWriter bounds each write to a connection, but not the time
+// between them, in which a stream may wait for what comes next.
+type patientWriter struct{ net.Conn }
+
+func (w patientWriter) Write(p []byte) (int, error) {
+	_ = w.SetDeadline(time.Now().Add(30 * time.Second)) //nolint:errcheck // best-effort stream bound
+	return w.Conn.Write(p)                              //nolint:wrapcheck // as the net.Conn it stands for
 }
 
 type countingWriter struct {

@@ -2,6 +2,7 @@ package freebsdamd64
 
 import (
 	"debug/elf"
+	_ "embed"
 	"fmt"
 	"io"
 	"io/fs"
@@ -11,6 +12,15 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+// What the base system of FreeBSD 15.1 and its packages own on a patched
+// amd64 host and in the arm64 release; see env.Installation.
+var (
+	//go:embed packaged_amd64.txt
+	packagedAMD64 string
+	//go:embed packaged_arm64.txt
+	packagedARM64 string
 )
 
 func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
@@ -233,6 +243,14 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		}
 	}
 	env.ResolveNumericOwners(nodes)
+	installation := env.Installation{
+		Packaged: packagedAMD64, Built: time.Date(2026, 12, 2, 0, 39, 58, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -142), Commands: image,
+	}
+	if machine == elf.EM_AARCH64 {
+		installation.Packaged, installation.Built = packagedARM64, time.Date(2026, 6, 12, 9, 52, 49, 0, time.UTC)
+	}
+	installation.Date(nodes, now, e.BootTime)
 }
 
 func populateFreeBSDAccounts(nodes map[string]*vfs.Node, now time.Time) {

@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
@@ -547,6 +548,7 @@ func (a *App) cliRun(ctx context.Context, p *cliIO, args []string) int {
 	}
 	cmd := shellCommandForOS(argv, env, a.isWindows())
 	if detach {
+		ctx, _ = clock.Detached(ctx)
 		p.runCmd(ctx, cmd, io.Discard, io.Discard)
 		p.printf("%s\n", newID())
 		return 0
@@ -588,6 +590,7 @@ func (a *App) cliExec(ctx context.Context, p *cliIO, args []string) int {
 	}
 	cmd := shellCommandForOS(args[1:], env, a.isWindows())
 	if detach {
+		ctx, _ = clock.Detached(ctx)
 		p.runCmd(ctx, cmd, io.Discard, io.Discard)
 		return 0
 	}

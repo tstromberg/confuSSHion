@@ -2,6 +2,7 @@ package debianriscv
 
 import (
 	"debug/elf"
+	_ "embed"
 	"fmt"
 	"io"
 	"io/fs"
@@ -14,6 +15,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
+
+// packaged is what packages of Debian 13 own; see env.Installation.
+//
+//go:embed packaged.txt
+var packaged string
 
 func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	now := e.BootTime.Add(5 * time.Minute)
@@ -112,6 +118,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		DTModel:      e.Hardware.Model,
 		DTCompatible: "starfive,visionfive-2-v1.3b\x00starfive,jh7110",
 	})
+	(&env.Installation{
+		Packaged:  packaged,
+		Built:     time.Date(2025, 6, 4, 0, 0, 0, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -309),
+		Commands:  linuxfs.Command(linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_RISCV)),
+	}).Date(nodes, now, e.BootTime)
 }
 
 func (*Env) populateDev(nodes map[string]*vfs.Node, mtime time.Time) {

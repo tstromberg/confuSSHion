@@ -6,6 +6,7 @@ package openeuler
 import (
 	"context"
 	"debug/elf"
+	_ "embed"
 	"encoding/binary"
 	"fmt"
 	"io/fs"
@@ -33,6 +34,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
+
+// packaged is what packages of openEuler 24.03 own; see env.Installation.
+//
+//go:embed packaged.txt
+var packaged string
 
 const (
 	// DefaultSSHBanner is the stock OpenSSH banner on openEuler 24.03 LTS.
@@ -505,6 +511,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	} {
 		putExec("/usr/sbin/" + name)
 	}
+	(&env.Installation{
+		Packaged:  packaged,
+		Built:     time.Date(2024, 5, 30, 0, 0, 0, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -287),
+		Commands:  linuxfs.Command(stub),
+	}).Date(nodes, now)
 }
 
 func populateDev(nodes map[string]*vfs.Node, now time.Time) {
@@ -559,17 +571,19 @@ func populateDev(nodes map[string]*vfs.Node, now time.Time) {
 	}
 }
 
+// cpuFeatures are what a 6.6 kernel says of a Loongson 3C5000.
+const cpuFeatures = "cpucfg lam ual fpu lsx lasx crc32 complex crypto lvz lbt_x86 lbt_arm lbt_mips"
+
 func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile := func(p, body string, mode fs.FileMode) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
 	}
 	var cpu strings.Builder
-	const loongFeatures = "cpucfg lam ual fpu lsx lasx crc32 complex crypto lspw lvz lbt_x86 lbt_arm lbt_mips"
+	cpu.WriteString("system type\t\t: generic-loongson-machine\n\n")
 	for i := range cpuCores {
 		fmt.Fprintf(&cpu,
-			"system type\t\t: generic-loongson-machine\n"+
-				"processor\t\t: %d\n"+
+			"processor\t\t: %d\n"+
 				"package\t\t\t: 0\n"+
 				"core\t\t\t: %d\n"+
 				"global_id\t\t: %d\n"+
@@ -581,10 +595,10 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 				"BogoMIPS\t\t: 4400.00\n"+
 				"TLB Entries\t\t: 2112\n"+
 				"Address Sizes\t\t: 48 bits physical, 48 bits virtual\n"+
-				"ISA\t\t\t: loongarch32r loongarch32s loongarch64\n"+
+				"ISA\t\t\t: loongarch32 loongarch64\n"+
 				"Features\t\t: %s\n"+
 				"Hardware Watchpoint\t: yes, iwatch count: 8, dwatch count: 4\n\n",
-			i, i, i, cpuModelName, loongFeatures)
+			i, i, i, cpuModelName, cpuFeatures)
 	}
 	putFile("/proc/cpuinfo", cpu.String(), 0o444)
 	putFile("/proc/1/cgroup", "0::/init.scope\n", 0o444)

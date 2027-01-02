@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/store"
@@ -323,6 +324,11 @@ func (h *Holodeck) runCmd(
 ) (ExecResult, transferBatch, *vfs.FS, map[string]bool) {
 	var res ExecResult
 	res.SID = sess.SID
+	if !clock.Known(ctx) {
+		var cancel context.CancelFunc
+		ctx, cancel = clock.Attached(ctx)
+		defer cancel()
+	}
 
 	overlay := h.overlayForEnv(ctx, remoteIP, curEnv)
 	usr, known := curEnv.LookupPersonaUser(user)

@@ -3,6 +3,7 @@ package openvms
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -383,5 +384,38 @@ func TestSessionBanner(t *testing.T) {
 	got := e.SessionBanner(&env.Login{Last: time.Date(2001, 12, 1, 10, 20, 30, 120_000_000, time.UTC)})
 	if want := "Last interactive login on Saturday,  1-DEC-2001 10:20:30.12\r\n"; !strings.Contains(got, want) {
 		t.Errorf("SessionBanner = %q, want %q", got, want)
+	}
+}
+
+// TestParameterPrompts types what bots try at any device's shell.
+func TestParameterPrompts(t *testing.T) {
+	t.Parallel()
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	term := struct {
+		io.Reader
+		io.Writer
+	}{strings.NewReader("enable\r\nstart\r\n\r\nshell\r\nsh\r\nDEFAULT\r\nsystem\r\n"), &out}
+	var recorded strings.Builder
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "SYSTEM", Group: "SYSTEM"}
+	e.RunInteractive(t.Context(), fsys, "", term, nil, func(cmd, output string, _ int) {
+		recorded.WriteString(cmd + "|" + output + "\n")
+	}, nil)
+	want := "$ $ _Queue: _Queue: %JBC-E-NOSUCHQUE, no such queue\r\n$ _What:   SYS$SYSROOT:[SYSMGR]\r\n" +
+		"$ %DCL-W-IVVERB, unrecognized command verb - check validity and spelling\r\n \\SYSTEM\\\r\n$ "
+	if got := out.String(); got != want {
+		t.Errorf("printed %q, want %q", got, want)
+	}
+	if got := recorded.String(); !strings.Contains(got, "start|_Queue: \r\n_Queue: shell\r\n%JBC-E-NOSUCHQUE") {
+		t.Errorf("recorded %q, without the replies", got)
+	}
+	// A command sent over SSH has no terminal to ask at.
+	out.Reset()
+	e.RunExec(t.Context(), env.ExecRequest{FS: fsys, Cmd: "SHOW", Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out})
+	if got := out.String(); got != insufficientParams {
+		t.Errorf("SHOW without a terminal prints %q", got)
 	}
 }

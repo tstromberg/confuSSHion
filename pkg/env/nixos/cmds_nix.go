@@ -385,7 +385,7 @@ func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
 4: wlp11s0: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500 qdisc noqueue state DOWN group default qlen 1000
     link/ether %s brd ff:ff:ff:ff:ff:ff
 5: docker0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default
-    link/ether 02:42:ac:11:00:01 brd ff:ff:ff:ff:ff:ff
+    link/ether de:41:7f:92:0b:68 brd ff:ff:ff:ff:ff:ff
     inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0
        valid_lft forever preferred_lft forever
 `, enp13s0MAC, defaultMAC, e.Config.IPv4, defaultIPv6, wlp11s0MAC)

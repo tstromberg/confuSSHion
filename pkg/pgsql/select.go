@@ -4,11 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"strconv"
-	"time"
 )
-
-// maxSleep bounds pg_sleep, which time-based injection probes call.
-const maxSleep = 10 * time.Second
 
 type selectClauses struct {
 	list    []token

@@ -342,6 +342,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		putExec("/usr/local/bin/" + name)
 	}
 	putExec("/usr/local/sbin/sshd")
+	(&env.Installation{
+		Built:     time.Date(2004, 5, 20, 0, 0, 0, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -2877),
+	}).Date(nodes, now)
 }
 
 func (e *Env) populateConfigs(nodes map[string]*vfs.Node, now time.Time, putFile func(string, string, fs.FileMode)) {

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -777,6 +778,9 @@ func (c *cli) ctrRun(ctx context.Context, args []string) int {
 	}
 	if c.p.Stdin != nil && !c.p.Terminal() {
 		cfg.Stdin, _ = io.ReadAll(io.LimitReader(c.p.Stdin, maxStdin)) //nolint:errcheck // the command gets what there is
+	}
+	if detach {
+		ctx, _ = clock.Detached(ctx)
 	}
 	res := c.runContainer(ctx, commandLine(argv), cfg)
 	if absent(argv, &res) {

@@ -418,6 +418,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, name := range []string{"wget", "curl"} {
 		putExec("/usr/opt/freeware/bin/" + name)
 	}
+	(&env.Installation{
+		Built:     time.Date(2023, 11, 15, 0, 0, 0, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -341),
+	}).Date(nodes, now)
 }
 
 func parseUsers(nodes map[string]*vfs.Node) []env.User {

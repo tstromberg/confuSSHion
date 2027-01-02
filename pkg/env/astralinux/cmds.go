@@ -2,7 +2,6 @@ package astralinux
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"path"
 	"slices"
@@ -47,7 +46,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
 	reg(shell.DashSh, "/usr/bin/sh", "/bin/sh", "/usr/bin/dash", "/bin/dash")
 	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
-	reg(linuxcmd.CmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(linuxcmd.Stat("8.30"), "/usr/bin/stat", "/bin/stat")
 	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(posixcmd.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
 	reg(posixcmd.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
@@ -58,7 +57,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Hostname(h), "/usr/bin/hostname", "/bin/hostname")
 	reg(unixcmd.Hostid("160a143e"), "/usr/bin/hostid", "/bin/hostid")
 	reg(unixcmd.Nproc(h, cpuCores), "/usr/bin/nproc", "/bin/nproc")
-	reg(unixcmd.Lscpu(lscpuLines), "/usr/bin/lscpu", "/bin/lscpu")
+	reg(cmdLscpu, "/usr/bin/lscpu", "/bin/lscpu")
 	reg(cmdLsblk, "/usr/bin/lsblk", "/bin/lsblk")
 	reg(unixcmd.Lspci(pciDevices), "/usr/bin/lspci", "/bin/lspci")
 	reg(cmdLsusb, "/usr/bin/lsusb", "/bin/lsusb")
@@ -206,21 +205,15 @@ func (e *Env) Commands() map[string]shell.Command {
 	return cmds
 }
 
-// lscpuLines is lscpu's output on this machine.
-var lscpuLines = []string{
-	"Architecture:             x86_64",
-	"  CPU op-mode(s):         32-bit, 64-bit",
-	"  Byte Order:             Little Endian",
-	fmt.Sprintf("CPU(s):                   %d", cpuCores),
-	fmt.Sprintf("  On-line CPU(s) list:    0-%d", cpuCores-1),
-	"Vendor ID:                GenuineIntel",
-	fmt.Sprintf("  Model name:             %s", cpuModelName),
-	"    CPU family:           6",
-	"    Model:                106",
-	"    Thread(s) per core:   1",
-	fmt.Sprintf("    Core(s) per socket:   %d", cpuCores),
-	"    Socket(s):            1",
-	"    BogoMIPS:             4200.00",
+// cpu is what /proc/cpuinfo and lscpu describe.
+var cpu = linuxcmd.IceLake{
+	Model: cpuModelName, Cores: cpuCores, MHz: 2100, MaxMHz: 3400, CacheKB: 36864, Old: true,
+	Bugs: "spectre_v1 spectre_v2 spec_store_bypass swapgs mmio_stale_data eibrs_pbrsb gds",
+}
+
+func cmdLscpu(_ context.Context, p *shell.Proc) int {
+	p.Printf("%s", cpu.Lscpu233())
+	return 0
 }
 
 func astraDisks() []linuxcmd.DiskDevice {
@@ -267,30 +260,12 @@ func astraDisks() []linuxcmd.DiskDevice {
 }
 
 func astraMounts() []linuxcmd.MountInfo {
-	return []linuxcmd.MountInfo{
-		{Device: "sysfs", Mountpoint: "/sys", FSType: "sysfs", Options: "rw,nosuid,nodev,noexec,relatime"},
-		{Device: "proc", Mountpoint: "/proc", FSType: "proc", Options: "rw,nosuid,nodev,noexec,relatime"},
-		{
-			Device: "/dev/mapper/astra--vg-root", Mountpoint: "/", FSType: "ext4",
-			Options: "rw,relatime,errors=remount-ro",
-			SizeKB:  461373440, UsedKB: 48234496, AvailKB: 390140928,
-		},
-		{
-			Device: "devtmpfs", Mountpoint: "/dev", FSType: "devtmpfs",
-			Options: "rw,nosuid,size=32820000k,nr_inodes=8205000,mode=755",
-			SizeKB:  32820000, UsedKB: 0, AvailKB: 32820000,
-		},
-		{Device: "devpts", Mountpoint: "/dev/pts", FSType: "devpts", Options: "rw,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=000"},
-		{
-			Device: "tmpfs", Mountpoint: "/run", FSType: "tmpfs",
-			Options: "rw,nosuid,nodev,size=13137056k,nr_inodes=819200,mode=755",
-			SizeKB:  13137056, UsedKB: 1720, AvailKB: 13135336,
-		},
-		{
-			Device: "tmpfs", Mountpoint: "/tmp", FSType: "tmpfs",
-			Options: "rw,nosuid,nodev",
-			SizeKB:  32842640, UsedKB: 1024, AvailKB: 32841616,
-		},
+	root := linuxcmd.MountInfo{
+		Device: "/dev/mapper/astra--vg-root", Mountpoint: "/", FSType: "ext4",
+		Options: "rw,relatime,errors=remount-ro",
+		SizeKB:  461373440, UsedKB: 48234496, AvailKB: 390140928,
+	}
+	return append(linuxcmd.SystemMounts(linuxcmd.Initramfs, &root, memTotalKB, 1720, false), []linuxcmd.MountInfo{
 		{
 			Device: "/dev/nvme0n1p2", Mountpoint: "/boot", FSType: "ext4",
 			Options: "rw,relatime",
@@ -301,7 +276,7 @@ func astraMounts() []linuxcmd.MountInfo {
 			Options: "rw,relatime,fmask=0077,dmask=0077,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro",
 			SizeKB:  523248, UsedKB: 8192, AvailKB: 515056,
 		},
-	}
+	}...)
 }
 
 func astraProcMounts() string     { return linuxcmd.FormatProcMounts(astraMounts()) }

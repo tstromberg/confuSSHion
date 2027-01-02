@@ -7,6 +7,7 @@ package astralinux
 import (
 	"context"
 	"debug/elf"
+	_ "embed"
 	"encoding/binary"
 	"fmt"
 	"io/fs"
@@ -32,6 +33,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
+
+// packaged is what packages of Astra Linux 1.7.5 own; see env.Installation.
+//
+//go:embed packaged.txt
+var packaged string
 
 const (
 	// DefaultSSHBanner is the stock OpenSSH banner on Astra Linux SE 1.7.5.
@@ -424,6 +430,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	} {
 		putExec("/usr/sbin/" + name)
 	}
+	(&env.Installation{
+		Packaged:  packaged,
+		Built:     time.Date(2023, 10, 13, 0, 0, 0, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -402),
+		Commands:  linuxfs.Command(stub),
+	}).Date(nodes, now)
 }
 
 func (e *Env) populateBaseConfigs(nodes map[string]*vfs.Node, now time.Time) {
@@ -575,20 +587,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
 	}
-	var cpu strings.Builder
-	const flags = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht " +
-		"syscall nx pdpe1gb rdtscp lm constant_tsc art rep_good nopl xtopology nonstop_tsc cpuid aperfmperf pni pclmulqdq vmx " +
-		"ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand fsgsbase bmi1 avx2 smep bmi2 erms " +
-		"invpcid avx512f avx512dq rdseed adx smap avx512cd sha_ni avx512bw avx512vl"
-	for i := range cpuCores {
-		fmt.Fprintf(&cpu,
-			"processor\t: %d\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 106\n"+
-				"model name\t: %s\nstepping\t: 6\ncpu MHz\t\t: 2100.000\ncache size\t: 36864 KB\n"+
-				"physical id\t: 0\nsiblings\t: %d\ncore id\t\t: %d\ncpu cores\t: %d\n"+
-				"flags\t\t: %s\nbogomips\t: 4200.00\n\n",
-			i, cpuModelName, cpuCores, i, cpuCores, flags)
-	}
-	putFile("/proc/cpuinfo", cpu.String(), 0o444)
+	putFile("/proc/cpuinfo", cpu.CPUInfo(), 0o444)
 	putFile("/proc/1/cgroup", "0::/init.scope\n", 0o444)
 	putFile("/proc/1/cmdline", "/lib/systemd/systemd\x00--system\x00--deserialize\x0024\x00", 0o444)
 	putFile("/proc/1/comm", "systemd\n", 0o444)

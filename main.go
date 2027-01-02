@@ -28,6 +28,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/auth"
 	"github.com/tstromberg/confuSSHion/pkg/baseimage"
 	"github.com/tstromberg/confuSSHion/pkg/canary"
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
 	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
@@ -1092,8 +1093,8 @@ func buildSSHServer(deck *holodeck.Holodeck, persona env.Persona) (*ssh.Server, 
 func buildSSHServerWithState(deck *holodeck.Holodeck, sshState *sshPersonaState, hostKeyPath string) (*ssh.Server, error) {
 	srv := &ssh.Server{
 		Addr:        net.JoinHostPort(*listenFlag, strconv.Itoa(*portFlag)),
-		IdleTimeout: 10 * time.Minute,
-		MaxTimeout:  2 * time.Hour,
+		IdleTimeout: sshIdleTimeout,
+		MaxTimeout:  clock.MaxSession,
 		Handler: func(s ssh.Session) {
 			defer func() {
 				if r := recover(); r != nil {
@@ -1112,7 +1113,9 @@ func buildSSHServerWithState(deck *holodeck.Holodeck, sshState *sshPersonaState,
 			klog.Infof("conn accepted from=%q local=%q", conn.RemoteAddr(), conn.LocalAddr())
 			ctx.SetValue(connStatsKey, stats)
 			ctx.SetValue(requestRecorderKey{}, deck.RecordSSHRequest)
-			return &loggingConn{Conn: conn, ctx: ctx, stats: stats, onClose: sshState.trackConn(conn)}
+			c := &loggingConn{Conn: conn, ctx: ctx, stats: stats, onClose: sshState.trackConn(conn)}
+			ctx.SetValue(clock.HoldKey{}, c.hold)
+			return c
 		},
 		ConnectionFailedCallback: func(conn net.Conn, err error) {
 			klog.V(1).Infof("conn failed from=%q local=%q err=%q", conn.RemoteAddr(), conn.LocalAddr(), err)

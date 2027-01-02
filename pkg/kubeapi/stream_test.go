@@ -2,6 +2,7 @@ package kubeapi
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -33,7 +34,7 @@ func streamServer(t *testing.T) (*App, string) {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r = webapp.WithContainerRunner(r, func(_, _, cmd string, cfg *env.ContainerConfig) webapp.Result {
+		r = webapp.WithContainerRunner(r, func(_ context.Context, _, _, cmd string, cfg *env.ContainerConfig) webapp.Result {
 			return webapp.Result{Stdout: fmt.Sprintf("%s|%s|%t", cmd, cfg.Stdin, cfg.Script), Stderr: "err", ExitCode: 7}
 		})
 		resp := a.Respond(r, nil, idle)

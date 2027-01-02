@@ -386,7 +386,7 @@ func (s *Shell) isDirText() string {
 // startCmdString prepares s to run a -c command string. Bash before 5.1
 // numbers such a string from line 0 and so omits the first line's number.
 func (s *Shell) startCmdString() {
-	s.cmdString = true
+	s.cmdString, s.fromStdin = true, false
 	if s.Dialect == DialectBash && !s.Bash.atLeast(5, 1) {
 		s.lineBase = -1
 	}

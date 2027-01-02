@@ -71,7 +71,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(posixcmd.NewWgetCommand(xfer), "wget")
 	reg(posixcmd.NewCurlCommand(xfer), "curl")
 	cmds["/usr/sbin/sshd.exe"] = posixcmd.NewSshdCommand(DefaultSSHBanner)
-	reg(linuxcmd.CmdStat, "stat")
+	reg(linuxcmd.Stat("8.26"), "stat")
 	reg(cmdDf, "df")
 	reg(cmdNproc, "nproc")
 	reg(e.cmdUptime, "uptime")

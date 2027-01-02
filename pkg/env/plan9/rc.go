@@ -87,7 +87,8 @@ func (e *Env) RunInteractive(
 			onStart(line)
 		}
 		var capBuf bytes.Buffer
-		mw := io.MultiWriter(rw, &capBuf)
+		// The capture comes first: it still has what a client that is gone misses.
+		mw := io.MultiWriter(&capBuf, rw)
 		code := sess.execLine(ctx, line, strings.NewReader(""), mw, mw)
 		sess.last = code
 		if onCmd != nil {

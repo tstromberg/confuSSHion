@@ -148,13 +148,13 @@ func runSed(ctx context.Context, proc *shell.Proc, flavor cmdFlavor) int {
 // still be right.
 type sedError struct {
 	expr  string // the -e option it is in
+	regex string // the faulty one
+	gnu   string // what GNU sed says, if it is not about a regular expression
+	bsd   string // and the BSDs'
 	index int    // of expr, from 1
 	end   int    // where the command it is in ends in expr
 	fault regexFault
-	regex string // the faulty one
-	blank bool   // it is empty, and there is none before it
-	gnu   string // what GNU sed says, if it is not about a regular expression
-	bsd   string // and the BSDs'
+	blank bool // the regular expression is empty, and there is none before it
 }
 
 // text returns what the sed of flavor says of e, or "" if that is unknown.
@@ -307,19 +307,6 @@ func isSedAddrPrefix(s string) bool {
 // parseOneSedOp parses one command. last is the regular expression before it.
 func parseOneSedOp(raw string, syn regexSyntax, last *regexp.Regexp) (sedOp, *sedError) {
 	var op sedOp
-	compile := func(pat string, fold bool) (*regexp.Regexp, *sedError) {
-		if pat == "" {
-			if last == nil {
-				return nil, &sedError{blank: true}
-			}
-			return last, nil
-		}
-		re, fault := syn.compile(pat, fold)
-		if fault != regexOK {
-			return nil, &sedError{fault: fault, regex: pat}
-		}
-		return re, nil
-	}
 	rest := strings.TrimSpace(raw)
 	switch {
 	case rest[0] == '/', rest[0] == '\\' && len(rest) > 1:
@@ -329,7 +316,7 @@ func parseOneSedOp(raw string, syn regexSyntax, last *regexp.Regexp) (sedOp, *se
 			return op, &sedError{gnu: "unterminated address regex", bsd: "unterminated regular expression"}
 		}
 		var err *sedError
-		if op.addrRe, err = compile(pat, false); err != nil {
+		if op.addrRe, err = compileSed(pat, syn, false, last); err != nil {
 			return op, err
 		}
 		last = op.addrRe
@@ -369,66 +356,8 @@ func parseOneSedOp(raw string, syn regexSyntax, last *regexp.Regexp) (sedOp, *se
 		op.kind = rest[0]
 		return op, nil
 	case len(rest) >= 2 && rest[0] == 's':
-		pat, after, ok := cutSedPart(rest[2:], rest[1], true)
-		repl, flags, ok2 := cutSedPart(after, rest[1], false)
-		if !ok || !ok2 {
-			bsd := "unescaped newline inside substitute pattern"
-			if !ok && strings.Contains(rest, "[") {
-				bsd = "unbalanced brackets ([])"
-			}
-			return op, &sedError{gnu: "unterminated `s' command", bsd: bsd}
-		}
-		op.nth = 1
-		fold, counted := false, false
-		for i := 0; i < len(flags); i++ {
-			switch c := flags[i]; {
-			case syn.bsd && (op.global || counted) && (c == 'g' || c >= '1' && c <= '9'):
-				return op, &sedError{bsd: "more than one number or 'g' in substitute flags"}
-			case c == 'g' && op.global:
-				return op, &sedError{gnu: "multiple `g' options to `s' command"}
-			case c == 'g':
-				op.global = true
-			case c == 'p':
-				op.printAfter = true
-			case c == 'i' || c == 'I':
-				fold = true
-			case c >= '1' && c <= '9':
-				end := i + 1
-				for end < len(flags) && flags[end] >= '0' && flags[end] <= '9' {
-					end++
-				}
-				n, err := strconv.Atoi(flags[i:end])
-				if err != nil {
-					return op, &sedError{}
-				}
-				op.nth, i, counted = n, end-1, true
-			case c == '0':
-				return op, &sedError{gnu: "number option to `s' command may not be zero", bsd: "bad flag in substitute command: '0'"}
-			case strings.IndexByte("wemM }#", c) >= 0:
-				return op, &sedError{}
-			default:
-				return op, &sedError{gnu: "unknown option to `s'", bsd: "bad flag in substitute command: '" + string(rune(c)) + "'"}
-			}
-		}
-		var err *sedError
-		if op.re, err = compile(pat, fold); err != nil {
-			return op, err
-		}
-		for i := 0; i+1 < len(repl); i++ {
-			if repl[i] != '\\' {
-				continue
-			}
-			i++
-			c := repl[i]
-			if c >= '1' && c <= '9' && int(c-'0') > op.re.NumSubexp() {
-				return op, &sedError{gnu: "invalid reference \\" + string(rune(c)) + " on `s' command's RHS", bsd: "\\" + string(rune(c)) + " not defined in the RE"}
-			}
-			if !syn.plain && strings.IndexByte("ULEul", c) >= 0 {
-				return op, &sedError{} // GNU's change of case
-			}
-		}
-		op.kind, op.repl = 's', repl
-		return op, nil
+		err := op.parseSubst(rest, syn, last)
+		return op, err
 	case len(rest) >= 4 && rest[0] == 'y':
 		delim := rest[1]
 		src, after, ok := cutSedPart(rest[2:], delim, false)
@@ -450,6 +379,86 @@ func parseOneSedOp(raw string, syn regexSyntax, last *regexp.Regexp) (sedOp, *se
 	default:
 		return op, &sedError{}
 	}
+}
+
+// compileSed compiles pat, or returns last if it is empty.
+func compileSed(pat string, syn regexSyntax, fold bool, last *regexp.Regexp) (*regexp.Regexp, *sedError) {
+	if pat == "" {
+		if last == nil {
+			return nil, &sedError{blank: true}
+		}
+		return last, nil
+	}
+	re, fault := syn.compile(pat, fold)
+	if fault != regexOK {
+		return nil, &sedError{fault: fault, regex: pat}
+	}
+	return re, nil
+}
+
+// parseSubst parses an s command into op.
+func (op *sedOp) parseSubst(cmd string, syn regexSyntax, last *regexp.Regexp) *sedError {
+	pat, after, ok := cutSedPart(cmd[2:], cmd[1], true)
+	repl, flags, ok2 := cutSedPart(after, cmd[1], false)
+	if !ok || !ok2 {
+		bsd := "unescaped newline inside substitute pattern"
+		if !ok && strings.Contains(cmd, "[") {
+			bsd = "unbalanced brackets ([])"
+		}
+		return &sedError{gnu: "unterminated `s' command", bsd: bsd}
+	}
+	op.nth = 1
+	fold, counted := false, false
+	for i := 0; i < len(flags); i++ {
+		switch c := flags[i]; {
+		case syn.bsd && (op.global || counted) && (c == 'g' || c >= '1' && c <= '9'):
+			return &sedError{bsd: "more than one number or 'g' in substitute flags"}
+		case c == 'g' && op.global:
+			return &sedError{gnu: "multiple `g' options to `s' command"}
+		case c == 'g':
+			op.global = true
+		case c == 'p':
+			op.printAfter = true
+		case c == 'i' || c == 'I':
+			fold = true
+		case c >= '1' && c <= '9':
+			end := i + 1
+			for end < len(flags) && flags[end] >= '0' && flags[end] <= '9' {
+				end++
+			}
+			n, err := strconv.Atoi(flags[i:end])
+			if err != nil {
+				return &sedError{}
+			}
+			op.nth, i, counted = n, end-1, true
+		case c == '0':
+			return &sedError{gnu: "number option to `s' command may not be zero", bsd: "bad flag in substitute command: '0'"}
+		case strings.IndexByte("wemM }#", c) >= 0:
+			return &sedError{}
+		default:
+			return &sedError{gnu: "unknown option to `s'", bsd: "bad flag in substitute command: '" + string(rune(c)) + "'"}
+		}
+	}
+	var err *sedError
+	if op.re, err = compileSed(pat, syn, fold, last); err != nil {
+		return err
+	}
+	for i := 0; i+1 < len(repl); i++ {
+		if repl[i] != '\\' {
+			continue
+		}
+		i++
+		c := repl[i]
+		if c >= '1' && c <= '9' && int(c-'0') > op.re.NumSubexp() {
+			ref := `\` + string(rune(c))
+			return &sedError{gnu: "invalid reference " + ref + " on `s' command's RHS", bsd: ref + " not defined in the RE"}
+		}
+		if !syn.plain && strings.IndexByte("ULEul", c) >= 0 {
+			return &sedError{} // GNU's change of case
+		}
+	}
+	op.kind, op.repl = 's', repl
+	return nil
 }
 
 // cutSedPart cuts s at the first delim, as of s/re/repl/g, that is neither

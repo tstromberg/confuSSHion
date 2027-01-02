@@ -72,7 +72,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	regSw(shell.Bash, "bash", "sh")
 	reg(shell.Bash, "/bin/sh", bashStoreDir+"/bin/bash", bashStoreDir+"/bin/sh")
 	regSw(linuxcmd.CmdLs, "ls")
-	regSw(linuxcmd.CmdStat, "stat")
+	regSw(linuxcmd.Stat("9.11"), "stat")
 	regSw(linuxcmd.CmdGNUTar, "tar")
 	regSw(posixcmd.CmdGNUChmod, "chmod")
 	regSw(posixcmd.CmdGNUDD, "dd")

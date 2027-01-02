@@ -207,11 +207,11 @@ func (s *cmdSession) cmdDxdiag(args []string, stdout, stderr io.Writer) int {
 	if outFile != "" {
 		vfsDst := winToVFS(s.fsys, s.cwd, outFile)
 		if err := s.checkRedirectTarget(vfsDst); err != nil {
-			wprintf(stderr, "%s\r\n", winRedirErrText(err))
+			wprintf(stderr, "%s\r\n", redirectError(err))
 			return 1
 		}
 		if err := s.fsys.WriteFile(vfsDst, []byte(report), 0o644, false); err != nil {
-			wprintf(stderr, "%s\r\n", winRedirErrText(err))
+			wprintf(stderr, "%s\r\n", redirectError(err))
 			return 1
 		}
 		return 0
@@ -314,11 +314,11 @@ func (s *cmdSession) cmdMsinfo32(args []string, stdout, stderr io.Writer) int {
 	if outFile != "" {
 		vfsDst := winToVFS(s.fsys, s.cwd, outFile)
 		if err := s.checkRedirectTarget(vfsDst); err != nil {
-			wprintf(stderr, "%s\r\n", winRedirErrText(err))
+			wprintf(stderr, "%s\r\n", redirectError(err))
 			return 1
 		}
 		if err := s.fsys.WriteFile(vfsDst, []byte(sb.String()), 0o644, false); err != nil {
-			wprintf(stderr, "%s\r\n", winRedirErrText(err))
+			wprintf(stderr, "%s\r\n", redirectError(err))
 			return 1
 		}
 		return 0
@@ -372,7 +372,7 @@ func (s *cmdSession) cmdWinmsd(args []string, stdout, stderr io.Writer) int {
 		fname := strings.ToUpper(s.env.Config.Hostname) + ".TXT"
 		vfsDst := winToVFS(s.fsys, s.cwd, fname)
 		if err := s.fsys.WriteFile(vfsDst, []byte(sb.String()), 0o644, false); err != nil {
-			wprintf(stderr, "%s\r\n", winRedirErrText(err))
+			wprintf(stderr, "%s\r\n", redirectError(err))
 			return 1
 		}
 		wprintf(stdout, "Diagnostics report written to %s.\r\n", fname)
@@ -417,11 +417,11 @@ func (s *cmdSession) cmdMSD(args []string, stdout, stderr io.Writer) int {
 	if outFile != "" {
 		vfsDst := winToVFS(s.fsys, s.cwd, outFile)
 		if err := s.checkRedirectTarget(vfsDst); err != nil {
-			wprintf(stderr, "%s\r\n", winRedirErrText(err))
+			wprintf(stderr, "%s\r\n", redirectError(err))
 			return 1
 		}
 		if err := s.fsys.WriteFile(vfsDst, []byte(sb.String()), 0o644, false); err != nil {
-			wprintf(stderr, "%s\r\n", winRedirErrText(err))
+			wprintf(stderr, "%s\r\n", redirectError(err))
 			return 1
 		}
 		return 0

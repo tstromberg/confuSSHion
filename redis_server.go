@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
@@ -87,6 +88,7 @@ func serveRedis(ctx context.Context, h *holodeck.Holodeck, dialer holodeck.Diale
 		return
 	}
 	cc := &countingConn{Conn: nc}
+	ctx = context.WithValue(ctx, clock.HoldKey{}, cc.hold)
 	b := &redisBackend{
 		ctx: ctx, h: h, dialer: dialer, user: inst.User, version: inst.Version, privileged: inst.Privileged(),
 		remote: nc.RemoteAddr().String(), local: nc.LocalAddr().String(), started: time.Now().UTC(),
@@ -193,7 +195,11 @@ func (b *redisBackend) Run(origin, cmd string) string {
 	// The "rce" event marks the command as code execution the Redis server
 	// gave the client, not one typed at a shell.
 	ss.RecordEvent(b.ctx, "rce", origin, cmd, 0)
-	res := ss.RunCommand(b.ctx, cmd, nil)
+	ctx := b.ctx
+	if strings.HasPrefix(origin, "redis cron job") { // which nobody waits for
+		ctx, _ = clock.Detached(ctx)
+	}
+	res := ss.RunCommand(ctx, cmd, nil)
 	ss.RecordEvent(b.ctx, "cmd", cmd, res.Stdout+res.Stderr, res.ExitCode)
 	return res.Stdout + res.Stderr
 }

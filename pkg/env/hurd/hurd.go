@@ -479,6 +479,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	nodes["/lib/ld.so"] = &vfs.Node{
 		Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", MTime: now, Target: "ld.so.1", Size: int64(len("ld.so.1")),
 	}
+	(&env.Installation{
+		Built:     time.Date(2025, 8, 9, 0, 0, 0, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -338),
+	}).Date(nodes, now)
 }
 
 func (e *Env) populateConfigs(putFile func(string, string, fs.FileMode)) {

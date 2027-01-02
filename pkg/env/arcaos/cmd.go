@@ -167,7 +167,8 @@ func (e *Env) RunInteractive(
 			onStart(line)
 		}
 		var capture bytes.Buffer
-		w := io.MultiWriter(out, &capture)
+		// The capture comes first: it still has what a client that is gone misses.
+		w := io.MultiWriter(&capture, out)
 		flushed := false
 		s.flushCommand = func() {
 			if !flushed && onCmd != nil {

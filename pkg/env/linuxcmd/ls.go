@@ -1,3 +1,4 @@
+// Package linuxcmd has the commands that Linux personas share.
 package linuxcmd
 
 import (
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -394,7 +394,7 @@ func printLsBatch(p *shell.Proc, items []lsItem, opts lsOpts) {
 		case it.node.Mode&fs.ModeDevice != 0:
 			sizeStr = fmt.Sprintf("%d, %3d", it.node.Major, it.node.Minor)
 		case human && it.node.Size >= 1024:
-			sizeStr = GNUHumanKB(uint64(it.node.Size) / 1024)
+			sizeStr = humanCeil(uint64(it.node.Size), 1024)
 		default:
 			sizeStr = strconv.FormatInt(it.node.Size, 10)
 		}
@@ -534,70 +534,6 @@ func vfsErrText(err error) string {
 	default:
 		return err.Error()
 	}
-}
-
-// CmdStat handles GNU stat(1).
-func CmdStat(_ context.Context, p *shell.Proc) int {
-	format := ""
-	deref := false
-	var files []string
-	for i := 1; i < len(p.Args); i++ {
-		arg := p.Args[i]
-		if arg == "-L" || arg == "--dereference" {
-			deref = true
-			continue
-		}
-		if (arg == "-c" || arg == "--format") && i+1 < len(p.Args) {
-			i++
-			format = p.Args[i]
-			continue
-		}
-		if strings.HasPrefix(arg, "-c") && len(arg) > 2 {
-			format = arg[2:]
-			continue
-		}
-		if val, ok := strings.CutPrefix(arg, "--format="); ok {
-			format = val
-			continue
-		}
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		files = append(files, arg)
-	}
-	status := 0
-	for _, name := range files {
-		var node vfs.Node
-		var err error
-		if deref {
-			node, err = p.Sh.FS.Stat(p.Abs(name))
-		} else {
-			node, err = p.Sh.FS.Lstat(p.Abs(name))
-		}
-		if err != nil {
-			p.Errorf("stat: cannot statx '%s': %s", name, vfsErrText(err))
-			status = 1
-			continue
-		}
-		modeStr := formatPOSIXMode(node.Mode)
-		if format != "" {
-			r := strings.NewReplacer(
-				"%s", strconv.FormatInt(node.Size, 10),
-				"%a", fmt.Sprintf("%o", unixcmd.Permissions(node.Mode)),
-				"%A", modeStr,
-				"%U", node.Owner,
-				"%G", node.Group,
-				"%n", name,
-				"%Y", strconv.FormatInt(node.MTime.Unix(), 10),
-			)
-			p.Printf("%s\n", r.Replace(format))
-			continue
-		}
-		p.Printf("  File: %s\n  Size: %-15d Blocks: %-10d IO Block: 4096\n", name, node.Size, (node.Size+511)/512)
-		p.Printf("Access: (%04o/%s)  Uid: (%s)  Gid: (%s)\n", unixcmd.Permissions(node.Mode), modeStr, node.Owner, node.Group)
-		p.Printf("Modify: %s\n", node.MTime.Format("2006-01-02 15:04:05.000000000 +0000"))
-	}
-	return status
 }
 
 // CmdWhich handles Debian/Ubuntu debianutils which(1) (silent exit 1 when missing).

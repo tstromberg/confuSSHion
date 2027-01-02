@@ -198,7 +198,8 @@ func (s *session) interactiveLoop(ctx context.Context) string {
 			s.term.onStart(text)
 		}
 		var capBuf bytes.Buffer
-		mw := io.MultiWriter(s.term.rw, &capBuf)
+		// The capture comes first: it still has what a client that is gone misses.
+		mw := io.MultiWriter(&capBuf, s.term.rw)
 		flushed := false
 		s.flushCmd = func() {
 			if !flushed && s.term.onCmd != nil {

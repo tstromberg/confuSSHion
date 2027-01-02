@@ -124,7 +124,7 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 	reg(ash, "/bin/sh", "/bin/ash", "/usr/bin/sh")
 	reg(linuxcmd.CmdWhich, "/bin/which", "/usr/bin/which")
 	reg(linuxcmd.CmdBusyBoxLs, "/bin/ls", "/usr/bin/ls")
-	reg(linuxcmd.CmdStat, "/bin/stat", "/usr/bin/stat")
+	reg(linuxcmd.CmdBusyBoxStat, "/bin/stat", "/usr/bin/stat")
 	reg(linuxcmd.BusyBoxTar(cfg.Version, cfg.BuildDate), "/bin/tar", "/usr/bin/tar")
 	reg(posixcmd.CmdGNUDD, "/bin/dd", "/usr/bin/dd")
 	reg(posixcmd.CmdBusyBoxCat, "/bin/cat", "/usr/bin/cat")

@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/humanoid"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -35,6 +36,8 @@ type countingTelnetRW struct {
 	conn      *telnet.Conn
 	tracker   *humanoid.Tracker
 	maxEnd    time.Time
+	leave     context.CancelFunc // called once the client has left
+	busy      atomic.Int64       // until when a program sleeps, in Unix nanoseconds
 	rxPreview cappedBuffer
 	txPreview cappedBuffer
 	rxBytes   atomic.Int64
@@ -42,22 +45,32 @@ type countingTelnetRW struct {
 	mu        sync.Mutex
 }
 
-func newCountingTelnetRW(conn *telnet.Conn, maxEnd time.Time) *countingTelnetRW {
+func newCountingTelnetRW(conn *telnet.Conn, maxEnd time.Time, leave context.CancelFunc) *countingTelnetRW {
 	return &countingTelnetRW{
 		conn:      conn,
 		tracker:   humanoid.NewTracker(),
 		maxEnd:    maxEnd,
+		leave:     leave,
 		rxPreview: cappedBuffer{max: maxLogPreview},
 		txPreview: cappedBuffer{max: maxLogPreview},
 	}
 }
 
 func (c *countingTelnetRW) nextDeadline() time.Time {
-	d := time.Now().Add(telnetIdleTimeout)
-	if d.After(c.maxEnd) {
+	d := time.Now()
+	if busy := time.Unix(0, c.busy.Load()); busy.After(d) {
+		d = busy
+	}
+	if d = d.Add(telnetIdleTimeout); d.After(c.maxEnd) {
 		return c.maxEnd
 	}
 	return d
+}
+
+// hold keeps the connection from timing out while a program sleeps for d.
+func (c *countingTelnetRW) hold(d time.Duration) {
+	c.busy.Store(time.Now().Add(min(d, telnetMaxSessionTime)).UnixNano())
+	_ = c.conn.SetReadDeadline(c.nextDeadline()) //nolint:errcheck // best-effort idle timeout
 }
 
 func (c *countingTelnetRW) Read(p []byte) (int, error) {
@@ -69,6 +82,9 @@ func (c *countingTelnetRW) Read(p []byte) (int, error) {
 		c.mu.Lock()
 		_, _ = c.rxPreview.Write(p[:n]) //nolint:errcheck // cappedBuffer never errors
 		c.mu.Unlock()
+	}
+	if err != nil {
+		c.leave()
 	}
 	return n, err
 }
@@ -332,7 +348,12 @@ func (h *Holodeck) runTelnetSession(
 	now := time.Now().UTC()
 	maxEnd := now.Add(telnetMaxSessionTime)
 	_ = tconn.SetDeadline(time.Time{}) //nolint:errcheck // clear pre-auth grace; countingTelnetRW enforces idle/max
-	rw := newCountingTelnetRW(tconn, maxEnd)
+	// What a client typed before it left still runs, but sleeps no more.
+	conn, leave := context.WithCancel(ctx)
+	rw := newCountingTelnetRW(tconn, maxEnd, leave)
+	ctx, cancel := clock.Attached(context.WithValue(conn, clock.HoldKey{}, rw.hold))
+	defer cancel()
+	defer leave()
 
 	sid := connSID
 	if len(sid) > 12 {

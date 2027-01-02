@@ -32,6 +32,19 @@ Breaking: `--history` and `--prompt` are gone, Gemini is gone, and the default p
 
 ### Fixes
 
+- `grep`, `sed` and `expr` read basic regular expressions as such, so `\(…\)` groups and a literal `+` or `|` work; faulty patterns get the errors of GNU, BSD or BusyBox.
+- A shell without a terminal, as `ssh -T` starts, no longer prompts, echoes, or announces jobs; `$-`, `$0` and the line numbers of errors are those of bash, dash and FreeBSD sh.
+- `sleep` sleeps for exactly as long as it is told, over SSH, telnet, HTTP, PostgreSQL and Docker, until Ctrl-C or `timeout` ends it, and words its errors as each system does; it used to return at once. `Start-Sleep`, OpenVMS `WAIT` and `pg_sleep` do too. Once the client has left, what follows a sleep runs without delay, so payloads are still captured.
+- Windows `ping -n` and `timeout` take their time and print what the real ones do, statistics, countdown and errors included; `timeout` refuses to run without a terminal, and a key or Ctrl-C ends it. `cmd.exe` reads `<` and `^`, so `echo ^<?php … ^>>x.php` writes what it should.
+- Background jobs print and end when they would have: `wait`, `jobs`, `kill %1`, `ps` and the messages before a prompt agree with bash, dash, FreeBSD sh and BusyBox.
+- Docker containers stay up for as long as their command sleeps.
+- `df`, `lscpu` and `stat` take the options of the real programs and print what the version that each system ships would; `stat` used to ignore most of its directives.
+- Programs carry the sizes, modes and dates of the packages they come from, not the time of the last boot.
+- Windows 3.11 and the other DOS-based versions answer with the messages of DOS, not of NT.
+- OpenVMS knows `START`, `ENABLE` and `DISABLE`, and asks for a missing parameter (`_What:`).
+- `docker inspect` and the container itself agree on its MAC address, which is random since Docker 28, where endpoints also have a `GwPriority`.
+- openSUSE prints its messages at login in the right order.
+- What a command prints after the client has closed its session is recorded.
 - A panicking session or SFTP handler no longer drags the entire honeypot down with it.
 - A connection with a hundred megabytes of exec requests is no longer loaded whole for each of its sessions, which had pinned a sensor at its memory limit and stalled it.
 - Large SFTP uploads no longer copy the whole file again for every 32 KB block, and ones cut off by a lost connection are recorded as `partial`.

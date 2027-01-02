@@ -48,7 +48,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	// Shells & GNU coreutils overrides.
 	reg(shell.Bash, "/usr/bin/bash", "/usr/bin/sh")
 	reg(linuxcmd.CmdLs, "/usr/bin/ls")
-	reg(linuxcmd.CmdStat, "/usr/bin/stat")
+	reg(linuxcmd.Stat("9.8"), "/usr/bin/stat")
 	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar")
 	reg(posixcmd.CmdGNUChmod, "/usr/bin/chmod")
 	reg(posixcmd.CmdGNUDD, "/usr/bin/dd")
@@ -418,120 +418,20 @@ Bus 008 Device 001: ID 1d6b:0003 Linux Foundation 3.0 root hub
 	return 0
 }
 
-func cmdDf(_ context.Context, p *shell.Proc) int {
-	human, showType, posix := false, false, false
-	var targets []string
-	endOpts := false
-	for _, arg := range p.Args[1:] {
-		if !endOpts && arg == "--" {
-			endOpts = true
-			continue
-		}
-		if !endOpts && strings.HasPrefix(arg, "--") {
-			switch arg {
-			case "--human-readable":
-				human = true
-			case "--print-type":
-				showType = true
-			case "--portability":
-				posix = true
-			default:
-			}
-			continue
-		}
-		if !endOpts && len(arg) > 1 && arg[0] == '-' {
-			for ci := 1; ci < len(arg); ci++ {
-				switch arg[ci] {
-				case 'h':
-					human = true
-				case 'T':
-					showType = true
-				case 'k':
-					human = false
-				case 'P':
-					posix = true
-				default:
-				}
-			}
-			continue
-		}
-		targets = append(targets, arg)
-	}
-	type row struct {
-		fs, typ, kb, usedKB, availKB, hSize, hUsed, hAvail, pct, mnt string
-	}
-	rows := []row{
-		{"/dev/nvme2n1p2", "ext4", "3842485156", "2734647480", "912575328", "3.6T", "2.6T", "871G", "75%", "/"},
-		{"devtmpfs", "devtmpfs", "4096", "0", "4096", "4.0M", "0", "4.0M", "0%", "/dev"},
-		{"tmpfs", "tmpfs", "131603040", "69008", "131534032", "126G", "68M", "126G", "1%", "/dev/shm"},
-		{"tmpfs", "tmpfs", "52641216", "2476", "52638740", "51G", "2.5M", "51G", "1%", "/run"},
-		{"tmpfs", "tmpfs", "16777216", "20660", "16756556", "16G", "21M", "16G", "1%", "/tmp"},
-		{"/dev/nvme2n1p1", "vfat", "2093048", "534868", "1558180", "2.0G", "523M", "1.5G", "26%", "/efi"},
-		{"evo", "zfs", "862262784", "546561024", "315701760", "823G", "522G", "302G", "64%", "/data"},
-		{"evo/vllm", "zfs", "354325632", "38623872", "315701760", "338G", "37G", "302G", "11%", "/data/vllm"},
-		{"tank/pgdata", "zfs", "7486832640", "6354370560", "1132462080", "7.2T", "6.1T", "1.1T", "85%", "/var/lib/postgres/data"},
-	}
-
-	var selected []row
-	exitCode := 0
-	if len(targets) > 0 {
-		for _, tgt := range targets {
-			absPath := p.Abs(tgt)
-			if _, err := p.Sh.FS.Stat(absPath); err != nil {
-				p.Errorf("df: %s: No such file or directory", tgt)
-				exitCode = 1
-				continue
-			}
-			bestIdx := -1
-			bestLen := -1
-			for idx := range rows {
-				mp := rows[idx].mnt
-				if absPath == mp || mp == "/" || strings.HasPrefix(absPath, mp+"/") {
-					if len(mp) > bestLen {
-						bestIdx = idx
-						bestLen = len(mp)
-					}
-				}
-			}
-			if bestIdx >= 0 {
-				selected = append(selected, rows[bestIdx])
-			}
-		}
-		if len(selected) == 0 {
-			return exitCode
-		}
-	} else {
-		selected = rows
-	}
-
-	sizeHdr, useHdr := "1K-blocks", "Use%"
-	if posix {
-		sizeHdr, useHdr = "1024-blocks", "Capacity"
-	}
-	switch {
-	case human && showType:
-		p.Printf("Filesystem      Type      Size  Used Avail %s Mounted on\n", useHdr)
-		for _, r := range selected {
-			p.Printf("%-15s %-9s %4s %5s %5s %4s %s\n", r.fs, r.typ, r.hSize, r.hUsed, r.hAvail, r.pct, r.mnt)
-		}
-	case human:
-		p.Printf("Filesystem      Size  Used Avail %s Mounted on\n", useHdr)
-		for _, r := range selected {
-			p.Printf("%-15s %4s %5s %5s %4s %s\n", r.fs, r.hSize, r.hUsed, r.hAvail, r.pct, r.mnt)
-		}
-	case showType:
-		p.Printf("Filesystem     Type       %s       Used  Available %s Mounted on\n", sizeHdr, useHdr)
-		for _, r := range selected {
-			p.Printf("%-14s %-8s %11s %10s %10s %4s %s\n", r.fs, r.typ, r.kb, r.usedKB, r.availKB, r.pct, r.mnt)
-		}
-	default:
-		p.Printf("Filesystem       %s       Used  Available %s Mounted on\n", sizeHdr, useHdr)
-		for _, r := range selected {
-			p.Printf("%-15s %10s %10s %10s %4s %s\n", r.fs, r.kb, r.usedKB, r.availKB, r.pct, r.mnt)
-		}
-	}
-	return exitCode
+// dfMounts are the file systems df lists; /proc/mounts has the others too.
+var dfMounts = []linuxcmd.MountInfo{
+	{Device: "/dev/nvme2n1p2", FSType: "ext4", SizeKB: 3842485156, UsedKB: 2734647480, AvailKB: 912575328, Mountpoint: "/"},
+	{Device: "devtmpfs", FSType: "devtmpfs", SizeKB: 4096, UsedKB: 0, AvailKB: 4096, Mountpoint: "/dev"},
+	{Device: "tmpfs", FSType: "tmpfs", SizeKB: 131603040, UsedKB: 69008, AvailKB: 131534032, Mountpoint: "/dev/shm"},
+	{Device: "tmpfs", FSType: "tmpfs", SizeKB: 52641216, UsedKB: 2476, AvailKB: 52638740, Mountpoint: "/run"},
+	{Device: "tmpfs", FSType: "tmpfs", SizeKB: 16777216, UsedKB: 20660, AvailKB: 16756556, Mountpoint: "/tmp"},
+	{Device: "/dev/nvme2n1p1", FSType: "vfat", SizeKB: 2093048, UsedKB: 534868, AvailKB: 1558180, Mountpoint: "/efi"},
+	{Device: "evo", FSType: "zfs", SizeKB: 862262784, UsedKB: 546561024, AvailKB: 315701760, Mountpoint: "/data"},
+	{Device: "evo/vllm", FSType: "zfs", SizeKB: 354325632, UsedKB: 38623872, AvailKB: 315701760, Mountpoint: "/data/vllm"},
+	{Device: "tank/pgdata", FSType: "zfs", SizeKB: 7486832640, UsedKB: 6354370560, AvailKB: 1132462080, Mountpoint: "/var/lib/postgres/data"},
 }
+
+func cmdDf(_ context.Context, p *shell.Proc) int { return linuxcmd.RunDf(p, dfMounts) }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) > 1 && p.Sh.FS.User != "root" {
@@ -981,7 +881,7 @@ func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
 4: wlan0: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500 qdisc noqueue state DOWN group default qlen 1000
     link/ether 9c:29:76:3e:11:42 brd ff:ff:ff:ff:ff:ff
 5: docker0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default
-    link/ether 02:42:ac:11:00:01 brd ff:ff:ff:ff:ff:ff
+    link/ether b6:09:e8:4c:d3:1f brd ff:ff:ff:ff:ff:ff
     inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0
        valid_lft forever preferred_lft forever
 `, defaultMAC, e.Config.IPv4, broadcastAddr(e.Config.IPv4), defaultIPv6)

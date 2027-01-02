@@ -118,7 +118,7 @@ func TestSystemdFirewallKernelAndMisc(t *testing.T) {
 		"/usr/sbin/lsmod":              CmdLsmod,
 		"/usr/sbin/modprobe":           CmdModprobe,
 		"/usr/bin/ls":                  CmdLs,
-		"/usr/bin/stat":                CmdStat,
+		"/usr/bin/stat":                Stat("9.4"),
 		"/usr/bin/which":               CmdWhich,
 		"/usr/bin/systemd-detect-virt": CmdSystemdDetectVirt,
 		"/usr/bin/lsattr":              CmdLsattr,

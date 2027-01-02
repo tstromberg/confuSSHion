@@ -177,6 +177,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 
 	e.populateProcAndSys(nodes, now, mipselELF)
+	(&env.Installation{
+		Built:     time.Date(2025, 4, 13, 16, 38, 32, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -183),
+	}).Date(nodes, now)
 }
 
 func populateDev(nodes map[string]*vfs.Node, now time.Time) {

@@ -63,6 +63,7 @@ type containerRun struct {
 	done              chan struct{}
 	stdout, stderr    string
 	exitCode          int
+	sleeps            time.Duration // how long its command sleeps
 }
 
 func (c *container) finishRun(now time.Time, code int) {

@@ -2,6 +2,7 @@ package openbsdarm64
 
 import (
 	"debug/elf"
+	_ "embed"
 	"fmt"
 	"io"
 	"io/fs"
@@ -12,6 +13,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
+
+// packaged is what packages of OpenBSD 8.0 own; see env.Installation.
+//
+//go:embed packaged.txt
+var packaged string
 
 func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	now := e.BootTime.Add(5 * time.Minute)
@@ -195,6 +201,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		nodes["/bsd"] = bsd
 	}
 	env.ResolveNumericOwners(nodes)
+	(&env.Installation{
+		Packaged:  packaged,
+		Built:     time.Date(2026, 10, 7, 9, 26, 44, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -76),
+		Commands:  image,
+	}).Date(nodes, now, e.BootTime)
 }
 
 func ensureDir(nodes map[string]*vfs.Node, dir string, mode fs.FileMode, owner, group string, mtime time.Time) {

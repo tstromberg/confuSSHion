@@ -92,8 +92,12 @@ func TestOpenSUSECheckELFAndPrompt(t *testing.T) {
 	if got := e.Prompt("mweber", "/home/mweber"); got != "mweber@nbg-suse-01:~> " {
 		t.Errorf("Prompt(mweber) = %q", got)
 	}
-	banner := e.LoginBanner(time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC))
-	if !strings.Contains(banner, "Rechenzentrum Nuernberg RZ2") || !strings.Contains(banner, "Have a lot of fun...") {
+	banner := e.SessionBanner(&env.Login{
+		FS: &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}, From: "198.51.100.5",
+		Last: time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC),
+	})
+	if !strings.HasPrefix(banner, "Last login: Fri Nov 20 13:00:00 2026 from 198.51.100.5\nNur fuer autorisierte") ||
+		!strings.HasSuffix(banner, "\n\nHave a lot of fun...\n") {
 		t.Errorf("unexpected banner:\n%s", banner)
 	}
 }

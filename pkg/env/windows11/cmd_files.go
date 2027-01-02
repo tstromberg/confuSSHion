@@ -1,6 +1,7 @@
 package windows11
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/iis"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
 func (s *cmdSession) cmdWhoami(args []string, stdout io.Writer) int {
@@ -215,7 +217,7 @@ func (s *cmdSession) cmdCD(args []string, stdout, stderr io.Writer) int {
 	vfsTarget := winToVFS(s.fsys, s.cwd, target)
 	info, err := s.fsys.Stat(vfsTarget)
 	if err != nil || !info.Mode.IsDir() {
-		_, _ = io.WriteString(stderr, "The system cannot find the path specified.\r\n") //nolint:errcheck // best-effort
+		s.say(stderr, "The system cannot find the path specified.", "Invalid directory")
 		return 1
 	}
 	s.cwd = vfsTarget
@@ -269,7 +271,7 @@ func (s *cmdSession) cmdDir(args []string, stdout, stderr io.Writer) int {
 
 func (s *cmdSession) cmdType(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = io.WriteString(stderr, "The syntax of the command is incorrect.\r\n") //nolint:errcheck // best-effort
+		s.say(stderr, "The syntax of the command is incorrect.", "Required parameter missing")
 		return 1
 	}
 	code := 0
@@ -279,14 +281,14 @@ func (s *cmdSession) cmdType(args []string, stdout, stderr io.Writer) int {
 		}
 		targets := resolveWinGlob(s.fsys, s.cwd, arg)
 		if len(targets) == 0 {
-			_, _ = io.WriteString(stderr, "The system cannot find the file specified.\r\n") //nolint:errcheck // best-effort
+			s.say(stderr, "The system cannot find the file specified.", "File not found - "+strings.ToUpper(arg))
 			code = 1
 			continue
 		}
 		for _, vfsTarget := range targets {
 			data, err := s.fsys.ReadFile(vfsTarget)
 			if err != nil {
-				_, _ = io.WriteString(stderr, "The system cannot find the file specified.\r\n") //nolint:errcheck // best-effort
+				s.say(stderr, "The system cannot find the file specified.", "File not found - "+strings.ToUpper(arg))
 				code = 1
 				continue
 			}
@@ -298,12 +300,19 @@ func (s *cmdSession) cmdType(args []string, stdout, stderr io.Writer) int {
 
 func (s *cmdSession) cmdMkdir(args []string, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = io.WriteString(stderr, "The syntax of the command is incorrect.\r\n") //nolint:errcheck // best-effort
+		s.say(stderr, "The syntax of the command is incorrect.", "Required parameter missing")
 		return 1
 	}
 	for _, a := range args {
 		if err := mkdirAll(s.fsys, winToVFS(s.fsys, s.cwd, a)); err != nil {
-			_, _ = fmt.Fprintf(stderr, "%v\r\n", err) //nolint:errcheck // best-effort
+			switch {
+			case errors.Is(err, vfs.ErrExist):
+				s.say(stderr, fmt.Sprintf("A subdirectory or file %s already exists.", a), "Directory already exists")
+			case errors.Is(err, vfs.ErrPerm):
+				s.say(stderr, "Access is denied.", "Unable to create directory")
+			default:
+				s.say(stderr, "The system cannot find the path specified.", "Unable to create directory")
+			}
 			return 1
 		}
 	}
@@ -317,12 +326,12 @@ func (s *cmdSession) cmdDel(args []string, stderr io.Writer) int {
 		}
 		targets := resolveWinGlob(s.fsys, s.cwd, a)
 		if len(targets) == 0 {
-			_, _ = fmt.Fprintf(stderr, "Could Not Find %s\r\n", a) //nolint:errcheck // best-effort
+			s.say(stderr, "Could Not Find "+vfsToWin(winToVFS(s.fsys, s.cwd, a)), "File not found")
 			return 1
 		}
 		for _, p := range targets {
 			if err := s.fsys.Remove(p); err != nil {
-				_, _ = fmt.Fprintf(stderr, "Could Not Find %s\r\n", a) //nolint:errcheck // best-effort
+				s.say(stderr, "Could Not Find "+vfsToWin(winToVFS(s.fsys, s.cwd, a)), "File not found")
 				return 1
 			}
 		}
@@ -352,7 +361,15 @@ func (s *cmdSession) cmdRmdir(args []string, stderr io.Writer) int {
 			err = s.fsys.Remove(p)
 		}
 		if err != nil {
-			_, _ = io.WriteString(stderr, "The system cannot find the file specified.\r\n") //nolint:errcheck // best-effort
+			nt := "The system cannot find the file specified."
+			switch {
+			case errors.Is(err, vfs.ErrNotEmpty):
+				nt = "The directory is not empty."
+			case errors.Is(err, vfs.ErrPerm):
+				nt = "Access is denied."
+			default:
+			}
+			s.say(stderr, nt, "Invalid path, not directory,\r\nor directory not empty")
 			return 1
 		}
 	}

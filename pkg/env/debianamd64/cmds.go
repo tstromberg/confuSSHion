@@ -56,7 +56,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.Bash, "/usr/bin/bash", "/usr/bin/rbash")
 	reg(shell.AshSh, "/usr/bin/dash", "/usr/bin/sh")
 	reg(linuxcmd.CmdLs, "/usr/bin/ls")
-	reg(linuxcmd.CmdStat, "/usr/bin/stat")
+	reg(linuxcmd.Stat("9.12"), "/usr/bin/stat")
 	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar")
 	reg(posixcmd.CmdGNUChmod, "/usr/bin/chmod")
 	reg(posixcmd.CmdGNUDD, "/usr/bin/dd")
@@ -363,125 +363,27 @@ nvme0n1     259:0    0   3.6T  0 disk
 	return 0
 }
 
-func cmdDf(_ context.Context, p *shell.Proc) int {
-	human, showType, posix := false, false, false
-	var targets []string
-	endOpts := false
-	for _, arg := range p.Args[1:] {
-		if !endOpts && arg == "--" {
-			endOpts = true
-			continue
-		}
-		if !endOpts && strings.HasPrefix(arg, "--") {
-			switch arg {
-			case "--human-readable":
-				human = true
-			case "--print-type":
-				showType = true
-			case "--portability":
-				posix = true
-			default:
-			}
-			continue
-		}
-		if !endOpts && len(arg) > 1 && arg[0] == '-' {
-			for ci := 1; ci < len(arg); ci++ {
-				switch arg[ci] {
-				case 'h':
-					human = true
-				case 'T':
-					showType = true
-				case 'k':
-					human = false
-				case 'P':
-					posix = true
-				default:
-				}
-			}
-			continue
-		}
-		targets = append(targets, arg)
-	}
-	type row struct {
-		fs, typ, hSize, hUsed, hAvail, kSize, kUsed, kAvail, pct, mount string
-	}
-	rows := []row{
-		{"udev", "devtmpfs", "63G", "0", "63G", "65823572", "0", "65823572", "0%", "/dev"},
-		{"tmpfs", "tmpfs", "13G", "1.3M", "13G", "13177372", "1324", "13176048", "1%", "/run"},
-		{"/dev/nvme0n1p2", "ext4", "92G", "21G", "66G", "95535524", "21565276", "69071076", "24%", "/"},
-		{"tmpfs", "tmpfs", "63G", "0", "63G", "65886856", "0", "65886856", "0%", "/dev/shm"},
-		{"efivarfs", "efivarfs", "128K", "37K", "87K", "128", "37", "87", "30%", "/sys/firmware/efi/efivars"},
-		{"tmpfs", "tmpfs", "63G", "3.2G", "60G", "65886860", "3289748", "62597112", "5%", "/tmp"},
-		{"/dev/nvme0n1p3", "ext4", "37G", "21G", "14G", "38137396", "21582864", "14585024", "60%", "/var"},
-		{"/dev/nvme0n1p5", "ext4", "3.5T", "116G", "3.2T", "3708010120", "121266632", "3398312180", "4%", "/srv"},
-		{"/dev/nvme0n1p1", "vfat", "975M", "9.7M", "965M", "997456", "9864", "987592", "1%", "/boot/efi"},
-		{"backup/rsync", "zfs", "15T", "1.0M", "15T", "15082428416", "1024", "15082427392", "1%", "/backup/rsync"},
-		{"backup/rsync/sauron", "zfs", "15T", "2.0G", "15T", "15084463104", "2035712", "15082427392", "1%", "/backup/rsync/sauron"},
-		{"backup/rsync/galadriel", "zfs", "15T", "585G", "15T", "15695040512", "612613120", "15082427392", "4%", "/backup/rsync/galadriel"},
-		{"tmpfs", "tmpfs", "13G", "4.0K", "13G", "13177368", "4", "13177364", "1%", "/run/user/1000"},
-	}
-
-	var selected []row
-	exitCode := 0
-	if len(targets) > 0 {
-		for _, tgt := range targets {
-			absPath := p.Abs(tgt)
-			if _, err := p.Sh.FS.Stat(absPath); err != nil {
-				p.Errorf("df: %s: No such file or directory", tgt)
-				exitCode = 1
-				continue
-			}
-			bestIdx := -1
-			bestLen := -1
-			for idx := range rows {
-				mp := rows[idx].mount
-				if absPath == mp || mp == "/" || strings.HasPrefix(absPath, mp+"/") {
-					if len(mp) > bestLen {
-						bestIdx = idx
-						bestLen = len(mp)
-					}
-				}
-			}
-			if bestIdx >= 0 {
-				selected = append(selected, rows[bestIdx])
-			}
-		}
-		if len(selected) == 0 {
-			return exitCode
-		}
-	} else {
-		selected = rows
-	}
-
-	sizeHdr, useHdr := "1K-blocks", "Use%"
-	if posix {
-		sizeHdr, useHdr = "1024-blocks", "Capacity"
-	}
-	if showType {
-		if human {
-			p.Printf("%-23s %-10s %6s %6s %6s %4s %s\n", "Filesystem", "Type", "Size", "Used", "Avail", useHdr, "Mounted on")
-		} else {
-			p.Printf("%-23s %-10s %11s %10s %11s %4s %s\n", "Filesystem", "Type", sizeHdr, "Used", "Available", useHdr, "Mounted on")
-		}
-	} else if human {
-		p.Printf("%-23s %6s %6s %6s %4s %s\n", "Filesystem", "Size", "Used", "Avail", useHdr, "Mounted on")
-	} else {
-		p.Printf("%-23s %11s %10s %11s %4s %s\n", "Filesystem", sizeHdr, "Used", "Available", useHdr, "Mounted on")
-	}
-	for _, r := range selected {
-		switch {
-		case showType && human:
-			p.Printf("%-23s %-10s %6s %6s %6s %4s %s\n", r.fs, r.typ, r.hSize, r.hUsed, r.hAvail, r.pct, r.mount)
-		case showType:
-			p.Printf("%-23s %-10s %11s %10s %11s %4s %s\n", r.fs, r.typ, r.kSize, r.kUsed, r.kAvail, r.pct, r.mount)
-		case human:
-			p.Printf("%-23s %6s %6s %6s %4s %s\n", r.fs, r.hSize, r.hUsed, r.hAvail, r.pct, r.mount)
-		default:
-			p.Printf("%-23s %11s %10s %11s %4s %s\n", r.fs, r.kSize, r.kUsed, r.kAvail, r.pct, r.mount)
-		}
-	}
-	return exitCode
+// dfMounts are the file systems df lists; /proc/mounts has the others too.
+var dfMounts = []linuxcmd.MountInfo{
+	{Device: "udev", FSType: "devtmpfs", SizeKB: 65823572, UsedKB: 0, AvailKB: 65823572, Mountpoint: "/dev"},
+	{Device: "tmpfs", FSType: "tmpfs", SizeKB: 13177372, UsedKB: 1324, AvailKB: 13176048, Mountpoint: "/run"},
+	{Device: "/dev/nvme0n1p2", FSType: "ext4", SizeKB: 95535524, UsedKB: 21565276, AvailKB: 69071076, Mountpoint: "/"},
+	{Device: "tmpfs", FSType: "tmpfs", SizeKB: 65886856, UsedKB: 0, AvailKB: 65886856, Mountpoint: "/dev/shm"},
+	{Device: "efivarfs", FSType: "efivarfs", SizeKB: 128, UsedKB: 37, AvailKB: 87, Mountpoint: "/sys/firmware/efi/efivars"},
+	{Device: "tmpfs", FSType: "tmpfs", SizeKB: 65886860, UsedKB: 3289748, AvailKB: 62597112, Mountpoint: "/tmp"},
+	{Device: "/dev/nvme0n1p3", FSType: "ext4", SizeKB: 38137396, UsedKB: 21582864, AvailKB: 14585024, Mountpoint: "/var"},
+	{Device: "/dev/nvme0n1p5", FSType: "ext4", SizeKB: 3708010120, UsedKB: 121266632, AvailKB: 3398312180, Mountpoint: "/srv"},
+	{Device: "/dev/nvme0n1p1", FSType: "vfat", SizeKB: 997456, UsedKB: 9864, AvailKB: 987592, Mountpoint: "/boot/efi"},
+	{Device: "backup/rsync", FSType: "zfs", SizeKB: 15082428416, UsedKB: 1024, AvailKB: 15082427392, Mountpoint: "/backup/rsync"},
+	{Device: "backup/rsync/sauron", FSType: "zfs", SizeKB: 15084463104, UsedKB: 2035712, AvailKB: 15082427392, Mountpoint: "/backup/rsync/sauron"},
+	{
+		Device: "backup/rsync/galadriel", FSType: "zfs", SizeKB: 15695040512, UsedKB: 612613120, AvailKB: 15082427392,
+		Mountpoint: "/backup/rsync/galadriel",
+	},
+	{Device: "tmpfs", FSType: "tmpfs", SizeKB: 13177368, UsedKB: 4, AvailKB: 13177364, Mountpoint: "/run/user/1000"},
 }
+
+func cmdDf(_ context.Context, p *shell.Proc) int { return linuxcmd.RunDf(p, dfMounts) }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {
 	p.Printf(`sysfs on /sys type sysfs (rw,nosuid,nodev,noexec,relatime)
@@ -649,7 +551,7 @@ func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
     inet6 %s scope link 
        valid_lft forever preferred_lft forever
 4: docker0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default
-    link/ether 02:42:ac:11:00:01 brd ff:ff:ff:ff:ff:ff
+    link/ether 6a:3d:b1:0e:57:c4 brd ff:ff:ff:ff:ff:ff
     inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0
        valid_lft forever preferred_lft forever
 `, enp3s0MAC, defaultMAC, e.Config.IPv4, defaultIPv6)

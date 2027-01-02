@@ -20,7 +20,7 @@ var dosDisallowed = map[string]bool{
 	"certutil": true, "bitsadmin": true, "powershell": true, "pwsh": true,
 	"curl": true, "nvidia-smi": true, "java": true, "node": true,
 	"httpd": true, "php": true, "perl": true, "psql": true, "docker": true,
-	"tlist": true, "srvinfo": true, "at": true, "timeout": true,
+	"tlist": true, "srvinfo": true, "at": true, "timeout": true, "findstr": true,
 }
 
 // ntVintageDisallowed lists XP/modern commands that did not exist on
@@ -43,6 +43,10 @@ func (s *cmdSession) vintageUnavailable(lower, rawName string, stderr io.Writer)
 		wprint(stderr, fl.unrecognizedMsg(rawName))
 		return true
 	}
+	if !fl.isModern() && (lower == "timeout" || lower == "ssh" || lower == "scp" || lower == "sftp") {
+		wprint(stderr, fl.unrecognizedMsg(rawName))
+		return true
+	}
 	if fl.isVintageNT() && ntVintageDisallowed[lower] {
 		wprint(stderr, fl.unrecognizedMsg(rawName))
 		return true
@@ -51,7 +55,7 @@ func (s *cmdSession) vintageUnavailable(lower, rawName string, stderr io.Writer)
 		wprint(stderr, fl.unrecognizedMsg(rawName))
 		return true
 	}
-	if fl.FSKind == "dos311" && lower == "winipcfg" {
+	if fl.FSKind == "dos311" && (lower == "winipcfg" || lower == "start") {
 		wprint(stderr, fl.unrecognizedMsg(rawName))
 		return true
 	}

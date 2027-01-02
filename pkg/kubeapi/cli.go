@@ -23,6 +23,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -664,13 +665,14 @@ func (c *cli) request(ctx context.Context, method, target string, body []byte) (
 // attach returns r as a request whose containers run in c's session.
 func (c *cli) attach(r *http.Request) *http.Request {
 	ctx := r.Context()
-	r = webapp.WithContainerRunner(r, func(_, _, cmd string, cfg *env.ContainerConfig) webapp.Result {
+	r = webapp.WithContainerRunner(r, func(ctx context.Context, _, _, cmd string, cfg *env.ContainerConfig) webapp.Result {
 		return c.runContainer(ctx, cmd, cfg)
 	})
 	r = webapp.WithArtifactRecorder(r, func(f webapp.Artifact) {
 		c.p.Sh.FS.CaptureSample(path.Base(f.Name), "", f.Data)
 	})
-	r = webapp.WithLater(r, func(f func(*http.Request)) { c.later = append(c.later, func() { f(r) }) })
+	later, _ := clock.Detached(r.Context())
+	r = webapp.WithLater(r, func(f func(*http.Request)) { c.later = append(c.later, func() { f(r.WithContext(later)) }) })
 	return webapp.WithTerminal(r, func(_ *http.Request, t *webapp.Terminal) int { return c.terminal(ctx, t) })
 }
 
@@ -1225,7 +1227,7 @@ func (c *cli) runContainer(ctx context.Context, cmd string, cfg *env.ContainerCo
 		in = bytes.NewReader(cfg.Stdin)
 	}
 	sh.Stdin, sh.Stdout, sh.Stderr = in, &out, &errs
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	ctx, cancel := clock.WithBudget(ctx, time.Minute)
 	defer cancel()
 	status := sh.RunCommand(ctx, cmd)
 	return webapp.Result{Stdout: out.String(), Stderr: errs.String(), ExitCode: status}

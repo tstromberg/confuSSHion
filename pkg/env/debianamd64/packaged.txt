@@ -1,0 +1,1569 @@
+120777 7 1780219200 /bin usr/bin
+100644 373 1796137588 /etc/apparmor.d/1password
+100644 371 1796137588 /etc/apparmor.d/Discord
+100644 405 1796137588 /etc/apparmor.d/MongoDB_Compass
+100644 440 1796137588 /etc/apparmor.d/QtWebEngineProcess
+100644 2057 1796137588 /etc/apparmor.d/abstractions/X
+100644 1115 1796137588 /etc/apparmor.d/abstractions/apache2-common
+100644 408 1796137588 /etc/apparmor.d/abstractions/aspell
+100644 2106 1796137588 /etc/apparmor.d/abstractions/audio
+100644 2194 1796137588 /etc/apparmor.d/abstractions/authentication
+100644 7198 1796137588 /etc/apparmor.d/abstractions/base
+100644 1614 1796137588 /etc/apparmor.d/abstractions/bash
+100644 899 1796137588 /etc/apparmor.d/abstractions/consoles
+100644 988 1796137588 /etc/apparmor.d/abstractions/crypto
+100644 816 1796137588 /etc/apparmor.d/abstractions/cups-client
+100644 690 1796137588 /etc/apparmor.d/abstractions/dbus
+100644 741 1796137588 /etc/apparmor.d/abstractions/dbus-accessibility
+100644 1399 1796137588 /etc/apparmor.d/abstractions/dbus-network-manager-strict
+100644 743 1796137588 /etc/apparmor.d/abstractions/dbus-session
+100644 1257 1796137588 /etc/apparmor.d/abstractions/dbus-session-strict
+100644 777 1796137588 /etc/apparmor.d/abstractions/dbus-strict
+100644 438 1796137588 /etc/apparmor.d/abstractions/dconf
+100644 538 1796137588 /etc/apparmor.d/abstractions/dri-common
+100644 398 1796137588 /etc/apparmor.d/abstractions/dri-enumerate
+100644 2216 1796137588 /etc/apparmor.d/abstractions/enchant
+100644 2408 1796137588 /etc/apparmor.d/abstractions/fonts
+100644 1423 1796137588 /etc/apparmor.d/abstractions/freedesktop.org
+100644 3188 1796137588 /etc/apparmor.d/abstractions/gnome
+100644 455 1796137588 /etc/apparmor.d/abstractions/gnupg
+100644 507 1796137588 /etc/apparmor.d/abstractions/hosts_access
+100644 746 1796137588 /etc/apparmor.d/abstractions/ibus
+100644 3329 1796137588 /etc/apparmor.d/abstractions/kde
+100644 1628 1796137588 /etc/apparmor.d/abstractions/kerberosclient
+100644 856 1796137588 /etc/apparmor.d/abstractions/ldapclient
+100644 591 1796137588 /etc/apparmor.d/abstractions/likewise
+100644 554 1796137588 /etc/apparmor.d/abstractions/mdns
+100644 2101 1796137588 /etc/apparmor.d/abstractions/mesa
+100644 690 1796137588 /etc/apparmor.d/abstractions/mir
+100644 569 1796137588 /etc/apparmor.d/abstractions/mozc
+100644 739 1796137588 /etc/apparmor.d/abstractions/mysql
+100644 3059 1796137588 /etc/apparmor.d/abstractions/nameservice
+100644 625 1796137588 /etc/apparmor.d/abstractions/nis
+100644 1109 1796137588 /etc/apparmor.d/abstractions/nvidia
+100644 366 1796137588 /etc/apparmor.d/abstractions/opencl
+100644 642 1796137588 /etc/apparmor.d/abstractions/openssl
+100644 193 1796137588 /etc/apparmor.d/abstractions/orbit2
+100644 999 1796137588 /etc/apparmor.d/abstractions/p11-kit
+100644 974 1796137588 /etc/apparmor.d/abstractions/perl
+100644 1180 1796137588 /etc/apparmor.d/abstractions/php
+100644 1383 1796137588 /etc/apparmor.d/abstractions/postfix-common
+100644 1656 1796137588 /etc/apparmor.d/abstractions/private-files
+100644 1208 1796137588 /etc/apparmor.d/abstractions/private-files-strict
+100644 2560 1796137588 /etc/apparmor.d/abstractions/python
+100644 859 1796137588 /etc/apparmor.d/abstractions/qt5
+100644 1008 1796137588 /etc/apparmor.d/abstractions/ruby
+100644 1295 1796137588 /etc/apparmor.d/abstractions/samba
+100644 1522 1796137588 /etc/apparmor.d/abstractions/ssl_certs
+100644 934 1796137588 /etc/apparmor.d/abstractions/ssl_keys
+100644 1617 1796137588 /etc/apparmor.d/abstractions/ubuntu-browsers
+100644 727 1796137588 /etc/apparmor.d/abstractions/ubuntu-console-browsers
+100644 714 1796137588 /etc/apparmor.d/abstractions/ubuntu-console-email
+100644 1083 1796137588 /etc/apparmor.d/abstractions/ubuntu-email
+100644 296 1796137588 /etc/apparmor.d/abstractions/ubuntu-gnome-terminal
+100644 4035 1796137588 /etc/apparmor.d/abstractions/ubuntu-helpers
+100644 449 1796137588 /etc/apparmor.d/abstractions/ubuntu-konsole
+100644 2348 1796137588 /etc/apparmor.d/abstractions/ubuntu-media-players
+100644 2554 1796137588 /etc/apparmor.d/abstractions/ubuntu-unity7-base
+100644 987 1796137588 /etc/apparmor.d/abstractions/user-download
+100644 944 1796137588 /etc/apparmor.d/abstractions/user-mail
+100644 1000 1796137588 /etc/apparmor.d/abstractions/user-manpages
+100644 760 1796137588 /etc/apparmor.d/abstractions/user-tmp
+100644 972 1796137588 /etc/apparmor.d/abstractions/user-write
+100644 592 1796137588 /etc/apparmor.d/abstractions/video
+100644 620 1796137588 /etc/apparmor.d/abstractions/vulkan
+100644 709 1796137588 /etc/apparmor.d/abstractions/wayland
+100644 811 1796137588 /etc/apparmor.d/abstractions/web-data
+100644 882 1796137588 /etc/apparmor.d/abstractions/winbind
+100644 952 1796137588 /etc/apparmor.d/abstractions/wutmp
+100644 984 1796137588 /etc/apparmor.d/abstractions/xad
+100644 393 1796137588 /etc/apparmor.d/balena-etcher
+100644 394 1796137588 /etc/apparmor.d/brave
+100644 361 1796137588 /etc/apparmor.d/buildah
+100644 349 1796137588 /etc/apparmor.d/cam
+100644 370 1796137588 /etc/apparmor.d/ch-checkns
+100644 358 1796137588 /etc/apparmor.d/ch-run
+100644 368 1796137588 /etc/apparmor.d/chrome
+100644 427 1796137588 /etc/apparmor.d/chromium
+100644 368 1796137588 /etc/apparmor.d/code
+100644 352 1796137588 /etc/apparmor.d/crun
+100644 361 1796137588 /etc/apparmor.d/devhelp
+100644 387 1796137588 /etc/apparmor.d/element-desktop
+100644 375 1796137588 /etc/apparmor.d/epiphany
+100644 367 1796137588 /etc/apparmor.d/evolution
+100644 430 1796137588 /etc/apparmor.d/firefox
+100644 361 1796137588 /etc/apparmor.d/flatpak
+100644 361 1796137588 /etc/apparmor.d/foliate
+100644 355 1796137588 /etc/apparmor.d/geary
+100644 397 1796137588 /etc/apparmor.d/github-desktop
+100644 372 1796137588 /etc/apparmor.d/goldendict
+100644 689 1796137588 /etc/apparmor.d/ipa_verify
+100644 372 1796137588 /etc/apparmor.d/kchmviewer
+100644 365 1796137588 /etc/apparmor.d/keybase
+100644 379 1796137588 /etc/apparmor.d/lc-compliance
+100644 373 1796137588 /etc/apparmor.d/libcamerify
+100644 402 1796137588 /etc/apparmor.d/linux-sandbox
+100644 355 1796137588 /etc/apparmor.d/loupe
+100644 1438 1796137588 /etc/apparmor.d/lsb_release
+100644 370 1796137588 /etc/apparmor.d/lxc-attach
+100644 370 1796137588 /etc/apparmor.d/lxc-create
+100644 373 1796137588 /etc/apparmor.d/lxc-destroy
+100644 373 1796137588 /etc/apparmor.d/lxc-execute
+100644 364 1796137588 /etc/apparmor.d/lxc-stop
+100644 373 1796137588 /etc/apparmor.d/lxc-unshare
+100644 382 1796137588 /etc/apparmor.d/lxc-usernsexec
+100644 370 1796137588 /etc/apparmor.d/mmdebstrap
+100644 371 1796137588 /etc/apparmor.d/msedge
+100644 421 1796137588 /etc/apparmor.d/notepadqq
+100644 1260 1796137588 /etc/apparmor.d/nvidia_modprobe
+100644 369 1796137588 /etc/apparmor.d/obsidian
+100644 352 1796137588 /etc/apparmor.d/opam
+100644 374 1796137588 /etc/apparmor.d/opera
+100644 366 1796137588 /etc/apparmor.d/pageedit
+100644 384 1796137588 /etc/apparmor.d/privacybrowser
+100644 352 1796137588 /etc/apparmor.d/qcam
+100644 367 1796137588 /etc/apparmor.d/qmapshack
+100644 373 1796137588 /etc/apparmor.d/qutebrowser
+100644 373 1796137588 /etc/apparmor.d/rootlesskit
+100644 349 1796137588 /etc/apparmor.d/rpm
+100644 366 1796137588 /etc/apparmor.d/rssguard
+100644 359 1796137588 /etc/apparmor.d/runc
+100644 500 1796137588 /etc/apparmor.d/sbuild
+100644 515 1796137588 /etc/apparmor.d/sbuild-abort
+100644 524 1796137588 /etc/apparmor.d/sbuild-adduser
+100644 514 1796137588 /etc/apparmor.d/sbuild-apt
+100644 538 1796137588 /etc/apparmor.d/sbuild-checkpackages
+100644 520 1796137588 /etc/apparmor.d/sbuild-clean
+100644 541 1796137588 /etc/apparmor.d/sbuild-createchroot
+100644 545 1796137588 /etc/apparmor.d/sbuild-destroychroot
+100644 517 1796137588 /etc/apparmor.d/sbuild-hold
+100644 520 1796137588 /etc/apparmor.d/sbuild-shell
+100644 523 1796137588 /etc/apparmor.d/sbuild-unhold
+100644 523 1796137588 /etc/apparmor.d/sbuild-update
+100644 526 1796137588 /etc/apparmor.d/sbuild-upgrade
+100644 376 1796137588 /etc/apparmor.d/scide
+100644 387 1796137588 /etc/apparmor.d/signal-desktop
+100644 363 1796137588 /etc/apparmor.d/slack
+100644 538 1796137588 /etc/apparmor.d/slirp4netns
+100644 384 1796137588 /etc/apparmor.d/steam
+100644 369 1796137588 /etc/apparmor.d/stress-ng
+100644 375 1796137588 /etc/apparmor.d/surfshark
+100644 398 1796137588 /etc/apparmor.d/systemd-coredump
+100644 363 1796137588 /etc/apparmor.d/trinity
+100644 351 1796137588 /etc/apparmor.d/tup
+100644 421 1796137588 /etc/apparmor.d/tuxedo-control-center
+100644 1527 1796137588 /etc/apparmor.d/unix-chkpwd
+100644 719 1796137588 /etc/apparmor.d/unprivileged_userns
+100644 381 1796137588 /etc/apparmor.d/userbindmount
+100644 386 1796137588 /etc/apparmor.d/uwsgi-core
+100644 371 1796137588 /etc/apparmor.d/vdens
+100644 387 1796137588 /etc/apparmor.d/virtiofsd
+100644 393 1796137588 /etc/apparmor.d/vivaldi-bin
+100644 371 1796137588 /etc/apparmor.d/vpnns
+100644 352 1796137588 /etc/apparmor.d/wike
+100644 365 1796137588 /etc/apparmor.d/wpcom
+100644 2553 1788510843 /etc/bash.bashrc
+100644 188 1772813795 /etc/cron.d/e2scrub_all
+100644 10 1780219200 /etc/debian_version
+100644 954 1795376565 /etc/default/cron
+100644 526 1776958107 /etc/default/grub
+100644 1032 1635736703 /etc/default/networking
+100644 1756 1798217306 /etc/default/nss
+100644 2062 1798526352 /etc/default/rsync
+100644 363 1570667567 /etc/default/smartmontools
+100644 133 1798554449 /etc/default/ssh
+100644 1117 1790147086 /etc/default/useradd
+100755 3791 1796137588 /etc/init.d/apparmor
+100755 3100 1795376565 /etc/init.d/cron
+100755 3152 1797018679 /etc/init.d/dbus
+100755 959 1798005311 /etc/init.d/procps
+100755 4417 1798526352 /etc/init.d/rsync
+100755 3088 1570667695 /etc/init.d/smartmontools
+100755 4079 1798554449 /etc/init.d/ssh
+100755 1163 1798107329 /etc/init.d/sudo
+100644 34 1780219200 /etc/issue
+100644 120 1789679854 /etc/logrotate.d/alternatives
+100644 173 1796392773 /etc/logrotate.d/apt
+100644 130 1592856711 /etc/logrotate.d/btmp
+100644 112 1789679854 /etc/logrotate.d/dpkg
+100644 248 1797028048 /etc/logrotate.d/rsyslog
+100644 145 1627320835 /etc/logrotate.d/wtmp
+120777 21 1780219200 /etc/os-release ../usr/lib/os-release
+100644 384 1790147086 /etc/pam.d/chfn
+100644 92 1790147086 /etc/pam.d/chpasswd
+100644 581 1790147086 /etc/pam.d/chsh
+100644 606 1795376565 /etc/pam.d/cron
+100644 186 1658884007 /etc/pam.d/doas
+100644 3953 1790380144 /etc/pam.d/login
+100644 92 1790147086 /etc/pam.d/newusers
+100644 92 1790147086 /etc/pam.d/passwd
+100644 143 1790380144 /etc/pam.d/runuser
+100644 183 1790380144 /etc/pam.d/runuser-l
+100644 2501 1798554449 /etc/pam.d/sshd
+100644 2257 1790380144 /etc/pam.d/su
+100644 2303 1790380144 /etc/pam.d/su-l
+100644 910 1798107329 /etc/pam.d/sudo
+100644 6617 1798107329 /etc/sudoers
+100755 23 1780219200 /etc/update-motd.d/10-uname
+120777 7 1780219200 /lib usr/lib
+120777 9 1780219200 /lib64 usr/lib64
+120777 8 1780219200 /sbin usr/sbin
+100755 38 1798785529 /usr/bin/7z
+100755 59928 1793401291 /usr/bin/[
+120777 6 1794868353 /usr/bin/apropos whatis
+100755 35288 1796392775 /usr/bin/apt
+100755 113112 1796392775 /usr/bin/apt-cache
+100755 31112 1796392775 /usr/bin/apt-config
+100755 59864 1796392775 /usr/bin/apt-get
+100755 84440 1796392775 /usr/bin/apt-mark
+100755 43408 1796392775 /usr/bin/apt-sortpkgs
+120777 19 1797055137 /usr/bin/ar x86_64-linux-gnu-ar
+100755 47640 1793401291 /usr/bin/arch
+120777 19 1797055137 /usr/bin/as x86_64-linux-gnu-as
+100755 68120 1793401291 /usr/bin/b2sum
+100755 51736 1793401291 /usr/bin/base32
+100755 51736 1793401291 /usr/bin/base64
+100755 47640 1793401291 /usr/bin/basename
+100755 64024 1793401291 /usr/bin/basenc
+100755 1421688 1788510843 /usr/bin/bash
+100755 97048 1710353209 /usr/bin/bc
+100755 224576 1797522822 /usr/bin/bootctl
+100755 182752 1792920642 /usr/bin/bridge
+100755 95336 1797522822 /usr/bin/busctl
+120777 5 1795739814 /usr/bin/bzcat bzip2
+100755 3775 1795739814 /usr/bin/bzgrep
+100755 39224 1795739814 /usr/bin/bzip2
+120777 4 1676884743 /usr/bin/cal ncal
+100755 51800 1793401291 /usr/bin/cat
+102755 109320 1797341490 /usr/bin/chage
+100755 14656 1772813795 /usr/bin/chattr
+100755 88600 1793401291 /usr/bin/chcon
+104755 74808 1797341490 /usr/bin/chfn
+100755 76312 1793401291 /usr/bin/chmod
+100755 84504 1793401291 /usr/bin/chown
+100755 84208 1790380144 /usr/bin/chrt
+104755 56888 1797341490 /usr/bin/chsh
+100755 154136 1793401291 /usr/bin/cksum
+120777 8 1795634469 /usr/bin/clang clang-23
+120777 10 1795634469 /usr/bin/clang++ clang++-23
+100755 14584 1783004427 /usr/bin/clear
+100755 17235120 1797873771 /usr/bin/cmake
+100755 52216 1760874300 /usr/bin/cmp
+100755 39152 1790380144 /usr/bin/col
+100755 14568 1790380144 /usr/bin/colcrt
+100755 35056 1790380144 /usr/bin/colrm
+100755 84208 1790380144 /usr/bin/column
+100755 51736 1793401291 /usr/bin/comm
+100755 70208 1797522822 /usr/bin/coredumpctl
+100755 162328 1793401291 /usr/bin/cp
+120777 6 1797336214 /usr/bin/cpp cpp-16
+100755 52008 1798837711 /usr/bin/crontab
+100755 64024 1793401291 /usr/bin/csplit
+120777 6 1792920642 /usr/bin/ctstat lnstat
+100755 350592 1796799101 /usr/bin/curl
+100755 72208 1793401291 /usr/bin/cut
+100755 133832 1794753116 /usr/bin/dash
+100755 117272 1793401291 /usr/bin/date
+100755 260696 1797018679 /usr/bin/dbus-daemon
+100755 55472 1710353209 /usr/bin/dc
+100755 174616 1792920642 /usr/bin/dcb
+100755 80448 1793401291 /usr/bin/dd
+100755 256920 1792920642 /usr/bin/devlink
+100755 109656 1793401291 /usr/bin/df
+100755 151064 1760874300 /usr/bin/diff
+100755 60440 1760874300 /usr/bin/diff3
+100755 150416 1797412630 /usr/bin/dig
+100755 179184 1793401291 /usr/bin/dir
+100755 59928 1793401291 /usr/bin/dircolors
+100755 47640 1793401291 /usr/bin/dirname
+100755 98912 1790380144 /usr/bin/dmesg
+104755 43184 1658884007 /usr/bin/doas
+100755 79640312 1789470177 /usr/bin/dockerd
+100755 338992 1794551849 /usr/bin/dpkg
+100755 191008 1794551849 /usr/bin/dpkg-deb
+100755 170776 1794551849 /usr/bin/dpkg-divert
+100755 21002 1794551849 /usr/bin/dpkg-maintscript-helper
+100755 178960 1794551849 /usr/bin/dpkg-query
+100755 150000 1794551849 /usr/bin/dpkg-split
+100755 92680 1794551849 /usr/bin/dpkg-statoverride
+100755 100864 1794551849 /usr/bin/dpkg-trigger
+100755 125456 1793401291 /usr/bin/du
+100755 47640 1793401291 /usr/bin/echo
+100755 63976 1777275000 /usr/bin/ed
+100755 41 1758986369 /usr/bin/egrep
+100755 68536 1793401291 /usr/bin/env
+100755 51520 1789330200 /usr/bin/envsubst
+100755 228792 1795354740 /usr/bin/eqn
+100755 1040840 1792761904 /usr/bin/ethtool
+100755 22936 1784284066 /usr/bin/expiry
+100755 55792 1793401291 /usr/bin/expr
+100755 76312 1793401291 /usr/bin/factor
+100755 47640 1793401291 /usr/bin/false
+100755 41 1758986369 /usr/bin/fgrep
+100755 27200 1780761219 /usr/bin/file
+100755 318704 1791125083 /usr/bin/find
+100755 106240 1790380144 /usr/bin/findmnt
+100755 43328 1790380144 /usr/bin/flock
+100755 55832 1793401291 /usr/bin/fmt
+100755 51728 1793401291 /usr/bin/fold
+100755 31104 1798005311 /usr/bin/free
+100755 40784 1739524445 /usr/bin/fuser
+120777 6 1797336214 /usr/bin/g++ g++-16
+100755 860640 1746449568 /usr/bin/gawk
+120777 6 1797336214 /usr/bin/gcc gcc-16
+120777 7 1797336214 /usr/bin/gcov gcov-16
+100755 12518280 1790787569 /usr/bin/gdb
+100755 39648 1798217306 /usr/bin/getent
+100755 39152 1790380144 /usr/bin/getopt
+100755 43328 1789330200 /usr/bin/gettext
+100755 4405584 1785681543 /usr/bin/git
+120777 3 1785681543 /usr/bin/git-receive-pack git
+100755 2419904 1785681543 /usr/bin/git-shell
+120777 3 1785681543 /usr/bin/git-upload-pack git
+120777 21 1788123490 /usr/bin/go ../lib/go-1.27/bin/go
+120777 24 1788123490 /usr/bin/gofmt ../lib/go-1.27/bin/gofmt
+104755 92360 1797341490 /usr/bin/gpasswd
+100755 1283432 1798091875 /usr/bin/gpg
+100755 484928 1798091875 /usr/bin/gpg-agent
+100755 179824 1798091875 /usr/bin/gpgconf
+100755 557496 1798091875 /usr/bin/gpgv
+100755 211344 1758986369 /usr/bin/grep
+100755 124368 1795354740 /usr/bin/groff
+100755 47640 1793401291 /usr/bin/groups
+100755 2266 1786929293 /usr/bin/gunzip
+100755 105600 1786929293 /usr/bin/gzip
+120777 7 1790380144 /usr/bin/hd hexdump
+100755 55832 1793401291 /usr/bin/head
+100755 67832 1790380144 /usr/bin/hexdump
+100755 204328 1797522822 /usr/bin/homectl
+100755 117648 1797412630 /usr/bin/host
+100755 47640 1793401291 /usr/bin/hostid
+100755 26776 1728627154 /usr/bin/hostname
+100755 45144 1797522822 /usr/bin/hostnamectl
+100755 523488 1786896720 /usr/bin/htop
+100755 72200 1798217306 /usr/bin/iconv
+100755 55832 1793401291 /usr/bin/id
+100755 67904 1783004427 /usr/bin/infocmp
+100755 162336 1793401291 /usr/bin/install
+100755 35056 1790380144 /usr/bin/ionice
+100755 766976 1792920642 /usr/bin/ip
+100755 39216 1790380144 /usr/bin/ipcmk
+100755 88304 1790380144 /usr/bin/ipcrm
+100755 92400 1790380144 /usr/bin/ipcs
+100755 64048 1793401291 /usr/bin/join
+100755 122376 1797522822 /usr/bin/journalctl
+100755 30872 1798559589 /usr/bin/jq
+100755 27008 1798005311 /usr/bin/kill
+100755 32720 1739524445 /usr/bin/killall
+120777 6 1797369766 /usr/bin/last wtmpdb
+120777 19 1797055137 /usr/bin/ld x86_64-linux-gnu-ld
+120777 23 1797055137 /usr/bin/ld.bfd x86_64-linux-gnu-ld.bfd
+100755 5355 1798217306 /usr/bin/ldd
+100755 257568 1791646134 /usr/bin/less
+100755 47640 1793401291 /usr/bin/link
+120777 6 1795634469 /usr/bin/lld lld-23
+100755 80416 1793401291 /usr/bin/ln
+100755 117504 1792920642 /usr/bin/lnstat
+100755 50824 1798217306 /usr/bin/locale
+100755 32560 1797522822 /usr/bin/localectl
+100755 318592 1798217306 /usr/bin/localedef
+100755 64336 1790380144 /usr/bin/logger
+100755 71296 1797522822 /usr/bin/loginctl
+100755 47640 1793401291 /usr/bin/logname
+100755 18664 1790380144 /usr/bin/look
+100755 179152 1793401291 /usr/bin/ls
+100755 14656 1772813795 /usr/bin/lsattr
+100755 260336 1790380144 /usr/bin/lsblk
+100755 186608 1790380144 /usr/bin/lscpu
+100755 121072 1790380144 /usr/bin/lsipc
+100755 96928 1790380144 /usr/bin/lslocks
+100755 104688 1790380144 /usr/bin/lsns
+100755 221048 1796500454 /usr/bin/lsof
+100755 131120 1778559227 /usr/bin/lspci
+100755 244056 1763245090 /usr/bin/lsusb
+100755 319448 1743010037 /usr/bin/ltrace
+100755 128048 1794977318 /usr/bin/lz4
+100755 109408 1797522822 /usr/bin/machinectl
+100755 274352 1762724333 /usr/bin/make
+100755 132400 1794868353 /usr/bin/man
+100755 155232 1794868353 /usr/bin/mandb
+100755 178936 1798563624 /usr/bin/mawk
+100755 39216 1790380144 /usr/bin/mcookie
+100755 51736 1793401291 /usr/bin/md5sum
+100755 92696 1793401291 /usr/bin/mkdir
+100755 84504 1793401291 /usr/bin/mkfifo
+100755 84504 1793401291 /usr/bin/mknod
+100755 51736 1793401291 /usr/bin/mktemp
+100755 63728 1790380144 /usr/bin/more
+104755 80112 1790380144 /usr/bin/mount
+100755 92672 1789330200 /usr/bin/msgfmt
+100755 47448 1789330200 /usr/bin/msgmerge
+100755 131264 1785797018 /usr/bin/mtr
+100755 158232 1793401291 /usr/bin/mv
+100755 39152 1790380144 /usr/bin/namei
+100755 381880 1792680937 /usr/bin/nano
+100755 37728 1676884743 /usr/bin/ncal
+100755 96480 1741523171 /usr/bin/ncdu
+100755 1967264 1797522822 /usr/bin/networkctl
+104755 18664 1790380144 /usr/bin/newgrp
+100755 43328 1789330200 /usr/bin/ngettext
+100755 47640 1793401291 /usr/bin/nice
+100755 55928 1793401291 /usr/bin/nl
+120777 19 1797055137 /usr/bin/nm x86_64-linux-gnu-nm
+100755 51736 1793401291 /usr/bin/nohup
+100755 51736 1793401291 /usr/bin/nproc
+100755 7078 1795354740 /usr/bin/nroff
+100755 100864 1790380144 /usr/bin/nsenter
+100755 117648 1797412630 /usr/bin/nslookup
+100755 117120 1792920642 /usr/bin/nstat
+100755 80432 1793401291 /usr/bin/numfmt
+100755 1616672 1762591561 /usr/bin/nvme
+120777 24 1797055137 /usr/bin/objcopy x86_64-linux-gnu-objcopy
+120777 24 1797055137 /usr/bin/objdump x86_64-linux-gnu-objdump
+100755 88632 1793401291 /usr/bin/od
+100755 15280 1797522822 /usr/bin/oomctl
+100755 1160728 1798463883 /usr/bin/openssl
+104755 125704 1797341490 /usr/bin/passwd
+100755 51728 1793401291 /usr/bin/paste
+100755 171608 1792774707 /usr/bin/patch
+100755 51736 1793401291 /usr/bin/pathchk
+100755 14848 1739524445 /usr/bin/peekfd
+100755 4310656 1798454431 /usr/bin/perl
+100755 47616 1798005311 /usr/bin/pgrep
+100755 233752 1795354740 /usr/bin/pic
+100755 156136 1753361899 /usr/bin/ping
+100755 64024 1793401291 /usr/bin/pinky
+120777 7 1770969434 /usr/bin/pkg-config pkgconf
+120777 5 1798005311 /usr/bin/pkill pgrep
+100755 22976 1798217306 /usr/bin/pldd
+100755 35232 1798005311 /usr/bin/pmap
+100755 19809 1798454431 /usr/bin/pod2man
+100755 13106 1798454431 /usr/bin/pod2text
+100755 66064 1797522822 /usr/bin/portablectl
+100755 96856 1793401291 /usr/bin/pr
+100755 47640 1793401291 /usr/bin/printenv
+100755 76312 1793401291 /usr/bin/printf
+100755 80640 1790380144 /usr/bin/prlimit
+100755 19016 1739524445 /usr/bin/prtstat
+100755 162840 1798005311 /usr/bin/ps
+100755 14792 1739524445 /usr/bin/pslog
+100755 36640 1739524445 /usr/bin/pstree
+100755 68152 1793401291 /usr/bin/ptx
+100755 137656 1793930776 /usr/bin/pv
+100755 47640 1793401291 /usr/bin/pwd
+100755 14720 1798005311 /usr/bin/pwdx
+100755 7250 1792758837 /usr/bin/py3clean
+100755 13344 1792758837 /usr/bin/py3compile
+120777 9 1792758837 /usr/bin/pydoc3 pydoc3.14
+120777 10 1792758837 /usr/bin/python3 python3.14
+100755 8354056 1797397434 /usr/bin/python3.14
+120777 23 1797055137 /usr/bin/ranlib x86_64-linux-gnu-ranlib
+120777 4 1788510843 /usr/bin/rbash bash
+100755 215576 1792920642 /usr/bin/rdma
+120777 24 1797055137 /usr/bin/readelf x86_64-linux-gnu-readelf
+100755 64024 1793401291 /usr/bin/readlink
+100755 64024 1793401291 /usr/bin/realpath
+100755 14568 1790380144 /usr/bin/renice
+120777 4 1783004427 /usr/bin/reset tset
+100755 143888 1797522822 /usr/bin/resolvectl
+100755 14568 1790380144 /usr/bin/rev
+100755 84504 1793401291 /usr/bin/rm
+100755 47640 1793401291 /usr/bin/rmdir
+100755 1658 1792920642 /usr/bin/routel
+100755 731440 1798526352 /usr/bin/rsync
+120777 6 1792920642 /usr/bin/rtstat lnstat
+100755 51736 1793401291 /usr/bin/runcon
+100755 252616 1798554449 /usr/bin/scp
+100755 498432 1787648277 /usr/bin/screen
+100755 84208 1790380144 /usr/bin/script
+100755 51440 1790380144 /usr/bin/scriptreplay
+100755 60536 1760874300 /usr/bin/sdiff
+100755 126424 1776717658 /usr/bin/sed
+100755 35544 1777231225 /usr/bin/sensors
+100755 72216 1793401291 /usr/bin/seq
+100755 104968 1790380144 /usr/bin/setarch
+100755 116976 1790380144 /usr/bin/setpriv
+100755 14568 1790380144 /usr/bin/setsid
+100755 264872 1798554449 /usr/bin/sftp
+120777 6 1790380144 /usr/bin/sg newgrp
+120777 4 1794753116 /usr/bin/sh dash
+100755 51736 1793401291 /usr/bin/sha1sum
+100755 59928 1793401291 /usr/bin/sha224sum
+100755 59928 1793401291 /usr/bin/sha256sum
+100755 59928 1793401291 /usr/bin/sha384sum
+100755 59928 1793401291 /usr/bin/sha512sum
+100755 72216 1793401291 /usr/bin/shred
+100755 68120 1793401291 /usr/bin/shuf
+120777 21 1797055137 /usr/bin/size x86_64-linux-gnu-size
+100755 31128 1798005311 /usr/bin/skill
+100755 31168 1798005311 /usr/bin/slabtop
+100755 47640 1793401291 /usr/bin/sleep
+100755 1109984 1760862095 /usr/bin/smartctl
+120777 5 1798005311 /usr/bin/snice skill
+120777 6 1782658606 /usr/bin/socat socat1
+100755 43440 1795354740 /usr/bin/soelim
+100755 138096 1793401291 /usr/bin/sort
+100755 76760 1793401291 /usr/bin/split
+100755 35264 1798217306 /usr/bin/sprof
+100755 2204608 1796741366 /usr/bin/sqlite3
+100755 211816 1792920642 /usr/bin/ss
+100755 1125320 1798554449 /usr/bin/ssh
+100755 543176 1798554449 /usr/bin/ssh-add
+100755 514512 1798554449 /usr/bin/ssh-agent
+100755 14421 1798537547 /usr/bin/ssh-copy-id
+100755 678352 1798554449 /usr/bin/ssh-keygen
+100755 661984 1798554449 /usr/bin/ssh-keyscan
+100755 117272 1793401291 /usr/bin/stat
+100755 51736 1793401291 /usr/bin/stdbuf
+100755 2267744 1793373019 /usr/bin/strace
+120777 24 1797055137 /usr/bin/strings x86_64-linux-gnu-strings
+120777 22 1797055137 /usr/bin/strip x86_64-linux-gnu-strip
+100755 80408 1793401291 /usr/bin/stty
+104755 84208 1790380144 /usr/bin/su
+104755 322912 1798107330 /usr/bin/sudo
+100755 55840 1793401291 /usr/bin/sum
+100755 347160 1797522822 /usr/bin/systemctl
+100755 287880 1797522822 /usr/bin/systemd-analyze
+100755 19440 1797522822 /usr/bin/systemd-cat
+100755 23984 1797522822 /usr/bin/systemd-cgls
+100755 44872 1797522822 /usr/bin/systemd-cgtop
+100755 27528 1797522822 /usr/bin/systemd-delta
+100755 19568 1797522822 /usr/bin/systemd-detect-virt
+100755 23616 1797522822 /usr/bin/systemd-escape
+100755 32376 1797522822 /usr/bin/systemd-id128
+100755 31968 1797522822 /usr/bin/systemd-inhibit
+100755 19840 1797522822 /usr/bin/systemd-machine-id-setup
+100755 62144 1797522822 /usr/bin/systemd-mount
+100755 40656 1797522822 /usr/bin/systemd-notify
+100755 23376 1797522822 /usr/bin/systemd-path
+100755 114224 1797522822 /usr/bin/systemd-run
+100755 31992 1797522822 /usr/bin/systemd-socket-activate
+100755 23520 1797522822 /usr/bin/systemd-stdio-bridge
+100755 151704 1797522822 /usr/bin/systemd-tmpfiles
+120777 13 1797522822 /usr/bin/systemd-umount systemd-mount
+100755 18672 1783004427 /usr/bin/tabs
+100755 51736 1793401291 /usr/bin/tac
+100755 88632 1793401291 /usr/bin/tail
+100755 474664 1792997634 /usr/bin/tar
+100755 76016 1790380144 /usr/bin/taskset
+100755 154032 1795354740 /usr/bin/tbl
+100755 630448 1792920642 /usr/bin/tc
+100755 1331304 1794275086 /usr/bin/tcpdump
+100755 51736 1793401291 /usr/bin/tee
+100755 59928 1793401291 /usr/bin/test
+100755 96608 1783004427 /usr/bin/tic
+100755 49280 1797522822 /usr/bin/timedatectl
+100755 52152 1793401291 /usr/bin/timeout
+100755 174616 1792920642 /usr/bin/tipc
+100755 22928 1798005311 /usr/bin/tload
+100755 1529528 1797688418 /usr/bin/tmux
+100755 22768 1783004427 /usr/bin/toe
+100755 155592 1798005311 /usr/bin/top
+100755 88600 1793401291 /usr/bin/touch
+100755 30992 1783004427 /usr/bin/tput
+100755 64024 1793401291 /usr/bin/tr
+100755 97888 1774179633 /usr/bin/tree
+100755 949600 1795354740 /usr/bin/troff
+100755 47640 1793401291 /usr/bin/true
+100755 51736 1793401291 /usr/bin/truncate
+100755 30968 1783004427 /usr/bin/tset
+100755 51736 1793401291 /usr/bin/tsort
+100755 47640 1793401291 /usr/bin/tty
+100755 21861 1798217306 /usr/bin/tzselect
+100755 751184 1797522822 /usr/bin/udevadm
+100755 22760 1790380144 /usr/bin/ul
+104755 67824 1790380144 /usr/bin/umount
+100755 47640 1793401291 /usr/bin/uname
+100755 59920 1793401291 /usr/bin/uniq
+100755 47640 1793401291 /usr/bin/unlink
+100755 109016 1790380144 /usr/bin/unshare
+100755 187440 1794936900 /usr/bin/unzip
+120777 4 1797390183 /usr/bin/unzstd zstd
+100755 18816 1798005311 /usr/bin/uptime
+100755 74528 1797522822 /usr/bin/userdbctl
+100755 55832 1793401291 /usr/bin/users
+100755 35056 1790380144 /usr/bin/uuidgen
+100755 51440 1790380144 /usr/bin/uuidparse
+100755 86784 1797522822 /usr/bin/varlinkctl
+100755 179184 1793401291 /usr/bin/vdir
+100755 129624 1792920642 /usr/bin/vdpa
+100755 40184 1798005311 /usr/bin/vmstat
+100755 35200 1798005311 /usr/bin/w
+100755 47344 1790380144 /usr/bin/wall
+100755 43432 1798005311 /usr/bin/watch
+100755 72216 1793401291 /usr/bin/wc
+100755 84208 1790380144 /usr/bin/wdctl
+100755 495032 1798464992 /usr/bin/wget
+100755 52512 1794868353 /usr/bin/whatis
+100755 55536 1790380144 /usr/bin/whereis
+100755 84504 1793401291 /usr/bin/who
+100755 47640 1793401291 /usr/bin/whoami
+100755 155680 1771206411 /usr/bin/whois
+100755 76040 1791125083 /usr/bin/xargs
+100755 13812448 1789330200 /usr/bin/xgettext
+100755 22744 1797596080 /usr/bin/xxd
+100755 105192 1797404400 /usr/bin/xz
+120777 2 1797404400 /usr/bin/xzcat xz
+100755 10457 1797404400 /usr/bin/xzgrep
+100755 1904 1786929293 /usr/bin/zcat
+100755 6373 1786929293 /usr/bin/zdiff
+100755 26992 1798217306 /usr/bin/zdump
+100755 428352 1766080315 /usr/bin/zfs
+100755 8136 1786929293 /usr/bin/zgrep
+100755 221456 1786112100 /usr/bin/zip
+100755 2365 1786929293 /usr/bin/zless
+100755 1768 1786929293 /usr/bin/zmore
+100755 460832 1766080315 /usr/bin/zpool
+100755 1058176 1797390183 /usr/bin/zstd
+120777 4 1797390183 /usr/bin/zstdcat zstd
+100644 7749 1798217306 /usr/include/aio.h
+100644 2028 1798217306 /usr/include/aliases.h
+100644 1203 1798217306 /usr/include/alloca.h
+100644 1731 1798217306 /usr/include/ar.h
+100644 25512 1798217306 /usr/include/argp.h
+100644 6054 1798217306 /usr/include/argz.h
+100644 3432 1798217306 /usr/include/arpa/ftp.h
+100644 4481 1798217306 /usr/include/arpa/inet.h
+100644 14510 1798217306 /usr/include/arpa/nameser.h
+100644 7045 1798217306 /usr/include/arpa/nameser_compat.h
+100644 10263 1798217306 /usr/include/arpa/telnet.h
+100644 3051 1798217306 /usr/include/arpa/tftp.h
+100644 7384 1798217306 /usr/include/assert.h
+100644 1449 1798217306 /usr/include/byteswap.h
+100644 8257 1798217306 /usr/include/complex.h
+100644 2268 1798217306 /usr/include/cpio.h
+100644 11130 1786229573 /usr/include/crypt.h
+100644 10969 1798217306 /usr/include/ctype.h
+100644 12617 1798217306 /usr/include/dirent.h
+100644 9011 1798217306 /usr/include/dlfcn.h
+100644 195703 1798217306 /usr/include/elf.h
+100644 2299 1798217306 /usr/include/endian.h
+100644 2867 1798217306 /usr/include/envz.h
+100644 2383 1798217306 /usr/include/err.h
+100644 1679 1798217306 /usr/include/errno.h
+100644 2430 1798217306 /usr/include/error.h
+100644 1523 1798217306 /usr/include/execinfo.h
+100644 11400 1798217306 /usr/include/fcntl.h
+100644 19773 1798217306 /usr/include/features.h
+100644 5862 1798217306 /usr/include/fenv.h
+100644 3240 1798217306 /usr/include/fmtmsg.h
+100644 2296 1798217306 /usr/include/fnmatch.h
+100644 3111 1798217306 /usr/include/fstab.h
+100644 15392 1798217306 /usr/include/fts.h
+100644 6373 1798217306 /usr/include/ftw.h
+100644 4211 1798217306 /usr/include/gconv.h
+100644 1469 1798217306 /usr/include/getopt.h
+100644 7326 1798217306 /usr/include/glob.h
+100644 2343 1798217306 /usr/include/gnu-versions.h
+100644 6847 1798217306 /usr/include/grp.h
+100644 4689 1798217306 /usr/include/gshadow.h
+100644 1912 1798217306 /usr/include/iconv.h
+100644 2841 1798217306 /usr/include/ifaddrs.h
+100644 11563 1798217306 /usr/include/inttypes.h
+100644 17849 1798217306 /usr/include/langinfo.h
+100644 126 1798217306 /usr/include/lastlog.h
+100644 1386 1798217306 /usr/include/libgen.h
+100644 4580 1798217306 /usr/include/libintl.h
+100644 5839 1798217306 /usr/include/limits.h
+100644 7801 1798217306 /usr/include/link.h
+100644 7675 1798217306 /usr/include/locale.h
+100644 6036 1798217306 /usr/include/malloc.h
+100644 53032 1798217306 /usr/include/math.h
+100644 2435 1798217306 /usr/include/mcheck.h
+100644 956 1798217306 /usr/include/memory.h
+100644 3359 1798217306 /usr/include/mntent.h
+100644 1966 1798217306 /usr/include/monetary.h
+100644 4573 1798217306 /usr/include/mqueue.h
+100644 3136 1798217306 /usr/include/net/ethernet.h
+100644 7042 1798217306 /usr/include/net/if.h
+100644 7151 1798217306 /usr/include/net/if_arp.h
+100644 1293 1798217306 /usr/include/net/if_packet.h
+100644 6714 1798217306 /usr/include/net/if_ppp.h
+100644 1626 1798217306 /usr/include/net/if_shaper.h
+100644 933 1798217306 /usr/include/net/if_slip.h
+100644 28 1798217306 /usr/include/net/ppp-comp.h
+100644 4704 1798217306 /usr/include/net/route.h
+100644 28466 1798217306 /usr/include/netdb.h
+100644 1985 1798217306 /usr/include/netinet/ether.h
+100644 11597 1798217306 /usr/include/netinet/icmp6.h
+100644 3976 1798217306 /usr/include/netinet/if_ether.h
+100644 1186 1798217306 /usr/include/netinet/if_fddi.h
+100644 3692 1798217306 /usr/include/netinet/if_tr.h
+100644 4661 1798217306 /usr/include/netinet/igmp.h
+100644 22736 1798217306 /usr/include/netinet/in.h
+100644 1494 1798217306 /usr/include/netinet/in_systm.h
+100644 9641 1798217306 /usr/include/netinet/ip.h
+100644 5816 1798217306 /usr/include/netinet/ip6.h
+100644 10934 1798217306 /usr/include/netinet/ip_icmp.h
+100644 21761 1798217306 /usr/include/netinet/tcp.h
+100644 3774 1798217306 /usr/include/netinet/udp.h
+100644 1753 1798217306 /usr/include/nl_types.h
+100644 14408 1798217306 /usr/include/nss.h
+100644 21307 1798217306 /usr/include/obstack.h
+100644 3257 1798463883 /usr/include/openssl/aes.h
+100644 58076 1798463883 /usr/include/openssl/asn1.h
+100644 41956 1798463883 /usr/include/openssl/bio.h
+100644 22312 1798463883 /usr/include/openssl/bn.h
+100644 1591 1798463883 /usr/include/openssl/buffer.h
+100644 1472 1798463883 /usr/include/openssl/cmac.h
+100644 32523 1798463883 /usr/include/openssl/cms.h
+100644 10556 1798463883 /usr/include/openssl/conf.h
+100644 7820 1798463883 /usr/include/openssl/core.h
+100644 24718 1798463883 /usr/include/openssl/crypto.h
+100644 12991 1798463883 /usr/include/openssl/dh.h
+100644 10946 1798463883 /usr/include/openssl/dsa.h
+100644 62434 1798463883 /usr/include/openssl/ec.h
+100644 361 1798463883 /usr/include/openssl/ecdh.h
+100644 361 1798463883 /usr/include/openssl/ecdsa.h
+100644 50770 1798463883 /usr/include/openssl/engine.h
+100644 18923 1798463883 /usr/include/openssl/err.h
+100644 78721 1798463883 /usr/include/openssl/evp.h
+100644 1915 1798463883 /usr/include/openssl/hmac.h
+100644 4717 1798463883 /usr/include/openssl/http.h
+100644 5184 1798463883 /usr/include/openssl/kdf.h
+100644 33375 1798463883 /usr/include/openssl/lhash.h
+100644 12520 1798463883 /usr/include/openssl/macros.h
+100644 1609 1798463883 /usr/include/openssl/md5.h
+100644 292499 1798463883 /usr/include/openssl/obj_mac.h
+100644 7567 1798463883 /usr/include/openssl/objects.h
+100644 28631 1798463883 /usr/include/openssl/ocsp.h
+100644 3450 1798463883 /usr/include/openssl/opensslv.h
+100644 561 1798463883 /usr/include/openssl/ossl_typ.h
+100644 2363 1798463883 /usr/include/openssl/param_build.h
+100644 7192 1798463883 /usr/include/openssl/params.h
+100644 22708 1798463883 /usr/include/openssl/pem.h
+100644 17331 1798463883 /usr/include/openssl/pkcs12.h
+100644 22444 1798463883 /usr/include/openssl/pkcs7.h
+100644 3383 1798463883 /usr/include/openssl/provider.h
+100644 3961 1798463883 /usr/include/openssl/rand.h
+100644 22233 1798463883 /usr/include/openssl/rsa.h
+100644 35792 1798463883 /usr/include/openssl/safestack.h
+100644 4668 1798463883 /usr/include/openssl/sha.h
+100644 122364 1798463883 /usr/include/openssl/ssl.h
+100644 625 1798463883 /usr/include/openssl/ssl2.h
+100644 12748 1798463883 /usr/include/openssl/ssl3.h
+100644 3450 1798463883 /usr/include/openssl/stack.h
+100644 14223 1798463883 /usr/include/openssl/store.h
+100644 64148 1798463883 /usr/include/openssl/tls1.h
+100644 7408 1798463883 /usr/include/openssl/types.h
+100644 18678 1798463883 /usr/include/openssl/ui.h
+100644 69728 1798463883 /usr/include/openssl/x509.h
+100644 49962 1798463883 /usr/include/openssl/x509_vfy.h
+100644 134218 1798463883 /usr/include/openssl/x509v3.h
+100644 2983 1798217306 /usr/include/paths.h
+100644 22 1798217306 /usr/include/poll.h
+100644 6875 1798217306 /usr/include/printf.h
+100644 3477 1798217306 /usr/include/proc_service.h
+100644 48570 1798217306 /usr/include/pthread.h
+100644 1570 1798217306 /usr/include/pty.h
+100644 6317 1798217306 /usr/include/pwd.h
+100644 963 1798217306 /usr/include/re_comp.h
+100644 25920 1798217306 /usr/include/regex.h
+100644 1387 1798217306 /usr/include/regexp.h
+100644 12388 1798217306 /usr/include/resolv.h
+100644 5043 1798217306 /usr/include/sched.h
+100644 5450 1798217306 /usr/include/search.h
+100644 3474 1798217306 /usr/include/semaphore.h
+100644 3266 1798217306 /usr/include/setjmp.h
+100644 1344 1798217306 /usr/include/sgtty.h
+100644 5632 1798217306 /usr/include/shadow.h
+100644 13045 1798217306 /usr/include/signal.h
+100644 8388 1798217306 /usr/include/spawn.h
+100644 264 1798217306 /usr/include/stab.h
+100644 26907 1798217306 /usr/include/stdbit.h
+100644 2462 1798217306 /usr/include/stdc-predef.h
+100644 8268 1798217306 /usr/include/stdint.h
+100644 34258 1798217306 /usr/include/stdio.h
+100644 2944 1798217306 /usr/include/stdio_ext.h
+100644 42963 1798217306 /usr/include/stdlib.h
+100644 21266 1798217306 /usr/include/string.h
+100644 4753 1798217306 /usr/include/strings.h
+120777 30 1798217306 /usr/include/sys/acct.h ../x86_64-linux-gnu/sys/acct.h
+120777 30 1798217306 /usr/include/sys/auxv.h ../x86_64-linux-gnu/sys/auxv.h
+120777 33 1798217306 /usr/include/sys/bitypes.h ../x86_64-linux-gnu/sys/bitypes.h
+120777 31 1798217306 /usr/include/sys/cdefs.h ../x86_64-linux-gnu/sys/cdefs.h
+120777 34 1798217306 /usr/include/sys/debugreg.h ../x86_64-linux-gnu/sys/debugreg.h
+120777 29 1798217306 /usr/include/sys/dir.h ../x86_64-linux-gnu/sys/dir.h
+120777 29 1798217306 /usr/include/sys/elf.h ../x86_64-linux-gnu/sys/elf.h
+120777 31 1798217306 /usr/include/sys/epoll.h ../x86_64-linux-gnu/sys/epoll.h
+120777 31 1798217306 /usr/include/sys/errno.h ../x86_64-linux-gnu/sys/errno.h
+120777 33 1798217306 /usr/include/sys/eventfd.h ../x86_64-linux-gnu/sys/eventfd.h
+120777 34 1798217306 /usr/include/sys/fanotify.h ../x86_64-linux-gnu/sys/fanotify.h
+120777 31 1798217306 /usr/include/sys/fcntl.h ../x86_64-linux-gnu/sys/fcntl.h
+120777 30 1798217306 /usr/include/sys/file.h ../x86_64-linux-gnu/sys/file.h
+120777 31 1798217306 /usr/include/sys/fsuid.h ../x86_64-linux-gnu/sys/fsuid.h
+120777 33 1798217306 /usr/include/sys/inotify.h ../x86_64-linux-gnu/sys/inotify.h
+120777 28 1798217306 /usr/include/sys/io.h ../x86_64-linux-gnu/sys/io.h
+120777 31 1798217306 /usr/include/sys/ioctl.h ../x86_64-linux-gnu/sys/ioctl.h
+120777 29 1798217306 /usr/include/sys/ipc.h ../x86_64-linux-gnu/sys/ipc.h
+120777 28 1798217306 /usr/include/sys/kd.h ../x86_64-linux-gnu/sys/kd.h
+120777 30 1798217306 /usr/include/sys/klog.h ../x86_64-linux-gnu/sys/klog.h
+120777 30 1798217306 /usr/include/sys/mman.h ../x86_64-linux-gnu/sys/mman.h
+120777 31 1798217306 /usr/include/sys/mount.h ../x86_64-linux-gnu/sys/mount.h
+120777 29 1798217306 /usr/include/sys/msg.h ../x86_64-linux-gnu/sys/msg.h
+120777 30 1798217306 /usr/include/sys/mtio.h ../x86_64-linux-gnu/sys/mtio.h
+120777 31 1798217306 /usr/include/sys/param.h ../x86_64-linux-gnu/sys/param.h
+120777 29 1798217306 /usr/include/sys/pci.h ../x86_64-linux-gnu/sys/pci.h
+120777 30 1798217306 /usr/include/sys/perm.h ../x86_64-linux-gnu/sys/perm.h
+120777 37 1798217306 /usr/include/sys/personality.h ../x86_64-linux-gnu/sys/personality.h
+120777 31 1798217306 /usr/include/sys/pidfd.h ../x86_64-linux-gnu/sys/pidfd.h
+120777 30 1798217306 /usr/include/sys/poll.h ../x86_64-linux-gnu/sys/poll.h
+120777 31 1798217306 /usr/include/sys/prctl.h ../x86_64-linux-gnu/sys/prctl.h
+120777 32 1798217306 /usr/include/sys/procfs.h ../x86_64-linux-gnu/sys/procfs.h
+120777 32 1798217306 /usr/include/sys/profil.h ../x86_64-linux-gnu/sys/profil.h
+120777 32 1798217306 /usr/include/sys/ptrace.h ../x86_64-linux-gnu/sys/ptrace.h
+120777 31 1798217306 /usr/include/sys/queue.h ../x86_64-linux-gnu/sys/queue.h
+120777 31 1798217306 /usr/include/sys/quota.h ../x86_64-linux-gnu/sys/quota.h
+120777 32 1798217306 /usr/include/sys/random.h ../x86_64-linux-gnu/sys/random.h
+120777 29 1798217306 /usr/include/sys/raw.h ../x86_64-linux-gnu/sys/raw.h
+120777 32 1798217306 /usr/include/sys/reboot.h ../x86_64-linux-gnu/sys/reboot.h
+120777 29 1798217306 /usr/include/sys/reg.h ../x86_64-linux-gnu/sys/reg.h
+120777 34 1798217306 /usr/include/sys/resource.h ../x86_64-linux-gnu/sys/resource.h
+120777 30 1798217306 /usr/include/sys/rseq.h ../x86_64-linux-gnu/sys/rseq.h
+120777 32 1798217306 /usr/include/sys/select.h ../x86_64-linux-gnu/sys/select.h
+120777 29 1798217306 /usr/include/sys/sem.h ../x86_64-linux-gnu/sys/sem.h
+120777 34 1798217306 /usr/include/sys/sendfile.h ../x86_64-linux-gnu/sys/sendfile.h
+120777 29 1798217306 /usr/include/sys/shm.h ../x86_64-linux-gnu/sys/shm.h
+120777 32 1798217306 /usr/include/sys/signal.h ../x86_64-linux-gnu/sys/signal.h
+120777 34 1798217306 /usr/include/sys/signalfd.h ../x86_64-linux-gnu/sys/signalfd.h
+120777 41 1798217306 /usr/include/sys/single_threaded.h ../x86_64-linux-gnu/sys/single_threaded.h
+120777 32 1798217306 /usr/include/sys/socket.h ../x86_64-linux-gnu/sys/socket.h
+120777 35 1798217306 /usr/include/sys/socketvar.h ../x86_64-linux-gnu/sys/socketvar.h
+120777 35 1798217306 /usr/include/sys/soundcard.h ../x86_64-linux-gnu/sys/soundcard.h
+120777 30 1798217306 /usr/include/sys/stat.h ../x86_64-linux-gnu/sys/stat.h
+120777 32 1798217306 /usr/include/sys/statfs.h ../x86_64-linux-gnu/sys/statfs.h
+120777 33 1798217306 /usr/include/sys/statvfs.h ../x86_64-linux-gnu/sys/statvfs.h
+120777 30 1798217306 /usr/include/sys/swap.h ../x86_64-linux-gnu/sys/swap.h
+120777 33 1798217306 /usr/include/sys/syscall.h ../x86_64-linux-gnu/sys/syscall.h
+120777 33 1798217306 /usr/include/sys/sysinfo.h ../x86_64-linux-gnu/sys/sysinfo.h
+120777 32 1798217306 /usr/include/sys/syslog.h ../x86_64-linux-gnu/sys/syslog.h
+120777 35 1798217306 /usr/include/sys/sysmacros.h ../x86_64-linux-gnu/sys/sysmacros.h
+120777 33 1798217306 /usr/include/sys/termios.h ../x86_64-linux-gnu/sys/termios.h
+120777 30 1798217306 /usr/include/sys/time.h ../x86_64-linux-gnu/sys/time.h
+120777 31 1798217306 /usr/include/sys/timeb.h ../x86_64-linux-gnu/sys/timeb.h
+120777 33 1798217306 /usr/include/sys/timerfd.h ../x86_64-linux-gnu/sys/timerfd.h
+120777 31 1798217306 /usr/include/sys/times.h ../x86_64-linux-gnu/sys/times.h
+120777 31 1798217306 /usr/include/sys/timex.h ../x86_64-linux-gnu/sys/timex.h
+120777 34 1798217306 /usr/include/sys/ttychars.h ../x86_64-linux-gnu/sys/ttychars.h
+120777 37 1798217306 /usr/include/sys/ttydefaults.h ../x86_64-linux-gnu/sys/ttydefaults.h
+120777 31 1798217306 /usr/include/sys/types.h ../x86_64-linux-gnu/sys/types.h
+120777 34 1798217306 /usr/include/sys/ucontext.h ../x86_64-linux-gnu/sys/ucontext.h
+120777 29 1798217306 /usr/include/sys/uio.h ../x86_64-linux-gnu/sys/uio.h
+120777 28 1798217306 /usr/include/sys/un.h ../x86_64-linux-gnu/sys/un.h
+120777 32 1798217306 /usr/include/sys/unistd.h ../x86_64-linux-gnu/sys/unistd.h
+120777 30 1798217306 /usr/include/sys/user.h ../x86_64-linux-gnu/sys/user.h
+120777 33 1798217306 /usr/include/sys/utsname.h ../x86_64-linux-gnu/sys/utsname.h
+120777 29 1798217306 /usr/include/sys/vfs.h ../x86_64-linux-gnu/sys/vfs.h
+120777 32 1798217306 /usr/include/sys/vlimit.h ../x86_64-linux-gnu/sys/vlimit.h
+120777 28 1798217306 /usr/include/sys/vt.h ../x86_64-linux-gnu/sys/vt.h
+120777 30 1798217306 /usr/include/sys/wait.h ../x86_64-linux-gnu/sys/wait.h
+120777 31 1798217306 /usr/include/sys/xattr.h ../x86_64-linux-gnu/sys/xattr.h
+100644 25 1798217306 /usr/include/syscall.h
+100644 5232 1798217306 /usr/include/sysexits.h
+100644 24 1798217306 /usr/include/syslog.h
+100644 3752 1798217306 /usr/include/tar.h
+100644 4429 1798217306 /usr/include/termios.h
+100644 49618 1798217306 /usr/include/tgmath.h
+100644 16024 1798217306 /usr/include/thread_db.h
+100644 7776 1798217306 /usr/include/threads.h
+100644 15326 1798217306 /usr/include/time.h
+100644 2494 1798217306 /usr/include/ttyent.h
+100644 3192 1798217306 /usr/include/uchar.h
+100644 2037 1798217306 /usr/include/ucontext.h
+100644 1584 1798217306 /usr/include/ulimit.h
+100644 45021 1798217306 /usr/include/unistd.h
+100644 1915 1798217306 /usr/include/utime.h
+100644 3223 1798217306 /usr/include/utmp.h
+100644 4100 1798217306 /usr/include/utmpx.h
+100644 1956 1798217306 /usr/include/values.h
+100644 22 1798217306 /usr/include/wait.h
+100644 40129 1798217306 /usr/include/wchar.h
+100644 5549 1798217306 /usr/include/wctype.h
+100644 2502 1798217306 /usr/include/wordexp.h
+100644 16921 1792968002 /usr/include/zconf.h
+100644 103848 1792968002 /usr/include/zlib.h
+100644 5218 1797397434 /usr/lib/python3.14/__future__.py
+100644 32147 1797397434 /usr/lib/python3.14/_collections_abc.py
+100644 8735 1797397434 /usr/lib/python3.14/_compat_pickle.py
+100644 14695 1797397434 /usr/lib/python3.14/_markupbase.py
+100644 22014 1797397434 /usr/lib/python3.14/_osx_support.py
+100644 6426 1797397434 /usr/lib/python3.14/_py_abc.py
+100644 94075 1797397434 /usr/lib/python3.14/_pydatetime.py
+100644 232800 1797397434 /usr/lib/python3.14/_pydecimal.py
+100644 96354 1797397434 /usr/lib/python3.14/_pyio.py
+100644 28356 1797397434 /usr/lib/python3.14/_pylong.py
+100644 2926 1797397434 /usr/lib/python3.14/_sitebuiltins.py
+100644 35516 1797397434 /usr/lib/python3.14/_strptime.py
+100644 4363 1797397434 /usr/lib/python3.14/_threading_local.py
+100644 3962 1797397434 /usr/lib/python3.14/_weakrefset.py
+100644 6538 1797397434 /usr/lib/python3.14/abc.py
+100644 500 1797397434 /usr/lib/python3.14/antigravity.py
+100644 107264 1797397434 /usr/lib/python3.14/argparse.py
+100644 25479 1797397434 /usr/lib/python3.14/ast.py
+100644 22301 1797397434 /usr/lib/python3.14/base64.py
+100644 45175 1797397434 /usr/lib/python3.14/bdb.py
+100644 3423 1797397434 /usr/lib/python3.14/bisect.py
+100644 11845 1797397434 /usr/lib/python3.14/bz2.py
+100644 7251 1797397434 /usr/lib/python3.14/cProfile.py
+100644 29863 1797397434 /usr/lib/python3.14/calendar.py
+100644 15411 1797397434 /usr/lib/python3.14/cmd.py
+100644 13403 1797397434 /usr/lib/python3.14/code.py
+100644 36991 1797397434 /usr/lib/python3.14/codecs.py
+100644 5902 1797397434 /usr/lib/python3.14/codeop.py
+100644 4062 1797397434 /usr/lib/python3.14/colorsys.py
+100644 20801 1797397434 /usr/lib/python3.14/compileall.py
+100644 57307 1797397434 /usr/lib/python3.14/configparser.py
+100644 27801 1797397434 /usr/lib/python3.14/contextlib.py
+100644 198 1797397434 /usr/lib/python3.14/contextvars.py
+100644 8582 1797397434 /usr/lib/python3.14/copy.py
+100644 7716 1797397434 /usr/lib/python3.14/copyreg.py
+100644 20133 1797397434 /usr/lib/python3.14/csv.py
+100644 71537 1797397434 /usr/lib/python3.14/dataclasses.py
+100644 331 1797397434 /usr/lib/python3.14/datetime.py
+100644 2826 1797397434 /usr/lib/python3.14/decimal.py
+100644 84077 1797397434 /usr/lib/python3.14/difflib.py
+100644 45533 1797397434 /usr/lib/python3.14/dis.py
+100644 109577 1797397434 /usr/lib/python3.14/doctest.py
+100644 85450 1797397434 /usr/lib/python3.14/enum.py
+100644 10652 1797397434 /usr/lib/python3.14/filecmp.py
+100644 15717 1797397434 /usr/lib/python3.14/fileinput.py
+100644 6791 1797397434 /usr/lib/python3.14/fnmatch.py
+100644 41453 1797397434 /usr/lib/python3.14/fractions.py
+100644 35240 1797397434 /usr/lib/python3.14/ftplib.py
+100644 43564 1797397434 /usr/lib/python3.14/functools.py
+100644 6247 1797397434 /usr/lib/python3.14/genericpath.py
+100644 8359 1797397434 /usr/lib/python3.14/getopt.py
+100644 8321 1797397434 /usr/lib/python3.14/getpass.py
+100644 22161 1797397434 /usr/lib/python3.14/gettext.py
+100644 20775 1797397434 /usr/lib/python3.14/glob.py
+100644 9773 1797397434 /usr/lib/python3.14/graphlib.py
+100644 26693 1797397434 /usr/lib/python3.14/gzip.py
+100644 9522 1797397434 /usr/lib/python3.14/hashlib.py
+100644 23440 1797397434 /usr/lib/python3.14/heapq.py
+100644 9844 1797397434 /usr/lib/python3.14/hmac.py
+100644 72722 1797397434 /usr/lib/python3.14/imaplib.py
+100644 128180 1797397434 /usr/lib/python3.14/inspect.py
+100644 4736 1797397434 /usr/lib/python3.14/io.py
+100644 81394 1797397434 /usr/lib/python3.14/ipaddress.py
+100644 1073 1797397434 /usr/lib/python3.14/keyword.py
+100644 9628 1797397434 /usr/lib/python3.14/linecache.py
+100644 87190 1797397434 /usr/lib/python3.14/locale.py
+100644 13463 1797397434 /usr/lib/python3.14/lzma.py
+100644 81566 1797397434 /usr/lib/python3.14/mailbox.py
+100644 27060 1797397434 /usr/lib/python3.14/mimetypes.py
+100644 23792 1797397434 /usr/lib/python3.14/modulefinder.py
+100644 7105 1797397434 /usr/lib/python3.14/netrc.py
+100644 32077 1797397434 /usr/lib/python3.14/ntpath.py
+100644 2818 1797397434 /usr/lib/python3.14/nturl2path.py
+100644 11769 1797397434 /usr/lib/python3.14/numbers.py
+100644 3152 1797397434 /usr/lib/python3.14/opcode.py
+100644 11158 1797397434 /usr/lib/python3.14/operator.py
+100644 60402 1797397434 /usr/lib/python3.14/optparse.py
+100644 41958 1797397434 /usr/lib/python3.14/os.py
+100644 134683 1797397434 /usr/lib/python3.14/pdb.py
+100644 69690 1797397434 /usr/lib/python3.14/pickle.py
+100644 93365 1797397434 /usr/lib/python3.14/pickletools.py
+100644 16055 1797397434 /usr/lib/python3.14/pkgutil.py
+100644 49128 1797397434 /usr/lib/python3.14/platform.py
+100644 30444 1797397434 /usr/lib/python3.14/plistlib.py
+100644 14604 1797397434 /usr/lib/python3.14/poplib.py
+100644 18813 1797397434 /usr/lib/python3.14/posixpath.py
+100644 24412 1797397434 /usr/lib/python3.14/pprint.py
+100644 23116 1797397434 /usr/lib/python3.14/profile.py
+100644 29286 1797397434 /usr/lib/python3.14/pstats.py
+100644 5212 1797397434 /usr/lib/python3.14/pty.py
+100644 7849 1797397434 /usr/lib/python3.14/py_compile.py
+100644 11396 1797397434 /usr/lib/python3.14/pyclbr.py
+100644 111882 1797397434 /usr/lib/python3.14/pydoc.py
+100644 13506 1797397434 /usr/lib/python3.14/queue.py
+100644 7159 1797397434 /usr/lib/python3.14/quopri.py
+100644 37744 1797397434 /usr/lib/python3.14/random.py
+100644 8064 1797397434 /usr/lib/python3.14/reprlib.py
+100644 7823 1797397434 /usr/lib/python3.14/rlcompleter.py
+100644 13924 1797397434 /usr/lib/python3.14/runpy.py
+100644 6351 1797397434 /usr/lib/python3.14/sched.py
+100644 1984 1797397434 /usr/lib/python3.14/secrets.py
+100644 19457 1797397434 /usr/lib/python3.14/selectors.py
+100644 8810 1797397434 /usr/lib/python3.14/shelve.py
+100644 13756 1797397434 /usr/lib/python3.14/shlex.py
+100644 60995 1797397434 /usr/lib/python3.14/shutil.py
+100644 2495 1797397434 /usr/lib/python3.14/signal.py
+100644 26848 1797397434 /usr/lib/python3.14/site.py
+120777 32 1797397434 /usr/lib/python3.14/sitecustomize.py /etc/python3.14/sitecustomize.py
+100644 43893 1797397434 /usr/lib/python3.14/smtplib.py
+100644 37792 1797397434 /usr/lib/python3.14/socket.py
+100644 28065 1797397434 /usr/lib/python3.14/socketserver.py
+100644 231 1797397434 /usr/lib/python3.14/sre_compile.py
+100644 232 1797397434 /usr/lib/python3.14/sre_constants.py
+100644 229 1797397434 /usr/lib/python3.14/sre_parse.py
+100644 53296 1797397434 /usr/lib/python3.14/ssl.py
+100644 6308 1797397434 /usr/lib/python3.14/stat.py
+100644 62246 1797397434 /usr/lib/python3.14/statistics.py
+100644 26403 1797397434 /usr/lib/python3.14/stringprep.py
+100644 285 1797397434 /usr/lib/python3.14/struct.py
+100644 90748 1797397434 /usr/lib/python3.14/subprocess.py
+100644 15264 1797397434 /usr/lib/python3.14/symtable.py
+100644 11521 1797397434 /usr/lib/python3.14/tabnanny.py
+100644 121891 1797397434 /usr/lib/python3.14/tarfile.py
+100644 36261 1797397434 /usr/lib/python3.14/tempfile.py
+100644 19382 1797397434 /usr/lib/python3.14/textwrap.py
+100644 1003 1797397434 /usr/lib/python3.14/this.py
+100644 56986 1797397434 /usr/lib/python3.14/threading.py
+100644 13436 1797397434 /usr/lib/python3.14/timeit.py
+100644 2584 1797397434 /usr/lib/python3.14/token.py
+100644 21849 1797397434 /usr/lib/python3.14/tokenize.py
+100644 29677 1797397434 /usr/lib/python3.14/trace.py
+100644 70313 1797397434 /usr/lib/python3.14/traceback.py
+100644 18047 1797397434 /usr/lib/python3.14/tracemalloc.py
+100644 2035 1797397434 /usr/lib/python3.14/tty.py
+100644 150312 1797397434 /usr/lib/python3.14/turtle.py
+100644 11464 1797397434 /usr/lib/python3.14/types.py
+100644 136036 1797397434 /usr/lib/python3.14/typing.py
+100644 38315 1797397434 /usr/lib/python3.14/uuid.py
+100644 1966 1797397434 /usr/lib/python3.14/warnings.py
+100644 23254 1797397434 /usr/lib/python3.14/wave.py
+100644 17771 1797397434 /usr/lib/python3.14/weakref.py
+100644 26637 1797397434 /usr/lib/python3.14/webbrowser.py
+100644 8728 1797397434 /usr/lib/python3.14/zipapp.py
+100644 33759 1797397434 /usr/lib/python3.14/zipimport.py
+100644 391 1796392773 /usr/lib/systemd/system/apt-daily-upgrade.service
+100644 184 1796392773 /usr/lib/systemd/system/apt-daily-upgrade.timer
+100644 321 1796392773 /usr/lib/systemd/system/apt-daily.service
+100644 156 1796392773 /usr/lib/systemd/system/apt-daily.timer
+100644 927 1797518557 /usr/lib/systemd/system/basic.target
+100644 435 1797518557 /usr/lib/systemd/system/bluetooth.target
+100644 1069 1797522822 /usr/lib/systemd/system/console-getty.service
+100644 1225 1797522822 /usr/lib/systemd/system/container-getty@.service
+100644 367 1795376565 /usr/lib/systemd/system/cron.service
+100644 473 1797518557 /usr/lib/systemd/system/cryptsetup-pre.target
+100644 420 1797518557 /usr/lib/systemd/system/cryptsetup.target
+120777 13 1797522822 /usr/lib/systemd/system/ctrl-alt-del.target reboot.target
+100644 479 1797018679 /usr/lib/systemd/system/dbus.service
+100644 1106 1797522822 /usr/lib/systemd/system/debug-shell.service
+120777 16 1797522822 /usr/lib/systemd/system/default.target graphical.target
+100644 147 1789728788 /usr/lib/systemd/system/dpkg-db-backup.service
+100644 154 1789729292 /usr/lib/systemd/system/dpkg-db-backup.timer
+100644 297 1772813795 /usr/lib/systemd/system/e2scrub_all.service
+100644 251 1772813795 /usr/lib/systemd/system/e2scrub_all.timer
+100644 553 1772813795 /usr/lib/systemd/system/e2scrub_reap.service
+100644 804 1797522822 /usr/lib/systemd/system/emergency.service
+100644 479 1797518557 /usr/lib/systemd/system/emergency.target
+100644 597 1797518557 /usr/lib/systemd/system/exit.target
+100644 500 1797518557 /usr/lib/systemd/system/final.target
+100644 477 1790380144 /usr/lib/systemd/system/fstrim.service
+100644 283 1790380144 /usr/lib/systemd/system/fstrim.timer
+100644 518 1797518557 /usr/lib/systemd/system/getty-pre.target
+100644 509 1797518557 /usr/lib/systemd/system/getty.target
+100644 1952 1797522822 /usr/lib/systemd/system/getty@.service
+100644 606 1797518557 /usr/lib/systemd/system/graphical.target
+100644 590 1797518557 /usr/lib/systemd/system/halt.target
+100644 526 1797518557 /usr/lib/systemd/system/hibernate.target
+100644 538 1797518557 /usr/lib/systemd/system/hybrid-sleep.target
+100644 725 1797518557 /usr/lib/systemd/system/initrd-cleanup.service
+100644 598 1797518557 /usr/lib/systemd/system/initrd-fs.target
+100644 1116 1797522822 /usr/lib/systemd/system/initrd-parse-etc.service
+100644 566 1797518557 /usr/lib/systemd/system/initrd-root-device.target
+100644 571 1797518557 /usr/lib/systemd/system/initrd-root-fs.target
+100644 642 1797518557 /usr/lib/systemd/system/initrd-switch-root.service
+100644 807 1797518557 /usr/lib/systemd/system/initrd-switch-root.target
+100644 737 1797518557 /usr/lib/systemd/system/initrd-udevadm-cleanup-db.service
+100644 810 1797518557 /usr/lib/systemd/system/initrd.target
+100644 598 1797518557 /usr/lib/systemd/system/kexec.target
+100644 728 1797518557 /usr/lib/systemd/system/kmod-static-nodes.service
+100644 949 1797518557 /usr/lib/systemd/system/ldconfig.service
+100644 453 1797518557 /usr/lib/systemd/system/local-fs-pre.target
+100644 556 1797518557 /usr/lib/systemd/system/local-fs.target
+100644 870 1604333783 /usr/lib/systemd/system/logrotate.service
+100644 198 1716576455 /usr/lib/systemd/system/logrotate.timer
+100644 453 1797518557 /usr/lib/systemd/system/machine.slice
+100644 491 1797518557 /usr/lib/systemd/system/machines.target
+100644 600 1794868353 /usr/lib/systemd/system/man-db.service
+100644 171 1794868353 /usr/lib/systemd/system/man-db.timer
+100644 1308 1797518557 /usr/lib/systemd/system/modprobe@.service
+100644 540 1797518557 /usr/lib/systemd/system/multi-user.target
+100644 483 1797518557 /usr/lib/systemd/system/network-online.target
+100644 490 1797518557 /usr/lib/systemd/system/network-pre.target
+100644 499 1797518557 /usr/lib/systemd/system/network.target
+100644 499 1772721075 /usr/lib/systemd/system/nftables.service
+100644 562 1797518557 /usr/lib/systemd/system/nss-lookup.target
+100644 521 1797518557 /usr/lib/systemd/system/nss-user-lookup.target
+100644 407 1797518557 /usr/lib/systemd/system/paths.target
+100644 795 1792078678 /usr/lib/systemd/system/polkit.service
+100644 607 1797518557 /usr/lib/systemd/system/poweroff.target
+100644 433 1797518557 /usr/lib/systemd/system/printer.target
+100644 760 1797518557 /usr/lib/systemd/system/proc-sys-fs-binfmt_misc.automount
+100644 682 1797518557 /usr/lib/systemd/system/proc-sys-fs-binfmt_misc.mount
+100644 598 1797518557 /usr/lib/systemd/system/reboot.target
+100644 557 1797518557 /usr/lib/systemd/system/remote-cryptsetup.target
+100644 454 1797518557 /usr/lib/systemd/system/remote-fs-pre.target
+100644 530 1797518557 /usr/lib/systemd/system/remote-fs.target
+100644 795 1797522822 /usr/lib/systemd/system/rescue.service
+100644 500 1797518557 /usr/lib/systemd/system/rescue.target
+100644 548 1797518557 /usr/lib/systemd/system/rpcbind.target
+100644 1493 1797522822 /usr/lib/systemd/system/serial-getty@.service
+100644 457 1797518557 /usr/lib/systemd/system/shutdown.target
+100644 410 1797518557 /usr/lib/systemd/system/sigpwr.target
+100644 468 1797518557 /usr/lib/systemd/system/sleep.target
+100644 462 1797518557 /usr/lib/systemd/system/slices.target
+100644 428 1797518557 /usr/lib/systemd/system/smartcard.target
+100644 510 1760862095 /usr/lib/systemd/system/smartmontools.service
+100644 409 1797518557 /usr/lib/systemd/system/sockets.target
+100644 428 1797518557 /usr/lib/systemd/system/sound.target
+100644 561 1798554449 /usr/lib/systemd/system/ssh.service
+100644 196 1798554449 /usr/lib/systemd/system/ssh.socket
+100644 585 1797518557 /usr/lib/systemd/system/suspend-then-hibernate.target
+100644 511 1797518557 /usr/lib/systemd/system/suspend.target
+100644 402 1797518557 /usr/lib/systemd/system/swap.target
+100644 1117 1797518557 /usr/lib/systemd/system/sys-fs-fuse-connections.mount
+100644 1082 1797518557 /usr/lib/systemd/system/sys-kernel-config.mount
+100644 701 1797518557 /usr/lib/systemd/system/sys-kernel-debug.mount
+100644 727 1797518557 /usr/lib/systemd/system/sys-kernel-tracing.mount
+100644 574 1797518557 /usr/lib/systemd/system/sysinit.target
+100644 1378 1797518557 /usr/lib/systemd/system/syslog.socket
+100644 1561 1797518557 /usr/lib/systemd/system/system-update-cleanup.service
+100644 551 1797518557 /usr/lib/systemd/system/system-update-pre.target
+100644 625 1797518557 /usr/lib/systemd/system/system-update.target
+100644 771 1797518557 /usr/lib/systemd/system/systemd-ask-password-console.path
+100644 846 1797518557 /usr/lib/systemd/system/systemd-ask-password-console.service
+100644 695 1797518557 /usr/lib/systemd/system/systemd-ask-password-wall.path
+100644 770 1797518557 /usr/lib/systemd/system/systemd-ask-password-wall.service
+100644 1184 1797522822 /usr/lib/systemd/system/systemd-binfmt.service
+100644 755 1797518557 /usr/lib/systemd/system/systemd-boot-update.service
+100644 748 1797522822 /usr/lib/systemd/system/systemd-fsck-root.service
+100644 795 1797522822 /usr/lib/systemd/system/systemd-fsck@.service
+100644 562 1797518557 /usr/lib/systemd/system/systemd-halt.service
+100644 1296 1797522822 /usr/lib/systemd/system/systemd-hostnamed.service
+100644 834 1797522822 /usr/lib/systemd/system/systemd-hwdb-update.service
+100644 750 1797518557 /usr/lib/systemd/system/systemd-journal-catalog-update.service
+100644 943 1797518557 /usr/lib/systemd/system/systemd-journal-flush.service
+100644 741 1797518557 /usr/lib/systemd/system/systemd-journald-audit.socket
+100644 1199 1797518557 /usr/lib/systemd/system/systemd-journald-dev-log.socket
+100644 2863 1797522822 /usr/lib/systemd/system/systemd-journald.service
+100644 952 1797518557 /usr/lib/systemd/system/systemd-journald.socket
+100644 569 1797518557 /usr/lib/systemd/system/systemd-kexec.service
+100644 2088 1797522822 /usr/lib/systemd/system/systemd-logind.service
+100644 744 1797518557 /usr/lib/systemd/system/systemd-machine-id-commit.service
+100644 1104 1797522822 /usr/lib/systemd/system/systemd-modules-load.service
+100644 781 1797522822 /usr/lib/systemd/system/systemd-networkd-wait-online.service
+100644 2754 1797522822 /usr/lib/systemd/system/systemd-networkd.service
+100644 709 1797518557 /usr/lib/systemd/system/systemd-networkd.socket
+100644 935 1797522822 /usr/lib/systemd/system/systemd-pcrphase-initrd.service
+100644 831 1797522822 /usr/lib/systemd/system/systemd-pcrphase-sysinit.service
+100644 793 1797522822 /usr/lib/systemd/system/systemd-pcrphase.service
+100644 575 1797518557 /usr/lib/systemd/system/systemd-poweroff.service
+100644 815 1797522822 /usr/lib/systemd/system/systemd-pstore.service
+100644 1187 1797522822 /usr/lib/systemd/system/systemd-random-seed.service
+100644 568 1797518557 /usr/lib/systemd/system/systemd-reboot.service
+100644 758 1797522822 /usr/lib/systemd/system/systemd-remount-fs.service
+100644 771 1797522822 /usr/lib/systemd/system/systemd-rfkill.service
+100644 776 1797518557 /usr/lib/systemd/system/systemd-rfkill.socket
+100644 556 1797522822 /usr/lib/systemd/system/systemd-suspend.service
+100644 731 1797522822 /usr/lib/systemd/system/systemd-sysctl.service
+100644 1310 1797518557 /usr/lib/systemd/system/systemd-sysusers.service
+100644 1209 1797522822 /usr/lib/systemd/system/systemd-time-wait-sync.service
+100644 1279 1797522822 /usr/lib/systemd/system/systemd-timedated.service
+100644 1599 1797522822 /usr/lib/systemd/system/systemd-timesyncd.service
+100644 747 1797518557 /usr/lib/systemd/system/systemd-tmpfiles-clean.service
+100644 539 1797518557 /usr/lib/systemd/system/systemd-tmpfiles-clean.timer
+100644 852 1797518557 /usr/lib/systemd/system/systemd-tmpfiles-setup-dev-early.service
+100644 877 1797518557 /usr/lib/systemd/system/systemd-tmpfiles-setup-dev.service
+100644 1023 1797518557 /usr/lib/systemd/system/systemd-tmpfiles-setup.service
+100644 863 1797518557 /usr/lib/systemd/system/systemd-udev-settle.service
+100644 758 1797518557 /usr/lib/systemd/system/systemd-udev-trigger.service
+120777 28 1797522822 /usr/lib/systemd/system/systemd-udevd-control.socket systemd-udevd-varlink.socket
+100644 880 1797518557 /usr/lib/systemd/system/systemd-udevd-kernel.socket
+100644 2301 1797522822 /usr/lib/systemd/system/systemd-udevd.service
+100644 682 1797522822 /usr/lib/systemd/system/systemd-update-done.service
+100644 655 1797522822 /usr/lib/systemd/system/systemd-user-sessions.service
+100644 1221 1797522822 /usr/lib/systemd/system/systemd-userdbd.service
+100644 853 1797518557 /usr/lib/systemd/system/systemd-userdbd.socket
+100644 434 1797518557 /usr/lib/systemd/system/time-set.target
+100644 487 1797518557 /usr/lib/systemd/system/time-sync.target
+100644 458 1797518557 /usr/lib/systemd/system/timers.target
+100644 465 1797518557 /usr/lib/systemd/system/umount.target
+100644 1023 1797522822 /usr/lib/systemd/system/user-runtime-dir@.service
+100644 440 1797518557 /usr/lib/systemd/system/user.slice
+100644 1328 1797522822 /usr/lib/systemd/system/user@.service
+100755 188864 1797522822 /usr/lib/systemd/systemd
+100755 84592 1797522822 /usr/lib/systemd/systemd-hostnamed
+100755 251376 1797522822 /usr/lib/systemd/systemd-journald
+100755 400112 1797522822 /usr/lib/systemd/systemd-logind
+100755 72240 1797522822 /usr/lib/systemd/systemd-timesyncd
+120777 17 1797522822 /usr/lib/systemd/systemd-udevd ../../bin/udevadm
+100755 27160 1797522822 /usr/lib/systemd/systemd-userdbd
+100755 246680 1798217306 /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+100644 3038664 1796392775 /usr/lib/x86_64-linux-gnu/libapt-pkg.so.7.0.0
+100644 952656 1796392775 /usr/lib/x86_64-linux-gnu/libapt-private.so.0.0.0
+100644 34656 1784486013 /usr/lib/x86_64-linux-gnu/libargon2.so.1
+100644 198752 1797286325 /usr/lib/x86_64-linux-gnu/libaudit.so.1.0.0
+100644 416768 1790380144 /usr/lib/x86_64-linux-gnu/libblkid.so.1.1.0
+100644 84904 1780472598 /usr/lib/x86_64-linux-gnu/libbsd.so.0.12.2
+100644 78784 1795739814 /usr/lib/x86_64-linux-gnu/libbz2.so.1.0.4
+100755 2104464 1798217306 /usr/lib/x86_64-linux-gnu/libc.so.6
+100644 34952 1798047595 /usr/lib/x86_64-linux-gnu/libcap-ng.so.0.0.0
+100644 22600 1772813795 /usr/lib/x86_64-linux-gnu/libcom_err.so.2.1
+100644 239544 1786229573 /usr/lib/x86_64-linux-gnu/libcrypt.so.1.1.0
+100644 6696304 1796231876 /usr/lib/x86_64-linux-gnu/libcrypto.so.3
+100644 1181592 1796799101 /usr/lib/x86_64-linux-gnu/libcurl-gnutls.so.4.8.0
+100644 1197976 1796799101 /usr/lib/x86_64-linux-gnu/libcurl.so.4.8.0
+100644 1913456 1793528425 /usr/lib/x86_64-linux-gnu/libdb-5.3.so
+100644 452760 1777232273 /usr/lib/x86_64-linux-gnu/libdevmapper.so.1.02.1
+100644 14408 1798217306 /usr/lib/x86_64-linux-gnu/libdl.so.2
+100644 49264 1772813795 /usr/lib/x86_64-linux-gnu/libe2p.so.2.3
+100644 483824 1772813795 /usr/lib/x86_64-linux-gnu/libext2fs.so.2.4
+100644 555192 1790380144 /usr/lib/x86_64-linux-gnu/libfdisk.so.1.1.0
+100644 182888 1797317938 /usr/lib/x86_64-linux-gnu/libgcc_s.so.1
+100644 75880 1777199515 /usr/lib/x86_64-linux-gnu/libgdbm.so.6.0.0
+100644 566080 1796831400 /usr/lib/x86_64-linux-gnu/libgmp.so.10.5.0
+100644 367544 1794394674 /usr/lib/x86_64-linux-gnu/libgssapi_krb5.so.2.2
+100644 202872 1778580633 /usr/lib/x86_64-linux-gnu/libidn2.so.0.4.0
+100644 35280 1772636354 /usr/lib/x86_64-linux-gnu/libip4tc.so.2.0.0
+100644 35280 1772636354 /usr/lib/x86_64-linux-gnu/libip6tc.so.2.0.0
+100644 191400 1794394674 /usr/lib/x86_64-linux-gnu/libk5crypto.so.3.1
+100644 22448 1777214804 /usr/lib/x86_64-linux-gnu/libkeyutils.so.1.10
+100644 116960 1795453033 /usr/lib/x86_64-linux-gnu/libkmod.so.2.5.1
+100644 933296 1794394674 /usr/lib/x86_64-linux-gnu/libkrb5.so.3.3
+100644 56480 1794394674 /usr/lib/x86_64-linux-gnu/libkrb5support.so.0.1
+100644 68072 1797639636 /usr/lib/x86_64-linux-gnu/liblber.so.2.0.200
+100644 433328 1797639636 /usr/lib/x86_64-linux-gnu/libldap.so.2.0.200
+100644 1169704 1798217306 /usr/lib/x86_64-linux-gnu/libm.so.6
+100644 186616 1780761219 /usr/lib/x86_64-linux-gnu/libmagic.so.1.0.0
+100644 26616 1777225694 /usr/lib/x86_64-linux-gnu/libmnl.so.0.2.0
+100644 547584 1790380144 /usr/lib/x86_64-linux-gnu/libmount.so.1.1.0
+100644 790896 1774598703 /usr/lib/x86_64-linux-gnu/libmpfr.so.6.2.2
+100644 1068488 1791442390 /usr/lib/x86_64-linux-gnu/libnftables.so.1.1.0
+100644 145536 1777226210 /usr/lib/x86_64-linux-gnu/libnl-3.so.200.26.0
+100644 31504 1777226210 /usr/lib/x86_64-linux-gnu/libnl-genl-3.so.200.26.0
+100644 100416 1779916003 /usr/lib/x86_64-linux-gnu/libnsl.so.2.0.1
+100644 14336 1798217306 /usr/lib/x86_64-linux-gnu/libnss_dns.so.2
+100644 14336 1798217306 /usr/lib/x86_64-linux-gnu/libnss_files.so.2
+100644 584712 1797522822 /usr/lib/x86_64-linux-gnu/libnss_systemd.so.2
+100644 67584 1783525893 /usr/lib/x86_64-linux-gnu/libpam.so.0.85.1
+100644 14432 1783525893 /usr/lib/x86_64-linux-gnu/libpam_misc.so.0.82.1
+100644 145400 1792078678 /usr/lib/x86_64-linux-gnu/libpolkit-gobject-1.so.0.0.0
+100644 59880 1794029875 /usr/lib/x86_64-linux-gnu/libpopt.so.0.0.2
+100644 14408 1798217306 /usr/lib/x86_64-linux-gnu/libpthread.so.0
+100644 8677392 1797397434 /usr/lib/x86_64-linux-gnu/libpython3.14.so.1.0
+100644 64008 1798217306 /usr/lib/x86_64-linux-gnu/libresolv.so.2
+100644 14624 1798217306 /usr/lib/x86_64-linux-gnu/librt.so.1
+100644 117584 1795775997 /usr/lib/x86_64-linux-gnu/libsasl2.so.2.0.25
+100644 219368 1796338860 /usr/lib/x86_64-linux-gnu/libselinux.so.1
+100644 305144 1796388001 /usr/lib/x86_64-linux-gnu/libsemanage.so.2
+100644 845904 1796262129 /usr/lib/x86_64-linux-gnu/libsepol.so.2
+100644 338072 1790380144 /usr/lib/x86_64-linux-gnu/libsmartcols.so.1.1.0
+100644 34896 1772813795 /usr/lib/x86_64-linux-gnu/libss.so.2.0
+100644 314016 1786799872 /usr/lib/x86_64-linux-gnu/libssh2.so.1.0.1
+100644 1167296 1796231876 /usr/lib/x86_64-linux-gnu/libssl.so.3
+100644 190928 1774976751 /usr/lib/x86_64-linux-gnu/libtirpc.so.3.0.0
+100644 14408 1798217306 /usr/lib/x86_64-linux-gnu/libutil.so.1
+100644 39048 1790380144 /usr/lib/x86_64-linux-gnu/libuuid.so.1.3.0
+100644 47976 1775943853 /usr/lib/x86_64-linux-gnu/libwrap.so.0.7.6
+100644 75688 1777474362 /usr/lib/x86_64-linux-gnu/libxxhash.so.0.8.3
+120777 44 1798217306 /usr/lib64/ld-linux-x86-64.so.2 ../lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+100755 142768 1790380144 /usr/sbin/agetty
+100755 153872 1790380144 /usr/sbin/blkid
+100755 105256 1797341490 /usr/sbin/chpasswd
+100755 64232 1798837711 /usr/sbin/cron
+100755 433856 1796053770 /usr/sbin/dhcpcd
+100755 150840 1773139924 /usr/sbin/dmidecode
+100755 373240 1772813795 /usr/sbin/e2fsck
+100755 186656 1790380144 /usr/sbin/fdisk
+100755 67824 1790380144 /usr/sbin/fsck
+100755 96496 1790380144 /usr/sbin/fstrim
+100755 113424 1797341490 /usr/sbin/groupadd
+120777 16 1797522822 /usr/sbin/halt ../bin/systemctl
+120777 22 1797522822 /usr/sbin/init ../lib/systemd/systemd
+120777 11 1795453033 /usr/sbin/insmod ../bin/kmod
+120777 11 1795453033 /usr/sbin/lsmod ../bin/kmod
+120777 11 1795453033 /usr/sbin/modprobe ../bin/kmod
+100755 26776 1791442390 /usr/sbin/nft
+120777 16 1797522822 /usr/sbin/poweroff ../bin/systemctl
+120777 16 1797522822 /usr/sbin/reboot ../bin/systemctl
+120777 11 1795453033 /usr/sbin/rmmod ../bin/kmod
+100755 11601 1792132089 /usr/sbin/service
+120777 16 1797522822 /usr/sbin/shutdown ../bin/systemctl
+100755 798088 1760862095 /usr/sbin/smartd
+100755 699304 1798554449 /usr/sbin/sshd
+100755 76016 1790380144 /usr/sbin/swapoff
+100755 59632 1790380144 /usr/sbin/swapon
+100755 35208 1798005311 /usr/sbin/sysctl
+100755 64 1793893912 /usr/sbin/update-grub
+100755 162760 1797341490 /usr/sbin/useradd
+100755 117520 1797341490 /usr/sbin/userdel
+100755 150344 1797341490 /usr/sbin/usermod
+100644 4126 1796392773 /usr/share/bash-completion/completions/apt
+100644 2214 1790380144 /usr/share/bash-completion/completions/blkid
+100644 1201 1790380144 /usr/share/bash-completion/completions/dmesg
+100644 5481 1794551849 /usr/share/bash-completion/completions/dpkg
+100644 3307 1794551849 /usr/share/bash-completion/completions/dpkg-deb
+100644 3261 1794551849 /usr/share/bash-completion/completions/dpkg-query
+100644 25714 1792761904 /usr/share/bash-completion/completions/ethtool
+100644 1931 1790380144 /usr/share/bash-completion/completions/fdisk
+100644 3397 1790380144 /usr/share/bash-completion/completions/findmnt
+100644 795 1790380144 /usr/share/bash-completion/completions/fsck
+100644 771 1790380144 /usr/share/bash-completion/completions/fstrim
+100644 94846 1785681543 /usr/share/bash-completion/completions/git
+100644 1026 1790380144 /usr/share/bash-completion/completions/hexdump
+100644 2794 1797518557 /usr/share/bash-completion/completions/hostnamectl
+100644 1238 1790380144 /usr/share/bash-completion/completions/hwclock
+100644 1193 1790380144 /usr/share/bash-completion/completions/ionice
+100644 7561 1797518557 /usr/share/bash-completion/completions/journalctl
+100644 3360 1797518557 /usr/share/bash-completion/completions/localectl
+100644 1692 1790380144 /usr/share/bash-completion/completions/logger
+100644 4322 1797518557 /usr/share/bash-completion/completions/loginctl
+100644 1813 1790380144 /usr/share/bash-completion/completions/losetup
+100644 2600 1790380144 /usr/share/bash-completion/completions/lsblk
+100644 1171 1790380144 /usr/share/bash-completion/completions/lscpu
+100644 845 1795446467 /usr/share/bash-completion/completions/lsmod
+100644 667 1790380144 /usr/share/bash-completion/completions/mkfs
+100644 1186 1790380144 /usr/share/bash-completion/completions/mkswap
+100644 770 1790380144 /usr/share/bash-completion/completions/more
+100644 2283 1790380144 /usr/share/bash-completion/completions/mount
+100644 821 1790380144 /usr/share/bash-completion/completions/renice
+100644 990 1795446467 /usr/share/bash-completion/completions/rmmod
+100644 1017 1790380144 /usr/share/bash-completion/completions/su
+100644 767 1790380144 /usr/share/bash-completion/completions/swapoff
+100644 2128 1790380144 /usr/share/bash-completion/completions/swapon
+100644 16665 1797522822 /usr/share/bash-completion/completions/systemctl
+100644 12056 1797518557 /usr/share/bash-completion/completions/systemd-analyze
+100644 1389 1797518557 /usr/share/bash-completion/completions/systemd-detect-virt
+100644 3046 1797518557 /usr/share/bash-completion/completions/timedatectl
+100644 2073 1790380144 /usr/share/bash-completion/completions/umount
+100644 548 1790380144 /usr/share/bash-completion/completions/whereis
+100644 2344 1798785529 /usr/share/man/man1/7z.1.gz
+100644 7261 1797055137 /usr/share/man/man1/ar.1.gz
+100644 1113 1793401291 /usr/share/man/man1/base64.1.gz
+100644 1099 1793401291 /usr/share/man/man1/basename.1.gz
+100644 12185 1710353209 /usr/share/man/man1/bc.1.gz
+100644 6578 1795739814 /usr/share/man/man1/bzip2.1.gz
+100644 1157 1793401291 /usr/share/man/man1/cat.1.gz
+100644 2354 1797341490 /usr/share/man/man1/chage.1.gz
+100644 3477 1772813795 /usr/share/man/man1/chattr.1.gz
+100644 1597 1793401291 /usr/share/man/man1/chgrp.1.gz
+100644 3170 1793401291 /usr/share/man/man1/chmod.1.gz
+100644 1998 1793401291 /usr/share/man/man1/chown.1.gz
+100644 1336 1797341490 /usr/share/man/man1/chsh.1.gz
+100644 1679 1793401291 /usr/share/man/man1/cksum.1.gz
+120777 13 1795634469 /usr/share/man/man1/clang.1.gz clang-23.1.gz
+100644 1269 1793401291 /usr/share/man/man1/comm.1.gz
+100644 3052 1793401291 /usr/share/man/man1/cp.1.gz
+100644 4275 1795058226 /usr/share/man/man1/cpio.1.gz
+100644 3698 1798837711 /usr/share/man/man1/crontab.1.gz
+100644 80187 1796799101 /usr/share/man/man1/curl.1.gz
+100644 1558 1793401291 /usr/share/man/man1/cut.1.gz
+100644 3190 1793401291 /usr/share/man/man1/date.1.gz
+100644 2072 1793401291 /usr/share/man/man1/dd.1.gz
+100644 2048 1793401291 /usr/share/man/man1/df.1.gz
+100644 2673 1760874300 /usr/share/man/man1/diff.1.gz
+100644 10700 1797412630 /usr/share/man/man1/dig.1.gz
+100644 988 1793401291 /usr/share/man/man1/dirname.1.gz
+100644 3973 1790380144 /usr/share/man/man1/dmesg.1.gz
+100644 1553 1658884007 /usr/share/man/man1/doas.1.gz
+100644 5634 1794551849 /usr/share/man/man1/dpkg-deb.1.gz
+100644 6827 1794551849 /usr/share/man/man1/dpkg-query.1.gz
+100644 18163 1794551849 /usr/share/man/man1/dpkg.1.gz
+100644 2581 1793401291 /usr/share/man/man1/du.1.gz
+100644 1247 1793401291 /usr/share/man/man1/echo.1.gz
+100644 2008 1793401291 /usr/share/man/man1/env.1.gz
+100644 1438 1793401291 /usr/share/man/man1/expr.1.gz
+100644 8862 1780761219 /usr/share/man/man1/file.1.gz
+100644 27024 1791125083 /usr/share/man/man1/find.1.gz
+100644 2133 1798005311 /usr/share/man/man1/free.1.gz
+100644 19825 1746449568 /usr/share/man/man1/gawk.1.gz
+100644 1189 1788123490 /usr/share/man/man1/go.1.gz
+100644 56529 1798091875 /usr/share/man/man1/gpg.1.gz
+100644 11114 1758986369 /usr/share/man/man1/grep.1.gz
+100644 854 1793401291 /usr/share/man/man1/groups.1.gz
+120777 9 1786929293 /usr/share/man/man1/gunzip.1.gz gzip.1.gz
+100644 6397 1786929293 /usr/share/man/man1/gzip.1.gz
+100644 1234 1793401291 /usr/share/man/man1/head.1.gz
+100644 5027 1790380144 /usr/share/man/man1/hexdump.1.gz
+100644 2867 1797412630 /usr/share/man/man1/host.1.gz
+100644 2715 1728627154 /usr/share/man/man1/hostname.1.gz
+100644 4292 1797522822 /usr/share/man/man1/hostnamectl.1.gz
+100644 1112 1793401291 /usr/share/man/man1/id.1.gz
+100644 2179 1790380144 /usr/share/man/man1/ionice.1.gz
+100644 1762 1793401291 /usr/share/man/man1/join.1.gz
+100644 14962 1797522822 /usr/share/man/man1/journalctl.1.gz
+100644 1819 1798005311 /usr/share/man/man1/kill.1.gz
+100644 2277 1739524445 /usr/share/man/man1/killall.1.gz
+120777 19 1797369766 /usr/share/man/man1/last.1.gz ../man8/wtmpdb.8.gz
+100644 28936 1791646134 /usr/share/man/man1/less.1.gz
+100644 1875 1793401291 /usr/share/man/man1/ln.1.gz
+100644 5507 1797522822 /usr/share/man/man1/localectl.1.gz
+100644 5356 1790380144 /usr/share/man/man1/logger.1.gz
+100644 4616 1790380144 /usr/share/man/man1/login.1.gz
+100644 7089 1797522822 /usr/share/man/man1/loginctl.1.gz
+100644 3696 1793401291 /usr/share/man/man1/ls.1.gz
+100644 632 1772813795 /usr/share/man/man1/lsattr.1.gz
+100644 3936 1790380144 /usr/share/man/man1/lscpu.1.gz
+100644 4771 1762724333 /usr/share/man/man1/make.1.gz
+100644 12082 1794868353 /usr/share/man/man1/man.1.gz
+100644 1508 1793401291 /usr/share/man/man1/md5sum.1.gz
+100644 1105 1793401291 /usr/share/man/man1/mkdir.1.gz
+100644 1271 1793401291 /usr/share/man/man1/mknod.1.gz
+100644 1330 1793401291 /usr/share/man/man1/mktemp.1.gz
+100644 3002 1790380144 /usr/share/man/man1/more.1.gz
+100644 1997 1793401291 /usr/share/man/man1/mv.1.gz
+100644 9208 1792680937 /usr/share/man/man1/nano.1.gz
+100644 1173 1793401291 /usr/share/man/man1/nice.1.gz
+100644 1534 1793401291 /usr/share/man/man1/nl.1.gz
+100644 7125 1797055137 /usr/share/man/man1/nm.1.gz
+100644 1096 1793401291 /usr/share/man/man1/nohup.1.gz
+100644 1004 1793401291 /usr/share/man/man1/nproc.1.gz
+100644 2628 1797412630 /usr/share/man/man1/nslookup.1.gz
+100644 16164 1797055137 /usr/share/man/man1/objdump.1.gz
+100644 2320 1793401291 /usr/share/man/man1/od.1.gz
+100644 3427 1797341490 /usr/share/man/man1/passwd.1.gz
+100644 1097 1793401291 /usr/share/man/man1/paste.1.gz
+100644 11387 1792774707 /usr/share/man/man1/patch.1.gz
+100644 3648 1798005311 /usr/share/man/man1/pgrep.1.gz
+100644 1295 1798005311 /usr/share/man/man1/pidof.1.gz
+120777 10 1798005311 /usr/share/man/man1/pkill.1.gz pgrep.1.gz
+100644 973 1793401291 /usr/share/man/man1/printenv.1.gz
+100644 1814 1793401291 /usr/share/man/man1/printf.1.gz
+100644 15823 1798005311 /usr/share/man/man1/ps.1.gz
+100644 2277 1739524445 /usr/share/man/man1/pstree.1.gz
+100644 986 1793401291 /usr/share/man/man1/pwd.1.gz
+120777 15 1792758837 /usr/share/man/man1/python3.1.gz python3.14.1.gz
+100644 8821 1797055137 /usr/share/man/man1/readelf.1.gz
+100644 1167 1793401291 /usr/share/man/man1/readlink.1.gz
+100644 1129 1793401291 /usr/share/man/man1/realpath.1.gz
+100644 1885 1790380144 /usr/share/man/man1/renice.1.gz
+100644 1877 1793401291 /usr/share/man/man1/rm.1.gz
+100644 948 1793401291 /usr/share/man/man1/rmdir.1.gz
+100644 88124 1798526352 /usr/share/man/man1/rsync.1.gz
+100644 3753 1798554449 /usr/share/man/man1/scp.1.gz
+100644 55622 1787648277 /usr/share/man/man1/screen.1.gz
+100644 4111 1776717658 /usr/share/man/man1/sed.1.gz
+100644 1260 1793401291 /usr/share/man/man1/seq.1.gz
+100644 6404 1798554449 /usr/share/man/man1/sftp.1.gz
+100644 1513 1793401291 /usr/share/man/man1/sha1sum.1.gz
+100644 1433 1793401291 /usr/share/man/man1/sha256sum.1.gz
+100644 1433 1793401291 /usr/share/man/man1/sha512sum.1.gz
+100644 1733 1793401291 /usr/share/man/man1/shred.1.gz
+100644 894 1793401291 /usr/share/man/man1/sleep.1.gz
+100644 2596 1793401291 /usr/share/man/man1/sort.1.gz
+100644 1823 1793401291 /usr/share/man/man1/split.1.gz
+100644 4567 1798554449 /usr/share/man/man1/ssh-add.1.gz
+100644 3240 1798554449 /usr/share/man/man1/ssh-copy-id.1.gz
+100644 14131 1798554449 /usr/share/man/man1/ssh-keygen.1.gz
+100644 14841 1798554449 /usr/share/man/man1/ssh.1.gz
+100644 2124 1793401291 /usr/share/man/man1/stat.1.gz
+100644 19068 1793373019 /usr/share/man/man1/strace.1.gz
+100644 3852 1797055137 /usr/share/man/man1/strings.1.gz
+100644 5224 1797055137 /usr/share/man/man1/strip.1.gz
+100644 3961 1790380144 /usr/share/man/man1/su.1.gz
+100644 968 1793401291 /usr/share/man/man1/sync.1.gz
+100644 34610 1797522822 /usr/share/man/man1/systemctl.1.gz
+100644 23071 1797522822 /usr/share/man/man1/systemd-analyze.1.gz
+100644 2897 1797522822 /usr/share/man/man1/systemd-detect-virt.1.gz
+100644 1042 1793401291 /usr/share/man/man1/tac.1.gz
+100644 1945 1793401291 /usr/share/man/man1/tail.1.gz
+100644 13546 1792997634 /usr/share/man/man1/tar.1.gz
+100644 1173 1793401291 /usr/share/man/man1/tee.1.gz
+100644 6554 1797522822 /usr/share/man/man1/timedatectl.1.gz
+100644 1604 1793401291 /usr/share/man/man1/timeout.1.gz
+100644 61740 1797688418 /usr/share/man/man1/tmux.1.gz
+100644 34645 1798005311 /usr/share/man/man1/top.1.gz
+100644 1626 1793401291 /usr/share/man/man1/touch.1.gz
+100644 1829 1793401291 /usr/share/man/man1/tr.1.gz
+100644 6865 1774179633 /usr/share/man/man1/tree.1.gz
+100644 1318 1793401291 /usr/share/man/man1/truncate.1.gz
+100644 816 1793401291 /usr/share/man/man1/tty.1.gz
+100644 1072 1793401291 /usr/share/man/man1/uname.1.gz
+100644 1465 1793401291 /usr/share/man/man1/uniq.1.gz
+100644 18130 1794936900 /usr/share/man/man1/unzip.1.gz
+100644 1170 1798005311 /usr/share/man/man1/uptime.1.gz
+100644 2040 1798005311 /usr/share/man/man1/w.1.gz
+100644 2995 1798005311 /usr/share/man/man1/watch.1.gz
+100644 1258 1793401291 /usr/share/man/man1/wc.1.gz
+100644 36053 1798464992 /usr/share/man/man1/wget.1.gz
+100644 2021 1790380144 /usr/share/man/man1/whereis.1.gz
+100644 1367 1793401291 /usr/share/man/man1/who.1.gz
+100644 775 1793401291 /usr/share/man/man1/whoami.1.gz
+100644 7404 1791125083 /usr/share/man/man1/xargs.1.gz
+100644 4870 1797596080 /usr/share/man/man1/xxd.1.gz
+100644 23938 1797404400 /usr/share/man/man1/xz.1.gz
+100644 28486 1786112100 /usr/share/man/man1/zip.1.gz
+100644 8135 1790380144 /usr/share/man/man8/agetty.8.gz
+100644 6515 1796392775 /usr/share/man/man8/apt-cache.8.gz
+100644 10819 1796392775 /usr/share/man/man8/apt-get.8.gz
+100644 4546 1796392775 /usr/share/man/man8/apt.8.gz
+100644 2475 1758889032 /usr/share/man/man8/arp.8.gz
+100644 4933 1790380144 /usr/share/man/man8/blkid.8.gz
+100644 3710 1790380144 /usr/share/man/man8/cfdisk.8.gz
+100644 2362 1797341490 /usr/share/man/man8/chpasswd.8.gz
+100644 1088 1793401291 /usr/share/man/man8/chroot.8.gz
+100644 5025 1798837711 /usr/share/man/man8/cron.8.gz
+100644 1132 1790380144 /usr/share/man/man8/ctrlaltdel.8.gz
+100644 3054 1795453033 /usr/share/man/man8/depmod.8.gz
+100644 9221 1796053770 /usr/share/man/man8/dhcpcd.8.gz
+100644 4495 1773139924 /usr/share/man/man8/dmidecode.8.gz
+100644 5781 1772813795 /usr/share/man/man8/e2fsck.8.gz
+100644 702 1772813795 /usr/share/man/man8/e2label.8.gz
+100644 1048 1772813795 /usr/share/man/man8/e2scrub.8.gz
+100644 6674 1790380144 /usr/share/man/man8/fdisk.8.gz
+100644 1280 1790380144 /usr/share/man/man8/findfs.8.gz
+100644 4914 1790380144 /usr/share/man/man8/fsck.8.gz
+120777 11 1772813795 /usr/share/man/man8/fsck.ext4.8.gz e2fsck.8.gz
+100644 3014 1790380144 /usr/share/man/man8/fstrim.8.gz
+100644 2851 1797341490 /usr/share/man/man8/groupadd.8.gz
+100644 1700 1797341490 /usr/share/man/man8/groupdel.8.gz
+100644 2364 1797341490 /usr/share/man/man8/groupmod.8.gz
+100644 2064 1793893912 /usr/share/man/man8/grub-install.8.gz
+100644 528 1793893912 /usr/share/man/man8/grub-mkconfig.8.gz
+120777 13 1797522822 /usr/share/man/man8/halt.8.gz poweroff.8.gz
+100644 13830 1713254084 /usr/share/man/man8/hdparm.8.gz
+100644 12827 1790380144 /usr/share/man/man8/hwclock.8.gz
+120777 15 1792132089 /usr/share/man/man8/init.8.gz runit-init.8.gz
+100644 1231 1795453033 /usr/share/man/man8/insmod.8.gz
+100644 4426 1792920642 /usr/share/man/man8/ip-address.8.gz
+100644 22297 1792920642 /usr/share/man/man8/ip-link.8.gz
+100644 11205 1792920642 /usr/share/man/man8/ip-route.8.gz
+100644 3779 1792920642 /usr/share/man/man8/ip.8.gz
+100644 8153 1772636354 /usr/share/man/man8/iptables.8.gz
+100644 8972 1720974623 /usr/share/man/man8/logrotate.8.gz
+100644 4038 1790380144 /usr/share/man/man8/losetup.8.gz
+100644 948 1795453033 /usr/share/man/man8/lsmod.8.gz
+100644 1575 1790380144 /usr/share/man/man8/mkfs.8.gz
+120777 11 1772813795 /usr/share/man/man8/mkfs.ext4.8.gz mke2fs.8.gz
+100644 3169 1790380144 /usr/share/man/man8/mkswap.8.gz
+100644 1621 1795453033 /usr/share/man/man8/modinfo.8.gz
+100644 4071 1795453033 /usr/share/man/man8/modprobe.8.gz
+100644 35722 1790380144 /usr/share/man/man8/mount.8.gz
+100644 45304 1791442390 /usr/share/man/man8/nft.8.gz
+100644 1218 1790380144 /usr/share/man/man8/nologin.8.gz
+100644 1258 1797522822 /usr/share/man/man8/poweroff.8.gz
+120777 13 1797522822 /usr/share/man/man8/reboot.8.gz poweroff.8.gz
+100644 2357 1772813795 /usr/share/man/man8/resize2fs.8.gz
+100644 1308 1795453033 /usr/share/man/man8/rmmod.8.gz
+100644 3607 1758889032 /usr/share/man/man8/route.8.gz
+100644 2258 1797873488 /usr/share/man/man8/run-parts.8.gz
+100644 1603 1792132089 /usr/share/man/man8/service.8.gz
+100644 10144 1790380144 /usr/share/man/man8/sfdisk.8.gz
+100644 1548 1797522822 /usr/share/man/man8/shutdown.8.gz
+100644 34275 1760862095 /usr/share/man/man8/smartctl.8.gz
+100644 12103 1760862095 /usr/share/man/man8/smartd.8.gz
+100644 6140 1792920642 /usr/share/man/man8/ss.8.gz
+100644 11756 1798554449 /usr/share/man/man8/sshd.8.gz
+100644 12804 1798107330 /usr/share/man/man8/sudo.8.gz
+100644 1453 1790380144 /usr/share/man/man8/sulogin.8.gz
+120777 11 1790380144 /usr/share/man/man8/swapoff.8.gz swapon.8.gz
+100644 4069 1790380144 /usr/share/man/man8/swapon.8.gz
+100644 2352 1798005311 /usr/share/man/man8/sysctl.8.gz
+120777 29 1797522822 /usr/share/man/man8/systemd-journald.8.gz systemd-journald.service.8.gz
+120777 27 1797522822 /usr/share/man/man8/systemd-logind.8.gz systemd-logind.service.8.gz
+120777 30 1797522822 /usr/share/man/man8/systemd-timesyncd.8.gz systemd-timesyncd.service.8.gz
+120777 26 1797522822 /usr/share/man/man8/systemd-udevd.8.gz systemd-udevd.service.8.gz
+100644 9052 1772813795 /usr/share/man/man8/tune2fs.8.gz
+100644 9793 1797522822 /usr/share/man/man8/udevadm.8.gz
+100644 4362 1790380144 /usr/share/man/man8/umount.8.gz
+100644 248 1793893912 /usr/share/man/man8/update-grub.8.gz
+100644 8740 1797341490 /usr/share/man/man8/useradd.8.gz
+100644 3162 1797341490 /usr/share/man/man8/userdel.8.gz
+100644 6242 1797341490 /usr/share/man/man8/usermod.8.gz
+100644 1192 1797341490 /usr/share/man/man8/vipw.8.gz
+100644 4897 1798107330 /usr/share/man/man8/visudo.8.gz
+100644 24479 1766080315 /usr/share/man/man8/zfs.8.gz
+100644 14927 1766080315 /usr/share/man/man8/zpool.8.gz

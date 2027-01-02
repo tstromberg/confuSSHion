@@ -94,6 +94,20 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	e.seedEtcConfig(h)
 	e.seedLogsAndHomes(h)
 	e.seedProcAndSys(h)
+	// Nix dates all of its store one second after the epoch.
+	for p, n := range nodes {
+		if strings.HasPrefix(p, "/nix/store/") {
+			n.MTime = time.Unix(1, 0).UTC()
+		}
+		// A backup's name ends with its date, maybe followed by a word.
+		if _, tail, ok := strings.Cut(p, ".bak-"); ok && strings.HasPrefix(p, "/etc/nixos/") {
+			for word := range strings.SplitSeq(tail, "-") {
+				if day, err := time.Parse("20060102", word); err == nil {
+					n.MTime = day.Add(19*time.Hour + 42*time.Minute + 8*time.Second)
+				}
+			}
+		}
+	}
 }
 
 func (*Env) seedDirsAndDevices(vh *vfsHelper) {

@@ -56,8 +56,8 @@ func lasting(ref string) bool {
 }
 
 var (
-	// sleeps finds the commands that idle a container. The persona's shell
-	// runs them in no time.
+	// sleeps finds the commands that idle a container. Nobody waits
+	// for them, so the persona's shell runs them in no time.
 	sleeps   = regexp.MustCompile(`\bsleep\s+(infinity|inf|[0-9.]+[smhd]?)`)
 	idles    = regexp.MustCompile(`\btail\s+(-[a-zA-Z]*[fF]|--follow)|\bwhile\s+(true|:|\[\s*1\s*\])|\bfor\s*\(\(\s*;\s*;|/bin/pause\b|\bxmrig\b`)
 	unitSecs = map[byte]float64{'s': 1, 'm': 60, 'h': 3600, 'd': 86400}

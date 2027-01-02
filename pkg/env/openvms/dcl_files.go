@@ -98,7 +98,7 @@ func (s *dclSession) cmdCreate(verbQual string, args []string, stdin io.Reader, 
 	quals, pos := splitQualArgs(verbQual, args)
 	isDir := hasQual(quals, "DIRECTORY", 3)
 	if len(pos) == 0 {
-		wprint(stderr, "%DCL-W-MISSING, missing file specification\r\n")
+		wprint(stderr, insufficientParams)
 		return 1
 	}
 	vfsPath := vmsToVFS(s.cwd, pos[0], s.logicals)
@@ -124,7 +124,7 @@ func (s *dclSession) cmdDelete(verbQual string, args []string, stdout, stderr io
 	quals, targets := splitQualArgs(verbQual, args)
 	logDel := hasQual(quals, "LOG", 3)
 	if len(targets) == 0 {
-		wprint(stderr, "%DCL-W-MISSING, missing file specification\r\n")
+		wprint(stderr, insufficientParams)
 		return 1
 	}
 	code := 0
@@ -287,7 +287,7 @@ func (s *dclSession) cmdDirectory(verbQual string, args []string, stdout, stderr
 func (s *dclSession) cmdType(verbQual string, args []string, stdout, stderr io.Writer) int {
 	quals, pos := splitQualArgs(verbQual, args)
 	if len(pos) == 0 {
-		wprint(stderr, "%DCL-W-MISSING, missing file specification\r\n")
+		wprint(stderr, insufficientParams)
 		return 1
 	}
 	tailVal, hasTail := qualValue(quals, "TAIL", 2)
@@ -327,7 +327,7 @@ func (s *dclSession) cmdType(verbQual string, args []string, stdout, stderr io.W
 func (s *dclSession) cmdSearch(verbQual string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	quals, pos := splitQualArgs(verbQual, args)
 	if len(pos) < 2 {
-		wprint(stderr, "%DCL-W-MISSING, missing search string\r\n")
+		wprint(stderr, insufficientParams)
 		return 1
 	}
 	exact := hasQual(quals, "EXACT", 2)
@@ -378,7 +378,7 @@ func (s *dclSession) cmdSearch(verbQual string, args []string, stdin io.Reader, 
 func (s *dclSession) cmdCopy(verbQual string, args []string, stdout, stderr io.Writer) int {
 	quals, pos := splitQualArgs(verbQual, args)
 	if len(pos) < 2 {
-		wprint(stderr, "%DCL-W-MISSING, missing file specification\r\n")
+		wprint(stderr, insufficientParams)
 		return 1
 	}
 	src := vmsToVFS(s.cwd, pos[0], s.logicals)
@@ -404,7 +404,7 @@ func (s *dclSession) cmdCopy(verbQual string, args []string, stdout, stderr io.W
 func (s *dclSession) cmdRename(verbQual string, args []string, stdout, stderr io.Writer) int {
 	quals, pos := splitQualArgs(verbQual, args)
 	if len(pos) < 2 {
-		wprint(stderr, "%DCL-W-MISSING, missing file specification\r\n")
+		wprint(stderr, insufficientParams)
 		return 1
 	}
 	src := vmsToVFS(s.cwd, pos[0], s.logicals)
@@ -430,7 +430,7 @@ func (s *dclSession) cmdRename(verbQual string, args []string, stdout, stderr io
 func (s *dclSession) cmdAppend(verbQual string, args []string, stderr io.Writer) int {
 	_, pos := splitQualArgs(verbQual, args)
 	if len(pos) < 2 {
-		wprint(stderr, "%DCL-W-MISSING, missing file specification\r\n")
+		wprint(stderr, insufficientParams)
 		return 1
 	}
 	src := vmsToVFS(s.cwd, pos[0], s.logicals)
@@ -472,7 +472,7 @@ func (s *dclSession) cmdProduct(args []string, stdout, stderr io.Writer) int {
 func (s *dclSession) cmdRun(verbQual string, args []string, stdout, stderr io.Writer) int {
 	_, pos := splitQualArgs(verbQual, args)
 	if len(pos) == 0 {
-		wprint(stderr, "%DCL-W-MISSING, missing file specification\r\n")
+		wprint(stderr, insufficientParams)
 		return 1
 	}
 	spec := strings.ToUpper(pos[0])

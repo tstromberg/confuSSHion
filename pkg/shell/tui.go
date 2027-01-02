@@ -1,7 +1,9 @@
 package shell
 
 import (
+	"context"
 	"io"
+	"slices"
 	"sync"
 
 	"golang.org/x/term"
@@ -12,26 +14,27 @@ const (
 	defaultTermRows = 24
 )
 
-// rawMux coordinates a single interactive io.ReadWriter between term.Terminal
+// RawMux coordinates a single interactive io.ReadWriter between term.Terminal
 // (direct cooked reads when idle) and an active full-screen TUI command (lazy
 // 1-byte raw reads on demand). No background goroutine runs when no TUI is
 // active, so nested shells (such as IBM i CALL QP2TERM) return cleanly to their
 // parent reader without stealing bytes.
-type rawMux struct {
+type RawMux struct {
 	rw       io.ReadWriter
 	resizeCh chan struct{}
-
-	mu      sync.Mutex
-	cond    *sync.Cond
-	cooked  []byte        // at most 1 byte saved if a finite TUI exited mid-read
-	rawCh   chan byte     // non-nil while a TUI owns raw input
-	rawAck  chan struct{} // closed on Release; signaled to request the next 1-byte read
-	reading bool          // true while a 1-byte rawReadLoop goroutine is running
-	eof     bool
+	cond     *sync.Cond
+	rawCh    chan byte     // non-nil while a TUI owns raw input; holds one byte
+	rawAck   chan struct{} // closed on Release; signaled to request the next 1-byte read
+	cooked   []byte        // typed while a program ran, for whoever reads next
+	seen     int           // how much of cooked a Watch has gone through
+	mu       sync.Mutex    // guards the above, from cond on, and the below
+	reading  bool          // true while a 1-byte rawReadLoop goroutine is running
+	eof      bool
 }
 
-func newRawMux(rw io.ReadWriter) *rawMux {
-	m := &rawMux{
+// NewRawMux returns a RawMux for the terminal rw.
+func NewRawMux(rw io.ReadWriter) *RawMux {
+	m := &RawMux{
 		rw:       rw,
 		resizeCh: make(chan struct{}, 1),
 	}
@@ -40,14 +43,14 @@ func newRawMux(rw io.ReadWriter) *rawMux {
 }
 
 // Read implements io.Reader for term.Terminal's cooked line-editing input.
-func (m *rawMux) Read(p []byte) (int, error) {
+func (m *RawMux) Read(p []byte) (int, error) {
 	m.mu.Lock()
 	for len(m.cooked) == 0 && m.reading && !m.eof {
 		m.cond.Wait()
 	}
 	if len(m.cooked) > 0 {
 		n := copy(p, m.cooked)
-		m.cooked = m.cooked[n:]
+		m.cooked, m.seen = m.cooked[n:], max(m.seen-n, 0)
 		m.mu.Unlock()
 		return n, nil
 	}
@@ -60,9 +63,9 @@ func (m *rawMux) Read(p []byte) (int, error) {
 }
 
 // Write implements io.Writer for term.Terminal output.
-func (m *rawMux) Write(p []byte) (int, error) { return m.rw.Write(p) }
+func (m *RawMux) Write(p []byte) (int, error) { return m.rw.Write(p) }
 
-func (m *rawMux) rawReadLoop(ch chan byte, ack chan struct{}) {
+func (m *RawMux) rawReadLoop(ch chan byte, ack chan struct{}) {
 	var b [1]byte
 	for {
 		if _, ok := <-ack; !ok {
@@ -73,11 +76,18 @@ func (m *rawMux) rawReadLoop(ch chan byte, ack chan struct{}) {
 			return
 		}
 		n, err := m.rw.Read(b[:])
+		for n == 0 && err == nil {
+			n, err = m.rw.Read(b[:])
+		}
 		m.mu.Lock()
+		if m.rawCh != nil {
+			// Possibly another TUI's, acquired while this read was in flight.
+			ch, ack = m.rawCh, m.rawAck
+		}
 		if err != nil {
 			m.eof = true
 			m.reading = false
-			if m.rawCh == ch {
+			if m.rawCh != nil {
 				close(ch)
 				m.rawCh = nil
 			}
@@ -85,25 +95,30 @@ func (m *rawMux) rawReadLoop(ch chan byte, ack chan struct{}) {
 			m.mu.Unlock()
 			return
 		}
-		if n > 0 {
-			if m.rawCh == ch {
-				ch <- b[0]
+		if m.rawCh != nil && len(m.cooked) == 0 {
+			select {
+			case ch <- b[0]:
 				m.mu.Unlock()
 				continue
+			default:
 			}
-			// A finite TUI released while this single read was in flight:
-			// hand the byte back to cooked mode and exit the goroutine.
-			m.cooked = append(m.cooked, b[0])
-			m.reading = false
-			m.cond.Broadcast()
-			m.mu.Unlock()
-			return
 		}
+		// A finite TUI released while this single read was in flight, or has
+		// not got to what was typed before: keep the byte for cooked mode or
+		// for RequestNext, in that order.
+		m.cooked = append(m.cooked, b[0])
+		if m.rawCh != nil {
+			m.mu.Unlock()
+			continue
+		}
+		m.reading = false
+		m.cond.Broadcast()
 		m.mu.Unlock()
+		return
 	}
 }
 
-func (m *rawMux) notifyResize() {
+func (m *RawMux) notifyResize() {
 	select {
 	case m.resizeCh <- struct{}{}:
 	default:
@@ -123,7 +138,7 @@ type RawSession struct {
 	Resize <-chan struct{}
 
 	sh       *Shell
-	mux      *rawMux
+	mux      *RawMux
 	ch       chan byte
 	ack      chan struct{}
 	released bool
@@ -134,12 +149,26 @@ type RawSession struct {
 func (r *RawSession) RequestNext() {
 	r.mux.mu.Lock()
 	if !r.released && r.mux.rawCh == r.ch {
-		select {
-		case r.ack <- struct{}{}:
-		default:
-		}
+		r.mux.next(r.ch, r.ack)
 	}
 	r.mux.mu.Unlock()
+}
+
+// next hands the owner of ch a byte typed before, or has one read. The caller
+// holds m.mu.
+func (m *RawMux) next(ch chan byte, ack chan struct{}) {
+	if len(m.cooked) > 0 {
+		select {
+		case ch <- m.cooked[0]:
+			m.cooked, m.seen = m.cooked[1:], max(m.seen-1, 0)
+		default: // there is one already
+		}
+		return
+	}
+	select {
+	case ack <- struct{}{}:
+	default:
+	}
 }
 
 // Write sends raw bytes (such as ANSI escape sequences) directly to the client
@@ -163,7 +192,7 @@ func (r *RawSession) Release() {
 		select {
 		case b, ok := <-r.ch:
 			if ok {
-				r.mux.cooked = append(r.mux.cooked, b)
+				r.mux.cooked = append([]byte{b}, r.mux.cooked...)
 			}
 		default:
 		}
@@ -178,37 +207,104 @@ func (r *RawSession) Release() {
 // mode for the duration of a foreground command. Returns (nil, false) when
 // stdout is redirected/piped or the shell is not attached to a raw TTY.
 func (p *Proc) AcquireRawTTY() (*RawSession, bool) {
-	if !p.Terminal() || p.Sh == nil || p.Sh.rawMux == nil {
+	if p.Sh == nil || !p.Terminal() {
 		return nil, false
 	}
 	m := p.Sh.rawMux
-	m.mu.Lock()
-	if m.eof || m.rawCh != nil || m.reading {
-		m.mu.Unlock()
+	if m == nil {
 		return nil, false
+	}
+	raw := m.acquire()
+	if raw == nil {
+		return nil, false
+	}
+	raw.sh = p.Sh
+	return raw, true
+}
+
+// acquire switches to raw mode. It returns nil if the input has ended or is
+// in use.
+func (m *RawMux) acquire() *RawSession {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.eof || m.rawCh != nil {
+		return nil
 	}
 	ch := make(chan byte, 1)
 	ack := make(chan struct{}, 1)
-	m.rawCh = ch
-	m.rawAck = ack
-	if len(m.cooked) > 0 {
-		b := m.cooked[0]
-		m.cooked = m.cooked[1:]
-		ch <- b
-	} else {
-		ack <- struct{}{}
+	m.rawCh, m.rawAck = ch, ack
+	switch {
+	case !m.reading:
+		m.next(ch, ack)
+		m.reading = true
+		go m.rawReadLoop(ch, ack)
+	case len(m.cooked) > 0:
+		m.next(ch, ack)
+	default: // the read still in flight is for this session
 	}
-	m.reading = true
-	go m.rawReadLoop(ch, ack)
-	m.mu.Unlock()
 	return &RawSession{
 		Keys:   ch,
 		Resize: m.resizeCh,
-		sh:     p.Sh,
 		mux:    m,
 		ch:     ch,
 		ack:    ack,
-	}, true
+	}
+}
+
+// Watch returns a context that ends when the user types Ctrl-C, and a function
+// that stops watching and reports whether that happened. key is called for
+// everything typed, which is left for the next Read unless key takes it.
+// Ctrl-C drops what was typed before.
+func (m *RawMux) Watch(ctx context.Context, key func(b byte) (taken bool)) (watched context.Context, stop func() bool) {
+	m.mu.Lock()
+	typed := slices.Clone(m.cooked[:m.seen])
+	m.cooked, m.seen = m.cooked[m.seen:], 0
+	m.mu.Unlock()
+	// What came between two Watches goes to key now.
+	giveBack := func() {
+		m.mu.Lock()
+		m.cooked, m.seen = append(typed, m.cooked...), len(typed)
+		m.mu.Unlock()
+	}
+	raw := m.acquire()
+	if raw == nil {
+		giveBack()
+		return ctx, func() bool { return false }
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	hit := false
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-quit:
+				return
+			case b, ok := <-raw.Keys:
+				if !ok { // no more input, though the client may still listen
+					return
+				}
+				taken := key(b)
+				if b == 0x03 {
+					hit, typed = true, nil
+					cancel()
+					return
+				}
+				if !taken {
+					typed = append(typed, b)
+				}
+				raw.RequestNext()
+			}
+		}
+	}()
+	return ctx, func() bool {
+		close(quit)
+		<-done
+		cancel()
+		raw.Release()
+		giveBack()
+		return hit
+	}
 }
 
 // RecordOutput appends plain-text output to the session's command transcript

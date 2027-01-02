@@ -15,14 +15,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"k8s.io/klog/v2"
 )
 
 // waitLimit bounds how long an attach or wait request waits for its
-// container's command, below the decoy's write timeout.
+// container's command, unless that sleeps.
 const waitLimit = 20 * time.Second
+
+// maxLifetime is how long a container may sleep and still be seen to end.
+const maxLifetime = 30 * 24 * time.Hour
 
 // Stream media types.
 const (
@@ -309,18 +313,29 @@ func (rq *request) start(id string, restart bool) webapp.Response {
 	a.mu.Unlock()
 
 	klog.Infof("dockerapi: start from=%s id=%.12s image=%q cmd=%q", rq.key, c.id, c.image, cmd)
-	result := webapp.RunContainer(rq.r, rq.run, "docker-start", a.daemonUser(), cmd, c.executionConfig(c.argv, c.cfg.WorkingDir))
+	ctx, slept := clock.Detached(rq.r.Context())
+	result := webapp.RunContainer(rq.r.WithContext(ctx), rq.run, "docker-start", a.daemonUser(), cmd, a.executionConfig(c, c.argv, c.cfg.WorkingDir))
 
 	a.mu.Lock()
 	if c.run == run && c.state == stateRunning {
-		c.run.stdout, c.run.stderr = truncate(result.Stdout), truncate(result.Stderr)
-		c.finishRun(time.Now(), result.ExitCode)
+		run.stdout, run.stderr = truncate(result.Stdout), truncate(result.Stderr)
+		if run.sleeps = slept.Skipped(); run.sleeps == 0 {
+			c.finishRun(time.Now(), result.ExitCode)
+		} else if run.sleeps <= maxLifetime {
+			time.AfterFunc(run.sleeps, func() {
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				if c.run == run && c.state == stateRunning {
+					c.finishRun(time.Now(), result.ExitCode)
+				}
+			})
+		}
 	}
 	a.mu.Unlock()
 	return webapp.Response{Status: http.StatusNoContent, Header: a.header("")}
 }
 
-func (c *container) executionConfig(argv []string, dir string) *env.ContainerConfig {
+func (a *App) executionConfig(c *container, argv []string, dir string) *env.ContainerConfig {
 	// Leading namespace wrappers already select the simulated daemon's view.
 	if c.persona || len(StripEscapes(argv)) != len(argv) {
 		return nil
@@ -328,7 +343,8 @@ func (c *container) executionConfig(argv []string, dir string) *env.ContainerCon
 	cfg := &env.ContainerConfig{
 		Image: NormalizeRef(c.image), Hostname: cmp.Or(c.cfg.Hostname, c.id[:12]),
 		WorkDir: cmp.Or(dir, c.cfg.WorkingDir), Argv: c.argv,
-		HostPID: c.cfg.HostConfig.PidMode == "host", HostNetwork: c.network == "host", Privileged: c.privileged, IP: c.ip, Env: c.cfg.Env,
+		HostPID: c.cfg.HostConfig.PidMode == "host", HostNetwork: c.network == "host", Privileged: c.privileged,
+		IP: c.ip, MAC: a.macOf(c.id, c.ip), Env: c.cfg.Env,
 	}
 	for _, m := range mounts(c) {
 		if m.Type == "bind" {
@@ -396,17 +412,29 @@ func (rq *request) remove(id string) webapp.Response {
 	return webapp.Response{Status: http.StatusNoContent, Header: a.header("")}
 }
 
-// await waits for this particular run to finish, even if a restart follows it.
+// await waits for this particular run to finish, even if a restart follows
+// it. It waits longer for a container that sleeps.
 func (rq *request) await(run *containerRun) bool {
+	if hold, ok := rq.r.Context().Value(clock.HoldKey{}).(func(time.Duration)); ok {
+		hold(clock.MaxSession)
+	}
 	t := time.NewTimer(waitLimit)
 	defer t.Stop()
-	select {
-	case <-run.done:
-		return true
-	case <-t.C:
-		return false
-	case <-rq.r.Context().Done():
-		return false
+	for waited := false; ; waited = true {
+		select {
+		case <-run.done:
+			return true
+		case <-t.C:
+			rq.a.mu.Lock()
+			sleeps := run.sleeps
+			rq.a.mu.Unlock()
+			if waited || sleeps == 0 {
+				return false
+			}
+			t.Reset(clock.MaxSession)
+		case <-rq.r.Context().Done():
+			return false
+		}
 	}
 }
 
@@ -668,7 +696,12 @@ func (rq *request) execStart(id string) webapp.Response {
 	a.mu.Unlock()
 
 	klog.Infof("dockerapi: exec start from=%s container=%.12s exec=%.12s detach=%v cmd=%q", rq.key, ex.containerID, id, opts.Detach, cmd)
-	result := webapp.RunContainer(rq.r, rq.run, "docker-exec", a.daemonUser(), cmd, c.executionConfig(ex.cfg.Cmd, ex.cfg.WorkingDir))
+	r := rq.r
+	if opts.Detach {
+		ctx, _ := clock.Detached(r.Context())
+		r = r.WithContext(ctx)
+	}
+	result := webapp.RunContainer(r, rq.run, "docker-exec", a.daemonUser(), cmd, a.executionConfig(c, ex.cfg.Cmd, ex.cfg.WorkingDir))
 	code := result.ExitCode
 	a.mu.Lock()
 	ex.exitCode = &code

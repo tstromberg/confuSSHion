@@ -1,7 +1,9 @@
+// Package shell interprets the command languages of the simulated systems.
 package shell
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"golang.org/x/term"
 	"mvdan.cc/sh/v3/syntax"
@@ -224,15 +227,27 @@ type TTY interface {
 
 // Job is a program started in the background.
 type Job struct {
-	Start time.Time
-	Cmd   string
-	PID   int
+	Start  time.Time
+	End    time.Time // zero if it has no known end
+	Cmd    string
+	text   string // Cmd as the shell shows it
+	PID    int
+	id     int    // what %1 and so on refer to
+	Status int    // once it has ended
+	holds  bool   // whether it has the shell's output open
+	signal string // what ended it, if a signal
+	fresh  bool   // whether it was killed since the last prompt
+	quick  bool   // whether it is over by the next prompt
 }
 
 // procs is shared by a shell and every shell it starts.
 type procs struct {
-	jobs []Job
-	next int
+	jobs      []Job
+	late      []late // what background jobs have yet to print
+	lateBytes int
+	first     *Shell // the one that started the others
+	rested    int    // steps that sleeping has made up for
+	next      int
 }
 
 type savedVar struct {
@@ -252,7 +267,7 @@ type Shell struct {
 	ttyOut    io.Writer // unwrapped terminal stdout saved by RunInteractive
 	ttyErr    io.Writer // unwrapped terminal stderr saved by RunInteractive
 	capOut    io.Writer // per-command transcript capture buffer saved by RunInteractive
-	rawMux    *rawMux   // single-reader raw/cooked TTY multiplexer for interactive sessions
+	rawMux    *RawMux   // single-reader raw/cooked TTY multiplexer for interactive sessions
 	win       *winSize  // thread-safe terminal dimensions shared across subshells
 	Cmds      map[string]Command
 	Unknown   Command // runs programs with no native implementation
@@ -276,6 +291,8 @@ type Shell struct {
 	OnCommand      func(cmd, output string, exitCode int)
 	Bash           BashInfo            // the GNU bash build; a known version also enables prompt escape decoding
 	promptFn       func(*Shell) string // prompt function saved by RunInteractive for nested bash
+	interrupt      context.CancelFunc  // ends the command line an interactive shell is running
+	client         io.Writer           // where the output of a recorded command goes
 	flushCommand   func()              // flushes parent OnCommand before entering a nested interactive shell
 	Vars           map[string]string
 	Arrays         map[string][]string
@@ -316,6 +333,9 @@ type Shell struct {
 	bsd44     bool // 4.4BSD ash (Rhapsody /bin/sh), whose find_command/exverror omit the shell name
 	ultrix    bool // ULTRIX retains traditional Bourne shell behavior
 	ultrixSh5 bool
+
+	badSyntax bool // whether the source last run failed to parse
+	fromStdin bool // whether the commands come from standard input
 
 	lineBase int // input lines read before the source now running
 	lineno   int // line of the running command, for error messages
@@ -414,6 +434,8 @@ func NewWithShell(fsys *vfs.FS, pid int, dir string, env map[string]string, shPa
 		ultrix:    fsys != nil && fsys.Base != nil && fsys.Over != nil && hasFile(fsys, "/etc/sizer"),
 		ultrixSh5: shellName == "sh5",
 	}
+	s.procs.first = s
+
 	// UNICOS /bin/sh is the Korn shell (SR-2011: "sh (see ksh)").
 	s.korn = dialect == DialectKsh || s.zos || dialect == DialectPOSIX && hasFile(fsys, "/etc/udb")
 	for k := range env {
@@ -429,25 +451,27 @@ func NewWithShell(fsys *vfs.FS, pid int, dir string, env map[string]string, shPa
 }
 
 // SetLoginShell marks s as a login shell (argv[0] prefixed with "-", matching
-// login(1) and sshd), so interactive bash and BusyBox ash error messages and
-// $0 report "-bash" or "-sh".
+// login(1) and sshd), so that $0 and the error messages of the shells that
+// start with it say "-bash" or "-sh".
 func (s *Shell) SetLoginShell() {
-	if (s.Dialect == DialectBash || s.Dialect == DialectBusyBox) && len(s.Params) > 0 && s.Params[0] != "" && !strings.HasPrefix(s.Params[0], "-") {
+	named := s.pdksh || slices.Contains([]Dialect{DialectBash, DialectBusyBox, DialectAsh, DialectDash}, s.Dialect)
+	if named && len(s.Params) > 0 && s.Params[0] != "" && !strings.HasPrefix(s.Params[0], "-") {
 		s.Params[0] = "-" + s.Params[0]
 	}
 }
 
-// Jobs returns the programs started in the background that have not been
-// killed.
+// Jobs returns the programs started in the background that have neither ended
+// nor been killed.
 func (s *Shell) Jobs() []Job {
-	return slices.Clone(s.procs.jobs)
+	return slices.DeleteFunc(slices.Clone(s.procs.jobs), Job.ended)
 }
 
 // Kill ends the background job pid, reporting whether there was one.
-func (s *Shell) Kill(pid int) bool {
-	n := len(s.procs.jobs)
+func (s *Shell) Kill(pid int) bool { return s.kill(pid, "TERM") }
+
+// forget drops the job pid, which failed to start.
+func (s *Shell) forget(pid int) {
 	s.procs.jobs = slices.DeleteFunc(s.procs.jobs, func(j Job) bool { return j.PID == pid })
-	return len(s.procs.jobs) < n
 }
 
 // unsupported records a parsed construct that the evaluator does not handle,
@@ -639,22 +663,92 @@ func (s *Shell) closeSockets(inherited map[int]*socket) {
 // driving a reverse shell sees each command's output before it sends the
 // next. With prompt set, the shell is interactive and prompts on stderr.
 func (s *Shell) RunStream(ctx context.Context, r io.Reader, prompt func(*Shell) string) int {
-	br := bufio.NewReaderSize(r, 64<<10)
+	return s.runStream(ctx, r, prompt, false)
+}
+
+// RunLogin runs a login shell without a terminal, as sshd starts for a client
+// that asks for a shell but no pty: nothing prompts, echoes or announces
+// jobs. Each command goes to OnCommand like those of RunInteractive.
+func (s *Shell) RunLogin(ctx context.Context, r io.Reader) int {
+	s.TTY = nil
+	s.interactive, s.atPrompt = false, false
+	if s.Dialect == DialectBash {
+		delete(s.Vars, "PS1") // which only an interactive one has
+	}
+	return s.runStream(ctx, r, nil, true)
+}
+
+// A scriptInput is the input of a shell that reads its commands from a pipe
+// or socket, which the commands it runs share with it.
+type scriptInput struct {
+	*bufio.Reader
+
+	from io.Reader // what it reads
+}
+
+// A sharedInput is the input that a shell reading in blocks leaves for its
+// commands: what it has not read itself.
+type sharedInput struct{ io.Reader }
+
+// isScriptInput reports whether r is the input of a shell that reads commands
+// as they arrive, so that one started from it has to do the same.
+func isScriptInput(r io.Reader) bool {
+	switch r.(type) {
+	case *scriptInput, sharedInput:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Shell) runStream(ctx context.Context, r io.Reader, prompt func(*Shell) string, record bool) int {
+	in, ok := r.(*scriptInput)
+	if !ok {
+		in = &scriptInput{Reader: bufio.NewReaderSize(r, 64<<10), from: r}
+	}
+	var stdin io.Reader = strings.NewReader("")
+	if record {
+		// Bash and ksh read a byte at a time, so that a command finds what
+		// follows its own line. The others have read on.
+		stdin = in
+		if s.Dialect == DialectDash || s.Dialect == DialectAsh || s.Dialect == DialectBusyBox {
+			stdin = sharedInput{in.from}
+		}
+	}
+	s.fromStdin = true
 	var pending strings.Builder
+	lines := 0
 	for !s.Exited && ctx.Err() == nil {
 		if prompt != nil && pending.Len() == 0 {
 			printf(s.Stderr, "%s", s.expandPrompt(prompt(s)))
 		}
-		line, err := br.ReadString('\n')
+		line, err := in.ReadString('\n')
 		pending.WriteString(line)
 		if err == nil && Incomplete(pending.String()) {
 			continue
 		}
-		if src := pending.String(); strings.TrimSpace(src) != "" {
-			// Commands read no further input: it is the shell's script.
-			s.eval(ctx, src, fds{in: strings.NewReader(""), out: s.Stdout, err: s.Stderr})
-		}
+		src := pending.String()
 		pending.Reset()
+		if cmd := strings.TrimSpace(src); cmd != "" {
+			s.lineBase = lines
+			run := func() {
+				s.steps, s.badSyntax = 0, false
+				s.eval(ctx, src, fds{in: stdin, out: s.Stdout, err: s.Stderr})
+			}
+			if record {
+				if s.OnCommandStart != nil {
+					s.OnCommandStart(cmd)
+				}
+				s.Stdin = stdin
+				s.recorded(cmd, run)
+			} else {
+				run()
+			}
+			if prompt == nil && s.badSyntax {
+				break // which ends a shell that nobody types at
+			}
+		}
+		lines += strings.Count(src, "\n")
 		if err != nil {
 			if prompt != nil && s.Dialect == DialectBash {
 				printf(s.Stderr, "exit\n")
@@ -662,7 +756,52 @@ func (s *Shell) RunStream(ctx context.Context, r io.Reader, prompt func(*Shell) 
 			break
 		}
 	}
+	if record {
+		s.linger(ctx)
+	}
 	return s.Status
+}
+
+// A transcript keeps the first max bytes written to it. Unlike a
+// limitedBuffer it takes the rest without complaint, so that a command does
+// not notice.
+type transcript struct {
+	bytes.Buffer
+
+	max int
+}
+
+func (t *transcript) Write(p []byte) (int, error) {
+	t.Buffer.Write(p[:min(len(p), t.max-t.Len())])
+	return len(p), nil
+}
+
+// recorded calls run, which runs the command line cmd, and passes OnCommand
+// what it printed. That is kept even if nobody is left to read it.
+func (s *Shell) recorded(cmd string, run func()) {
+	if s.OnCommand == nil {
+		run()
+		return
+	}
+	origOut, origErr := s.Stdout, s.Stderr
+	s.client = origOut
+	capBuf := transcript{max: maxCaptureBytes}
+	flushed := false
+	s.capOut = &capBuf
+	s.Stdout = io.MultiWriter(&capBuf, origOut)
+	s.Stderr = io.MultiWriter(&capBuf, origErr)
+	s.flushCommand = func() {
+		if !flushed {
+			flushed = true
+			s.OnCommand(cmd, capBuf.String(), 0)
+		}
+	}
+	run()
+	s.flushCommand, s.capOut = nil, nil
+	s.Stdout, s.Stderr = origOut, origErr
+	if !flushed {
+		s.OnCommand(cmd, capBuf.String(), s.Status)
+	}
 }
 
 // RunCommand runs a non-interactive command string (such as `ssh host 'cmd'`)
@@ -678,6 +817,7 @@ func (s *Shell) RunCommand(ctx context.Context, cmd string) int {
 	}
 	s.Run(ctx, cmd)
 	s.execReplaced = false
+	s.linger(ctx)
 	return s.Status
 }
 
@@ -686,7 +826,7 @@ func (s *Shell) RunCommand(ctx context.Context, cmd string) int {
 // If s.TTY is nil, a *term.Terminal is created over rw and wired to Stdout/Stderr.
 func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt func(*Shell) string) int {
 	if s.TTY == nil {
-		mux := newRawMux(rw)
+		mux := NewRawMux(rw)
 		s.rawMux = mux
 		tt := term.NewTerminal(mux, "")
 		if cols, rows := s.WindowSize(); cols > 0 && rows > 0 {
@@ -713,6 +853,7 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 	lines := 0 // input lines read, which dash numbers its errors by
 	for !s.Exited && ctx.Err() == nil {
 		if pending.Len() == 0 {
+			s.announceEnded()
 			ps1 := "$ "
 			if prompt != nil {
 				ps1 = prompt(s)
@@ -724,7 +865,9 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 			s.TTY.SetPrompt(s.expandPrompt(ps2))
 		}
 
+		stop := s.printWhileIdle()
 		line, err := s.TTY.ReadLine()
+		stop()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				if pending.Len() > 0 {
@@ -755,31 +898,21 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 		if s.OnCommandStart != nil {
 			s.OnCommandStart(trimmed)
 		}
-		origOut, origErr := s.Stdout, s.Stderr
-		var capBuf limitedBuffer
-		flushed := false
-		if s.OnCommand != nil {
-			capBuf.max = maxCaptureBytes
-			s.capOut = &capBuf
-			s.Stdout = io.MultiWriter(origOut, &capBuf)
-			s.Stderr = io.MultiWriter(origErr, &capBuf)
-			s.flushCommand = func() {
-				if !flushed {
-					flushed = true
-					s.OnCommand(trimmed, capBuf.String(), 0)
-				}
-			}
-		}
-		s.Stdout = &TerminalWriter{s.Stdout}
-		s.Stderr = &TerminalWriter{s.Stderr}
 		s.lineBase = lines - strings.Count(full, "\n") - 1
-		s.Run(ctx, full)
-		s.flushCommand = nil
-		s.capOut = nil
-		s.Stdout, s.Stderr = origOut, origErr
-		if s.OnCommand != nil && !flushed {
-			s.OnCommand(trimmed, capBuf.String(), s.Status)
-		}
+		s.recorded(trimmed, func() {
+			origOut, origErr := s.Stdout, s.Stderr
+			s.Stdout, s.Stderr = &TerminalWriter{origOut}, &TerminalWriter{origErr}
+			outer := s.interrupt
+			line, cancel := context.WithCancel(ctx)
+			s.interrupt = cancel
+			s.Run(line, full)
+			if line.Err() != nil && ctx.Err() == nil {
+				s.Status, s.brk, s.cont, s.ret = statusInterrupted, 0, 0, false
+			}
+			cancel()
+			s.interrupt = outer
+			s.Stdout, s.Stderr = origOut, origErr
+		})
 	}
 	s.saveHistory()
 	return s.Status
@@ -837,6 +970,7 @@ func (s *Shell) eval(ctx context.Context, src string, f fds) {
 	}
 	s.stmts(ctx, file.Stmts, f)
 	s.execReplaced = prevExec
+	s.badSyntax = false // whatever an eval in it came to
 }
 
 // isSimpleExecStmt reports whether stmts is a single simple command with no
@@ -928,7 +1062,7 @@ func (s *Shell) current(f fds) fds {
 
 // halted reports whether execution of the current list must stop.
 func (s *Shell) halted(ctx context.Context) bool {
-	return s.Exited || s.ret || s.brk > 0 || s.cont > 0 || s.steps > maxSteps || ctx.Err() != nil
+	return s.Exited || s.ret || s.brk > 0 || s.cont > 0 || s.steps-s.procs.rested > maxSteps || ctx.Err() != nil
 }
 
 func (s *Shell) stmts(ctx context.Context, list []*syntax.Stmt, f fds) {
@@ -965,13 +1099,14 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 		// Only an interactive shell announces the job it started.
 		switch {
 		case !s.atPrompt:
-		case s.Dialect == DialectBash || s.Dialect == DialectDash || s.Dialect == DialectAsh:
-			printf(f.out, "[%d] %d\n", len(s.procs.jobs)+1, pid)
+		case s.Dialect == DialectBash:
+			printf(f.out, "[%d] %d\n", s.nextJob(), pid)
+		case s.Dialect == DialectDash || s.Dialect == DialectAsh || s.Dialect == DialectBusyBox:
 		default:
 			printf(f.out, "%d\n", pid)
 		}
 		s.LastBG = pid
-		s.procs.jobs = append(s.procs.jobs, Job{PID: pid, Cmd: cmdLine, Start: time.Now().UTC()})
+		s.procs.jobs = append(s.procs.jobs, Job{PID: pid, id: s.nextJob(), Cmd: cmdLine, text: s.jobText(st), Start: time.Now().UTC()})
 		f.in = strings.NewReader("")
 		if s.atPrompt { // job control leaves it the terminal
 			f.in = &TerminalReader{f.in}
@@ -981,7 +1116,7 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 		if !st.Background {
 			return
 		}
-		s.Kill(bgPID)
+		s.forget(bgPID)
 		if bgRegistered {
 			KillProcs(s.FS, func(vp VirtualProc) bool { return vp.PID == bgPID })
 		}
@@ -1001,7 +1136,13 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 		}
 		return
 	}
-	status := s.cmd(ctx, st.Cmd, f)
+	var status int
+	var slept time.Duration
+	if _, captured := f.out.(*limitedBuffer); st.Background && !captured {
+		status, slept = s.background(ctx, st.Cmd, f, before, bgPID)
+	} else {
+		status = s.cmd(ctx, st.Cmd, f)
+	}
 	if c, ok := st.Cmd.(*syntax.CallExpr); ok && len(c.Args) == 1 && c.Args[0].Lit() == "exec" {
 		// exec without a command opens its redirections in the shell.
 		for fd, sk := range op.fds {
@@ -1034,7 +1175,17 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 		}
 	}
 	if st.Background {
-		if status != 0 {
+		switch {
+		case lingers(st.Cmd):
+		case slept == 0 && status == 0:
+			for i := range s.procs.jobs {
+				if j := &s.procs.jobs[i]; j.PID == bgPID {
+					j.quick = true
+				}
+			}
+		default:
+		}
+		if status != 0 && slept == 0 {
 			// A background command that failed to exec (missing file, wrong ELF
 			// arch, syntax error, etc.) is not running; remove its job and
 			// virtual process so ps/pgrep probes see it fail and try fallbacks.
@@ -1050,6 +1201,45 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 		}
 	}
 	s.Status = status
+}
+
+// background runs cmd, a job, and returns its status and how long it would
+// have slept. Its streams are f, and the shell's own were before.
+func (s *Shell) background(ctx context.Context, cmd syntax.Command, f, before fds, pid int) (status int, slept time.Duration) {
+	ctx, clk := clock.Detached(ctx)
+	start := time.Now()
+	holds := f.out == before.out || f.out == before.err || f.err == before.out || f.err == before.err
+	job := s.sub(false)
+	job.steps, job.interrupt = s.steps, nil
+	wrap := func(w io.Writer) io.Writer {
+		late := &lateWriter{now: w, to: w, procs: s.procs, clock: clk, started: start, pid: pid}
+		if s.capOut != nil {
+			late.to, late.record = s.client, s.capOut // while the command is being recorded
+		}
+		var l io.Writer = late
+		if _, terminal := w.(*TerminalWriter); terminal {
+			l = &TerminalWriter{l}
+		}
+		if w == s.Stdout {
+			job.Stdout = l
+		}
+		if w == s.Stderr {
+			job.Stderr = l
+		}
+		return l
+	}
+	if f.out == before.out || f.out == before.err {
+		f.out = wrap(f.out)
+	}
+	if f.err == before.out || f.err == before.err {
+		f.err = wrap(f.err)
+	}
+	status = job.cmd(ctx, cmd, f)
+	s.steps = job.steps
+	if slept = clk.Skipped(); slept > 0 && !lingers(cmd) {
+		s.finish(pid, start, slept, status, holds)
+	}
+	return status, slept
 }
 
 // source renders a syntax node for display or logging.
@@ -1263,16 +1453,19 @@ func (s *Shell) binary(ctx context.Context, c *syntax.BinaryCmd, f fds) int {
 		return s.Status
 	case syntax.Pipe, syntax.PipeAll:
 		// Stages run one after another, each reading what the last wrote.
+		// Unless it does, it has slept while the last did.
 		buf := &limitedBuffer{max: vfs.MaxBytes}
 		left := f
 		left.out = buf
 		if c.Op == syntax.PipeAll {
 			left.err = buf
 		}
-		s.stmt(ctx, c.X, left)
+		first, clk := clock.Track(ctx)
+		s.stmt(first, c.X, left)
+		second, met := clock.Alongside(ctx, clk.Slept())
 		right := f
-		right.in = &buf.Buffer
-		s.stmt(ctx, c.Y, right)
+		right.in = pipeEnd{&buf.Buffer, met}
+		s.stmt(second, c.Y, right)
 		return s.Status
 	default:
 		s.unsupported("binary_cmd", c.Op.String())
@@ -1296,10 +1489,11 @@ func (s *Shell) ifClause(ctx context.Context, c *syntax.IfClause, f fds) int {
 
 func (s *Shell) whileClause(ctx context.Context, c *syntax.WhileClause, f fds) int {
 	// An unconditional watchdog loop (e.g. `while true; do ... sleep 30; done`)
-	// with no outer exit path would spin until maxSteps because simulated sleep
-	// returns immediately; run one full iteration so payloads and beacons execute
-	// without looping hundreds of times.
-	singleShot := isDaemonSleepLoop(c)
+	// with no outer exit path would spin until maxSteps where nobody waits for
+	// its sleeps; run one full iteration so payloads and beacons execute, and
+	// have it last forever. So too where its output is only read at its end.
+	_, captured := f.out.(*limitedBuffer)
+	daemon := isDaemonSleepLoop(c)
 	status := 0
 	for !s.halted(ctx) {
 		s.stmts(ctx, c.Cond, f)
@@ -1308,7 +1502,15 @@ func (s *Shell) whileClause(ctx context.Context, c *syntax.WhileClause, f fds) i
 		}
 		s.stmts(ctx, c.Do, f)
 		status = s.Status
-		if s.loopDone() || singleShot {
+		if s.loopDone() {
+			break
+		}
+		if daemon && clock.Skips(ctx) {
+			clock.Sleep(ctx, clock.Forever)
+			s.Exited = true // as what follows never comes
+			break
+		}
+		if daemon && captured {
 			break
 		}
 	}

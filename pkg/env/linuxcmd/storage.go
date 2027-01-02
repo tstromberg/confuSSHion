@@ -3,7 +3,6 @@ package linuxcmd
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"path"
 	"slices"
 	"strconv"
@@ -21,6 +20,7 @@ type MountInfo struct {
 	SizeKB     uint64
 	UsedKB     uint64
 	AvailKB    uint64
+	Dummy      bool // whether df lists it only with -a
 }
 
 // DiskDevice describes a Linux block device, partition, or device-mapper volume
@@ -79,194 +79,6 @@ func FormatProcMounts(mounts []MountInfo) string {
 		fmt.Fprintf(&sb, "%s %s %s %s 0 0\n", mnt.Device, mnt.Mountpoint, mnt.FSType, mnt.Options)
 	}
 	return sb.String()
-}
-
-// GNUHumanKB formats a KiB quantity using GNU coreutils df -h ceiling rules.
-func GNUHumanKB(kb uint64) string {
-	if kb == 0 {
-		return "0"
-	}
-	switch {
-	case kb >= 1<<30:
-		val := float64(kb) / (1 << 30)
-		if val < 10.0 {
-			return fmt.Sprintf("%.1fT", math.Ceil(val*10)/10)
-		}
-		return fmt.Sprintf("%.0fT", math.Ceil(val))
-	case kb >= 1<<20:
-		val := float64(kb) / (1 << 20)
-		if val < 10.0 {
-			return fmt.Sprintf("%.1fG", math.Ceil(val*10)/10)
-		}
-		return fmt.Sprintf("%.0fG", math.Ceil(val))
-	case kb >= 1<<10:
-		val := float64(kb) / (1 << 10)
-		if val < 10.0 {
-			return fmt.Sprintf("%.1fM", math.Ceil(val*10)/10)
-		}
-		return fmt.Sprintf("%.0fM", math.Ceil(val))
-	default:
-		return fmt.Sprintf("%dK", kb)
-	}
-}
-
-// GNUUsePct computes GNU coreutils df Use% as ceil(Used * 100 / (Used + Avail)).
-func GNUUsePct(usedKB, availKB uint64) uint64 {
-	if usedKB == 0 {
-		return 0
-	}
-	nonRoot := usedKB + availKB
-	if nonRoot == 0 {
-		return 100
-	}
-	return (usedKB*100 + nonRoot - 1) / nonRoot
-}
-
-func longestMountMatch(absPath string, mounts []MountInfo) *MountInfo {
-	var best *MountInfo
-	bestLen := -1
-	for i := range mounts {
-		mnt := &mounts[i]
-		if mnt.SizeKB == 0 {
-			continue
-		}
-		mp := mnt.Mountpoint
-		matched := absPath == mp || mp == "/" || strings.HasPrefix(absPath, mp+"/")
-		if matched && len(mp) > bestLen {
-			best = mnt
-			bestLen = len(mp)
-		}
-	}
-	return best
-}
-
-// RunDf implements GNU coreutils df(1) with -h, -T, -m, -k, -P, -a, and path filtering.
-func RunDf(proc *shell.Proc, mounts []MountInfo) int {
-	var human, showType, megabytes, showAll, posix bool
-	var operands []string
-	endOpts := false
-	for idx := 1; idx < len(proc.Args); idx++ {
-		arg := proc.Args[idx]
-		if !endOpts && arg == "--" {
-			endOpts = true
-			continue
-		}
-		if !endOpts && strings.HasPrefix(arg, "--") {
-			switch arg {
-			case "--human-readable":
-				human = true
-			case "--print-type":
-				showType = true
-			case "--megabytes":
-				megabytes = true
-			case "--portability":
-				posix = true
-			case "--all":
-				showAll = true
-			default:
-			}
-			continue
-		}
-		if !endOpts && len(arg) > 1 && arg[0] == '-' {
-			for ci := 1; ci < len(arg); ci++ {
-				switch arg[ci] {
-				case 'h':
-					human = true
-				case 'T':
-					showType = true
-				case 'm':
-					megabytes = true
-				case 'k':
-					human = false
-					megabytes = false
-				case 'P':
-					posix = true
-				case 'a':
-					showAll = true
-				default:
-				}
-			}
-			continue
-		}
-		operands = append(operands, arg)
-	}
-
-	var selected []MountInfo
-	exitCode := 0
-	if len(operands) > 0 {
-		for _, op := range operands {
-			absPath := proc.Abs(op)
-			if _, err := proc.Sh.FS.Stat(absPath); err != nil {
-				proc.Errorf("df: %s: No such file or directory", op)
-				exitCode = 1
-				continue
-			}
-			if match := longestMountMatch(absPath, mounts); match != nil {
-				selected = append(selected, *match)
-			}
-		}
-		if len(selected) == 0 {
-			return exitCode
-		}
-	} else {
-		for i := range mounts {
-			if mounts[i].SizeKB > 0 || showAll {
-				selected = append(selected, mounts[i])
-			}
-		}
-	}
-
-	div := uint64(1)
-	sizeHdr := "1K-blocks"
-	useHdr := "Use%"
-	if posix {
-		sizeHdr = "1024-blocks"
-		useHdr = "Capacity"
-	}
-	if megabytes && !human {
-		div = 1024
-		sizeHdr = "1M-blocks"
-	}
-	devWidth := 15
-	for i := range selected {
-		if len(selected[i].Device) > devWidth {
-			devWidth = len(selected[i].Device)
-		}
-	}
-
-	switch {
-	case showType && human:
-		proc.Printf("%-*s %-9s %6s %6s %6s %5s %s\n", devWidth, "Filesystem", "Type", "Size", "Used", "Avail", useHdr, "Mounted on")
-	case showType:
-		proc.Printf("%-*s %-9s %11s %11s %11s %5s %s\n", devWidth, "Filesystem", "Type", sizeHdr, "Used", "Available", useHdr, "Mounted on")
-	case human:
-		proc.Printf("%-*s %6s %6s %6s %5s %s\n", devWidth, "Filesystem", "Size", "Used", "Avail", useHdr, "Mounted on")
-	default:
-		proc.Printf("%-*s %11s %11s %11s %5s %s\n", devWidth, "Filesystem", sizeHdr, "Used", "Available", useHdr, "Mounted on")
-	}
-
-	for i := range selected {
-		mnt := &selected[i]
-		pctStr := "-"
-		if mnt.SizeKB > 0 {
-			pctStr = fmt.Sprintf("%d%%", GNUUsePct(mnt.UsedKB, mnt.AvailKB))
-		}
-		switch {
-		case showType && human:
-			proc.Printf("%-*s %-9s %6s %6s %6s %5s %s\n",
-				devWidth, mnt.Device, mnt.FSType, GNUHumanKB(mnt.SizeKB), GNUHumanKB(mnt.UsedKB), GNUHumanKB(mnt.AvailKB), pctStr, mnt.Mountpoint)
-		case showType:
-			proc.Printf("%-*s %-9s %11d %11d %11d %5s %s\n",
-				devWidth, mnt.Device, mnt.FSType, mnt.SizeKB/div, mnt.UsedKB/div, mnt.AvailKB/div, pctStr, mnt.Mountpoint)
-		case human:
-			proc.Printf("%-*s %6s %6s %6s %5s %s\n",
-				devWidth, mnt.Device, GNUHumanKB(mnt.SizeKB), GNUHumanKB(mnt.UsedKB), GNUHumanKB(mnt.AvailKB), pctStr, mnt.Mountpoint)
-		default:
-			proc.Printf("%-*s %11d %11d %11d %5s %s\n",
-				devWidth, mnt.Device, mnt.SizeKB/div, mnt.UsedKB/div, mnt.AvailKB/div, pctStr, mnt.Mountpoint)
-		}
-	}
-	return exitCode
 }
 
 // RunMount implements Linux util-linux mount(8) listing and permission checks.

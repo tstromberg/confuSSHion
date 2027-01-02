@@ -141,7 +141,8 @@ func (e *Env) RunInteractive(
 			onStart(line)
 		}
 		var capture bytes.Buffer
-		s.out, s.errw = io.MultiWriter(s.tty, &capture), io.MultiWriter(s.tty, &capture)
+		// The capture comes first: it still has what a client that is gone misses.
+		s.out, s.errw = io.MultiWriter(&capture, s.tty), io.MultiWriter(&capture, s.tty)
 		s.execLine(ctx, line)
 		code := 0
 		switch {

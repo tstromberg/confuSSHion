@@ -46,7 +46,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
 	reg(shell.Bash, "/usr/bin/sh", "/bin/sh")
 	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
-	reg(linuxcmd.CmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(linuxcmd.Stat("9.6"), "/usr/bin/stat", "/bin/stat")
 	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(posixcmd.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
 	reg(posixcmd.CmdGNUCat, "/usr/bin/cat", "/bin/cat")
@@ -222,6 +222,7 @@ var lscpuLines = []string{
 	"    CPU max MHz:          4136.7178",
 	"    CPU min MHz:          1500.0000",
 	"    BogoMIPS:             7386.92",
+	"    Flags:                " + cpuFlags,
 	"Virtualization features:  ",
 	"  Virtualization:         AMD-V",
 	"Caches (sum of all):      ",
@@ -232,6 +233,22 @@ var lscpuLines = []string{
 	"NUMA:                     ",
 	"  NUMA node(s):           1",
 	fmt.Sprintf("  NUMA node0 CPU(s):      0-%d", cpuCores-1),
+	"Vulnerabilities:",
+	"  Gather data sampling:   Not affected",
+	"  Itlb multihit:          Not affected",
+	"  L1tf:                   Not affected",
+	"  Mds:                    Not affected",
+	"  Meltdown:               Not affected",
+	"  Mmio stale data:        Not affected",
+	"  Reg file data sampling: Not affected",
+	"  Retbleed:               Not affected",
+	"  Spec rstack overflow:   Mitigation; Safe RET",
+	"  Spec store bypass:      Mitigation; Speculative Store Bypass disabled via prctl",
+	"  Spectre v1:             Mitigation; usercopy/swapgs barriers and __user pointer sanitization",
+	"  Spectre v2:             Mitigation; Retpolines; IBPB conditional; IBRS_FW; STIBP disabled; RSB filling; " +
+		"PBRSB-eIBRS Not affected; BHI Not affected",
+	"  Srbds:                  Not affected",
+	"  Tsx async abort:        Not affected",
 }
 
 func fedoraDisks() []linuxcmd.DiskDevice {
@@ -350,31 +367,15 @@ func fedoraDisks() []linuxcmd.DiskDevice {
 }
 
 func fedoraMounts() []linuxcmd.MountInfo {
-	return []linuxcmd.MountInfo{
-		{Device: "sysfs", Mountpoint: "/sys", FSType: "sysfs", Options: "rw,seclabel,nosuid,nodev,noexec,relatime"},
-		{Device: "proc", Mountpoint: "/proc", FSType: "proc", Options: "rw,nosuid,nodev,noexec,relatime"},
-		{Device: "selinuxfs", Mountpoint: "/sys/fs/selinux", FSType: "selinuxfs", Options: "rw,nosuid,noexec,relatime"},
-		{
-			Device: "/dev/mapper/fedora-root", Mountpoint: "/", FSType: "xfs",
-			Options: "rw,seclabel,relatime,attr2,inode64,logbufs=8,logbsize=32k,noquota",
-			SizeKB:  471859200, UsedKB: 44040192, AvailKB: 427819008,
-		},
-		{
-			Device: "devtmpfs", Mountpoint: "/dev", FSType: "devtmpfs",
-			Options: "rw,seclabel,nosuid,size=16401408k,nr_inodes=4100352,mode=755",
-			SizeKB:  16401408, UsedKB: 0, AvailKB: 16401408,
-		},
-		{Device: "devpts", Mountpoint: "/dev/pts", FSType: "devpts", Options: "rw,seclabel,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=000"},
-		{
-			Device: "tmpfs", Mountpoint: "/dev/shm", FSType: "tmpfs",
-			Options: "rw,seclabel,nosuid,nodev",
-			SizeKB:  16421320, UsedKB: 0, AvailKB: 16421320,
-		},
-		{
-			Device: "tmpfs", Mountpoint: "/run", FSType: "tmpfs",
-			Options: "rw,seclabel,nosuid,nodev,size=6568528k,nr_inodes=819200,mode=755",
-			SizeKB:  6568528, UsedKB: 1536, AvailKB: 6566992,
-		},
+	root := linuxcmd.MountInfo{
+		Device: "/dev/mapper/fedora-root", Mountpoint: "/", FSType: "xfs",
+		Options: "rw,seclabel,relatime,attr2,inode64,logbufs=8,logbsize=32k,noquota",
+		SizeKB:  471859200, UsedKB: 44040192, AvailKB: 427819008,
+	}
+	mounts := linuxcmd.SystemMounts(linuxcmd.RootFirst, &root, memTotalKB, 1536, true)
+	at := slices.IndexFunc(mounts, func(m linuxcmd.MountInfo) bool { return m.Mountpoint == "/sys/fs/bpf" })
+	mounts = slices.Insert(mounts, at, linuxcmd.EFIVars(true))
+	return append(mounts, []linuxcmd.MountInfo{
 		{
 			Device: "tmpfs", Mountpoint: "/tmp", FSType: "tmpfs",
 			Options: "rw,seclabel,nosuid,nodev",
@@ -390,7 +391,7 @@ func fedoraMounts() []linuxcmd.MountInfo {
 			Options: "rw,relatime,fmask=0077,dmask=0077,codepage=437,iocharset=ascii,shortname=winnt,errors=remount-ro",
 			SizeKB:  613184, UsedKB: 7168, AvailKB: 606016,
 		},
-	}
+	}...)
 }
 
 func fedoraProcMounts() string     { return linuxcmd.FormatProcMounts(fedoraMounts()) }

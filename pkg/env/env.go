@@ -137,6 +137,10 @@ type ExecRequest struct {
 	Cmd      string
 }
 
+// Piped marks the connection to an interactive session as not being a
+// terminal, as of a client that did not ask for one.
+type Piped struct{ io.ReadWriter }
+
 // ContainerConfig describes a simulated container's execution environment.
 type ContainerConfig struct {
 	Image, Hostname, WorkDir string
@@ -149,9 +153,10 @@ type ContainerConfig struct {
 	Layer                    *vfs.Overlay // what it has written, kept by its runtime; nil for nothing yet
 	HostPID, HostNetwork     bool
 	Privileged               bool
-	Pod                      bool // whether Kubernetes runs it, rather than Docker
-	Exec                     bool // whether the command joins Argv, rather than being it
-	Script                   bool // whether Stdin is a script for a shell
+	Pod                      bool   // whether Kubernetes runs it, rather than Docker
+	Exec                     bool   // whether the command joins Argv, rather than being it
+	Script                   bool   // whether Stdin is a script for a shell
+	MAC                      string // of eth0, or "" to have one made up
 }
 
 // ContainerMount maps a path in the persona's VFS into the container's VFS.

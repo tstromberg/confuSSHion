@@ -8,6 +8,7 @@ package raspios
 import (
 	"context"
 	"debug/elf"
+	_ "embed"
 	"encoding/binary"
 	"fmt"
 	"io/fs"
@@ -35,6 +36,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/vite"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
+
+// packaged is what packages of Debian 13 and Raspberry Pi OS own; see env.Installation.
+//
+//go:embed packaged.txt
+var packaged string
 
 const (
 	// DefaultSSHBanner is the stock OpenSSH banner on Raspberry Pi OS Trixie.
@@ -405,6 +411,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	} {
 		putExec("/usr/sbin/" + name)
 	}
+	(&env.Installation{
+		Packaged:  packaged,
+		Built:     time.Date(2025, 6, 4, 0, 0, 0, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -273),
+		Commands:  linuxfs.Command(stub),
+	}).Date(nodes, now)
 }
 
 func (e *Env) populateBaseConfigs(nodes map[string]*vfs.Node, now time.Time, putFile func(string, string, fs.FileMode)) {
@@ -641,11 +653,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, _ time.Time, putFil
 			"vc4 393216 0 - Live 0xffff80007a060000\n"+
 			"macb 61440 0 - Live 0xffff80007a040000\n"+
 			"overlay 172032 6 - Live 0xffff80007a010000\n", 0o444)
-	putFile("/proc/mounts",
-		"/dev/mmcblk0p2 / ext4 rw,noatime 0 0\n"+
-			"/dev/mmcblk0p1 /boot/firmware vfat rw,relatime 0 0\n"+
-			"proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n"+
-			"sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0\n", 0o444)
+	putFile("/proc/mounts", linuxcmd.FormatProcMounts(raspiosMounts()), 0o444)
 	putFile("/proc/1/cmdline", "/sbin/init\x00", 0o444)
 	putFile("/proc/self/status",
 		"Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t712\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n", 0o444)

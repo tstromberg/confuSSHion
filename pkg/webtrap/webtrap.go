@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/openwebui"
@@ -41,7 +42,8 @@ const (
 	// master's 64 KiB per event.
 	maxBodyPreview     = 32 << 10
 	sniffTimeout       = 10 * time.Second
-	httpCommandTimeout = 30 * time.Second
+	httpCommandTimeout = 30 * time.Second // sleeps aside
+	writeTimeout       = 30 * time.Second
 	// backgroundTimeout bounds work an application puts off, the wait for a
 	// slot included.
 	backgroundTimeout  = 2 * time.Minute
@@ -182,7 +184,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if readErr != nil {
 		klog.Infof("webtrap: body from %s cut at %d bytes: %v", r.RemoteAddr, len(body), readErr)
 	}
-	ctx := r.Context()
+	ctx := context.WithValue(r.Context(), clock.HoldKey{}, func(d time.Duration) {
+		// The read deadline would pass for the client having left.
+		rc := http.NewResponseController(w)
+		for _, err := range []error{
+			rc.SetReadDeadline(time.Time{}),
+			rc.SetWriteDeadline(time.Now().Add(min(d, clock.MaxSession) + httpCommandTimeout + writeTimeout)),
+		} {
+			if err != nil {
+				klog.V(2).Infof("webtrap: sleep from=%s: %v", r.RemoteAddr, err) // not every writer has deadlines
+			}
+		}
+	})
 	scheme := "http"
 	if site.TLS || r.TLS != nil {
 		scheme = "https"
@@ -211,8 +224,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return res.Stdout, res.Stderr
 	}
 	var resp webapp.Response
+	r = r.WithContext(ctx)
 	r = webapp.WithResultRunner(r, runResult)
-	r = webapp.WithContainerRunner(r, func(method, user, cmd string, container *env.ContainerConfig) webapp.Result {
+	r = webapp.WithContainerRunner(r, func(ctx context.Context, method, user, cmd string, container *env.ContainerConfig) webapp.Result {
 		return x.record(ctx, method, user, cmd, "", false, container)
 	})
 	r = webapp.WithObservedRunner(r, func(method, user, cmd, evidence string) webapp.Result {
@@ -399,9 +413,15 @@ func (x *exchange) record(
 		// connection immediately after sending a command (cancelling
 		// r.Context()). Detach command execution with a bounded timeout so
 		// outbound wget/curl fetches, shell simulation, and sample uploads
-		// still complete.
+		// still complete. A command sleeps for as long as the client waits.
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), httpCommandTimeout)
+		if clock.Known(ctx) { // nobody waits for it
+			ctx = context.WithoutCancel(ctx)
+		} else {
+			ctx, cancel = clock.Attached(ctx)
+			defer cancel()
+		}
+		ctx, cancel = clock.WithBudget(ctx, httpCommandTimeout)
 		defer cancel()
 	}
 	x.tripped = true
@@ -427,11 +447,12 @@ func (s *Server) background(x *exchange, f func(*http.Request)) {
 		klog.Warningf("webtrap: too busy for background work of %s %s from=%s", x.r.Method, x.r.URL.Path, x.r.RemoteAddr)
 		return
 	}
+	ctx, _ = clock.Detached(ctx)
 	y := &exchange{
 		s: s, r: x.r, body: x.body, preview: x.preview, captureNote: x.captureNote, scheme: x.scheme, authBody: x.authBody, requestID: x.requestID, detached: true,
 	}
 	r := x.r.Clone(ctx)
-	r = webapp.WithContainerRunner(r, func(method, user, cmd string, container *env.ContainerConfig) webapp.Result {
+	r = webapp.WithContainerRunner(r, func(ctx context.Context, method, user, cmd string, container *env.ContainerConfig) webapp.Result {
 		return y.record(ctx, method, user, cmd, "", false, container)
 	})
 	r = webapp.WithSubmissionRecorder(r, func(method, user, submitted string) {
@@ -573,7 +594,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCfg *tls.Config)
 		Handler:           s,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      writeTimeout,
 		IdleTimeout:       60 * time.Second,
 		ErrorLog:          log.New(io.Discard, "", 0), // TLS handshake noise from scanners
 		BaseContext:       func(net.Listener) context.Context { return ctx },

@@ -461,6 +461,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			}
 		}
 	}
+	(&env.Installation{
+		Built:     time.Date(2013, 11, 5, 9, 38, 33, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -1204),
+	}).Date(nodes, now)
 }
 
 func (e *Env) populateBaseConfigs(nodes map[string]*vfs.Node, now time.Time) {

@@ -71,7 +71,7 @@ func TestUbuntuGPUCommandsLLMFree(t *testing.T) {
 		{"lspci", "GeForce RTX 4090"},
 		{"dmidecode", "Supermicro"},
 		{"free -m | grep Mem | awk '{print $2}'", "64270"},
-		{"df -h | head -n 2 | awk 'FNR == 2 {print $2;}'", "938G"},
+		{"df -h | head -n 2 | awk 'FNR == 2 {print $2;}'", "6.3G"},
 		{"cat /proc/cpuinfo | grep model | grep name | wc -l", "16"},
 		{"ls -lh $(which ls)", "/usr/bin/ls"},
 		{"systemctl status docker", "active (running)"},
@@ -277,11 +277,11 @@ func TestUbuntuTopWAndDf(t *testing.T) {
 		t.Errorf("w -i missing FROM column:\n%s", stdout)
 	}
 
-	// df respects -h, -T, and default 1K-blocks while keeping / on line 2.
+	// df respects -h, -T, and default 1K-blocks, and hides devtmpfs as Ubuntu's does.
 	if code, stdout, _ = run(t, sh, outBuf, errBuf, `df`); code != 0 || !strings.Contains(stdout, "1K-blocks") || !strings.Contains(stdout, "982874112") {
 		t.Errorf("df without -h => code=%d stdout=%q", code, stdout)
 	}
-	if code, stdout, _ = run(t, sh, outBuf, errBuf, `df -hT`); code != 0 || !strings.Contains(stdout, "ext4") || !strings.Contains(stdout, "devtmpfs") {
+	if code, stdout, _ = run(t, sh, outBuf, errBuf, `df -hT`); code != 0 || !strings.Contains(stdout, "ext4") || strings.Contains(stdout, "devtmpfs") {
 		t.Errorf("df -hT => code=%d stdout=%q", code, stdout)
 	}
 }
@@ -394,7 +394,7 @@ func TestUbuntuStorageAndDeviceConsistency(t *testing.T) {
 		{"lsblk -J", []string{`"blockdevices"`, `"nvme0n1"`, `"children"`}},
 		{"blkid", []string{`UUID="A1B2-C3D4"`, `UUID="a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d"`, `UUID="88d1e420-1c7a-4b92-9f11-4c22e81b9a03"`}},
 		{"df -h / /srv/models", []string{"/dev/nvme0n1p2", "/dev/nvme1n1p1"}},
-		{"mount", []string{"/dev/nvme0n1p1 on /boot/efi type vfat", "proc on /proc type proc", "sysfs on /sys type sysfs", "devtmpfs on /dev type devtmpfs"}},
+		{"mount", []string{"/dev/nvme0n1p1 on /boot/efi type vfat", "proc on /proc type proc", "sysfs on /sys type sysfs", "udev on /dev type devtmpfs"}},
 		{"findmnt", []string{"TARGET", "/boot/efi", "/srv/models"}},
 		{"swapon --show", []string{"/swap.img", "file"}},
 		{"swapon -s", []string{"/swap.img", "8388604"}},
@@ -735,7 +735,7 @@ func TestUbuntuSimLog8b1c64531aaf(t *testing.T) {
 		{"13", `top`, 1, unchecked, "top: failed tty get\n"},
 		{"14", `uname`, 0, "Linux\n", unchecked},
 		{"16", `whoami`, 0, "deploy\n", unchecked},
-		{"18", `df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`, 0, "938G\n", unchecked},
+		{"18", `df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`, 0, "6.3G\n", unchecked},
 	} {
 		code, stdout, stderr = execCmd(tc.cmd)
 		if code != tc.code || tc.stdout != unchecked && stdout != tc.stdout || tc.stderr != unchecked && stderr != tc.stderr {

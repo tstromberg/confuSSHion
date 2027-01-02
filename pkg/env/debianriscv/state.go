@@ -35,89 +35,26 @@ func (e *Env) defaultInterfaces() []Interface {
 }
 
 func defaultMounts() []linuxcmd.MountInfo {
-	return []linuxcmd.MountInfo{
-		{
-			Device:     "sysfs",
-			Mountpoint: "/sys",
-			FSType:     "sysfs",
-			Options:    "rw,nosuid,nodev,noexec,relatime",
-		},
-		{
-			Device:     "proc",
-			Mountpoint: "/proc",
-			FSType:     "proc",
-			Options:    "rw,nosuid,nodev,noexec,relatime",
-		},
-		{
-			Device:     "/dev/mmcblk0p2",
-			Mountpoint: "/",
-			FSType:     "ext4",
-			Options:    "rw,relatime,errors=remount-ro",
-			SizeKB:     59812864,
-			UsedKB:     8914320,
-			AvailKB:    47821984,
-		},
-		{
-			Device:     "devtmpfs",
-			Mountpoint: "/dev",
-			FSType:     "devtmpfs",
-			Options:    "rw,nosuid,size=4001200k,nr_inodes=1000300,mode=755",
-			SizeKB:     4001200,
-			UsedKB:     0,
-			AvailKB:    4001200,
-		},
-		{
-			Device:     "devpts",
-			Mountpoint: "/dev/pts",
-			FSType:     "devpts",
-			Options:    "rw,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=000",
-		},
-		{
-			Device:     "tmpfs",
-			Mountpoint: "/run",
-			FSType:     "tmpfs",
-			Options:    "rw,nosuid,nodev,noexec,relatime,size=805844k,mode=755",
-			SizeKB:     805844,
-			UsedKB:     1428,
-			AvailKB:    804416,
-		},
-		{
-			Device:     "tmpfs",
-			Mountpoint: "/dev/shm",
-			FSType:     "tmpfs",
-			Options:    "rw,nosuid,nodev",
-			SizeKB:     4029204,
-			UsedKB:     0,
-			AvailKB:    4029204,
-		},
-		{
-			Device:     "/dev/mmcblk0p1",
-			Mountpoint: "/boot",
-			FSType:     "ext4",
-			Options:    "rw,relatime",
-			SizeKB:     497664,
-			UsedKB:     94112,
-			AvailKB:    377600,
-		},
-		{
-			Device:     "/dev/nvme0n1p1",
-			Mountpoint: "/srv/build",
-			FSType:     "ext4",
-			Options:    "rw,noatime",
-			SizeKB:     245981184,
-			UsedKB:     59244544,
-			AvailKB:    168820736,
-		},
-		{
-			Device:     "tmpfs",
-			Mountpoint: "/tmp",
-			FSType:     "tmpfs",
-			Options:    "rw,nosuid,nodev,relatime",
-			SizeKB:     4029204,
-			UsedKB:     128,
-			AvailKB:    4029076,
-		},
+	const ramKB = 8058408
+	root := linuxcmd.MountInfo{
+		Device: "/dev/mmcblk0p2", Mountpoint: "/", FSType: "ext4", Options: "rw,relatime,errors=remount-ro",
+		SizeKB: 59812864, UsedKB: 8914320, AvailKB: 47821984,
 	}
+	return append(linuxcmd.SystemMounts(linuxcmd.Initramfs, &root, ramKB, 1428, false), []linuxcmd.MountInfo{
+		linuxcmd.JournaldCredentials(),
+		{
+			Device: "tmpfs", Mountpoint: "/tmp", FSType: "tmpfs", Options: "rw,nosuid,nodev,nr_inodes=1048576,inode64",
+			SizeKB: ramKB / 2, UsedKB: 128, AvailKB: ramKB/2 - 128,
+		},
+		{
+			Device: "/dev/mmcblk0p1", Mountpoint: "/boot", FSType: "ext4", Options: "rw,relatime",
+			SizeKB: 497664, UsedKB: 94112, AvailKB: 377600,
+		},
+		{
+			Device: "/dev/nvme0n1p1", Mountpoint: "/srv/build", FSType: "ext4", Options: "rw,noatime",
+			SizeKB: 245981184, UsedKB: 59244544, AvailKB: 168820736,
+		},
+	}...)
 }
 
 func defaultDisks() []linuxcmd.DiskDevice {

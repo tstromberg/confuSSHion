@@ -44,7 +44,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
 	reg(shell.Bash, "/usr/bin/sh", "/bin/sh")
 	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
-	reg(linuxcmd.CmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(linuxcmd.Stat("9.4"), "/usr/bin/stat", "/bin/stat")
 	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(posixcmd.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
 	reg(posixcmd.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
@@ -197,19 +197,31 @@ func (e *Env) Commands() map[string]shell.Command {
 	return cmds
 }
 
-// lscpuLines is lscpu's output on this machine.
+// lscpuLines is what lscpu prints on a terminal. Each four cores share 16 MiB
+// of L3 cache.
 var lscpuLines = []string{
-	"Architecture:             loongarch64",
-	"  Byte Order:             Little Endian",
-	fmt.Sprintf("CPU(s):                   %d", cpuCores),
-	fmt.Sprintf("  On-line CPU(s) list:    0-%d", cpuCores-1),
-	fmt.Sprintf("Model name:               %s", cpuModelName),
-	"  CPU family:             Loongson-64bit",
-	"  Thread(s) per core:     1",
-	fmt.Sprintf("  Core(s) per socket:     %d", cpuCores),
-	"  Socket(s):              1",
-	"  BogoMIPS:               4400.00",
-	"  Flags:                  cpucfg lam ual fpu lsx lasx crc32 complex crypto lspw lvz lbt_x86 lbt_arm lbt_mips",
+	"Architecture: loongarch64",
+	"  CPU op-mode(s): 32-bit, 64-bit",
+	"  Address sizes: 48 bits physical, 48 bits virtual",
+	"  Byte Order: Little Endian",
+	fmt.Sprintf("CPU(s): %d", cpuCores),
+	fmt.Sprintf("  On-line CPU(s) list: 0-%d", cpuCores-1),
+	"Model name: " + cpuModelName,
+	"  CPU family: Loongson-64bit",
+	"  Model: 0x11",
+	"  Thread(s) per core: 1",
+	fmt.Sprintf("  Core(s) per socket: %d", cpuCores),
+	"  Socket(s): 1",
+	"  BogoMIPS: 4400.00",
+	"  Flags: " + cpuFeatures,
+	"Caches (sum of all):",
+	"  L1d: 1 MiB (16 instances)",
+	"  L1i: 1 MiB (16 instances)",
+	"  L2: 4 MiB (16 instances)",
+	"  L3: 64 MiB (4 instances)",
+	"NUMA:",
+	"  NUMA node(s): 1",
+	fmt.Sprintf("  NUMA node0 CPU(s): 0-%d", cpuCores-1),
 }
 
 func openEulerDisks() []linuxcmd.DiskDevice {
@@ -327,31 +339,12 @@ func openEulerDisks() []linuxcmd.DiskDevice {
 }
 
 func openEulerMounts() []linuxcmd.MountInfo {
-	return []linuxcmd.MountInfo{
-		{Device: "sysfs", Mountpoint: "/sys", FSType: "sysfs", Options: "rw,seclabel,nosuid,nodev,noexec,relatime"},
-		{Device: "proc", Mountpoint: "/proc", FSType: "proc", Options: "rw,nosuid,nodev,noexec,relatime"},
-		{Device: "selinuxfs", Mountpoint: "/sys/fs/selinux", FSType: "selinuxfs", Options: "rw,nosuid,noexec,relatime"},
-		{
-			Device: "/dev/mapper/openeuler-root", Mountpoint: "/", FSType: "xfs",
-			Options: "rw,seclabel,relatime,attr2,inode64,logbufs=8,logbsize=32k,noquota",
-			SizeKB:  461373440, UsedKB: 50331648, AvailKB: 411041792,
-		},
-		{
-			Device: "devtmpfs", Mountpoint: "/dev", FSType: "devtmpfs",
-			Options: "rw,seclabel,nosuid,size=32820000k,nr_inodes=8205000,mode=755",
-			SizeKB:  32820000, UsedKB: 0, AvailKB: 32820000,
-		},
-		{Device: "devpts", Mountpoint: "/dev/pts", FSType: "devpts", Options: "rw,seclabel,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=000"},
-		{
-			Device: "tmpfs", Mountpoint: "/dev/shm", FSType: "tmpfs",
-			Options: "rw,seclabel,nosuid,nodev",
-			SizeKB:  32842640, UsedKB: 0, AvailKB: 32842640,
-		},
-		{
-			Device: "tmpfs", Mountpoint: "/run", FSType: "tmpfs",
-			Options: "rw,seclabel,nosuid,nodev,size=13137056k,nr_inodes=819200,mode=755",
-			SizeKB:  13137056, UsedKB: 1792, AvailKB: 13135264,
-		},
+	root := linuxcmd.MountInfo{
+		Device: "/dev/mapper/openeuler-root", Mountpoint: "/", FSType: "xfs",
+		Options: "rw,seclabel,relatime,attr2,inode64,logbufs=8,logbsize=32k,noquota",
+		SizeKB:  461373440, UsedKB: 50331648, AvailKB: 411041792,
+	}
+	return append(linuxcmd.SystemMounts(linuxcmd.RootFirst, &root, memTotalKB, 1792, true), []linuxcmd.MountInfo{
 		{
 			Device: "tmpfs", Mountpoint: "/tmp", FSType: "tmpfs",
 			Options: "rw,seclabel,nosuid,nodev",
@@ -367,7 +360,7 @@ func openEulerMounts() []linuxcmd.MountInfo {
 			Options: "rw,relatime,fmask=0077,dmask=0077,codepage=437,iocharset=ascii,shortname=winnt,errors=remount-ro",
 			SizeKB:  613184, UsedKB: 8192, AvailKB: 604992,
 		},
-	}
+	}...)
 }
 
 func openEulerProcMounts() string     { return linuxcmd.FormatProcMounts(openEulerMounts()) }

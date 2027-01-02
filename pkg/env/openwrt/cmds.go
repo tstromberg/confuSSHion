@@ -706,7 +706,7 @@ func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
 		"    inet %s/24 scope global wan\n",
 		defaultWANMAC, e.Config.WANIPv4)
 	p.Printf("4: docker0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP\n" +
-		"    link/ether 02:42:ac:11:00:01 brd ff:ff:ff:ff:ff:ff\n" +
+		"    link/ether 02:42:d7:3a:90:5e brd ff:ff:ff:ff:ff:ff\n" +
 		"    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0\n")
 	return 0
 }

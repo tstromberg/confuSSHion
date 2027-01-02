@@ -701,7 +701,7 @@ func (s *Shell) param(name string) (string, bool) {
 	case "!":
 		return strconv.Itoa(s.LastBG), s.LastBG != 0
 	case "-":
-		return "", true
+		return s.flags(), true
 	case "*", "@":
 		return strings.Join(s.Params[1:], " "), true
 	default:
@@ -713,6 +713,12 @@ func (s *Shell) param(name string) (string, bool) {
 		return "", false
 	}
 	val, ok := s.Vars[name]
+	if !ok && name == "PS1" && (s.Dialect == DialectDash || s.Dialect == DialectAsh) {
+		if s.FS.User == "root" {
+			return "# ", true
+		}
+		return "$ ", true
+	}
 	return val, ok
 }
 

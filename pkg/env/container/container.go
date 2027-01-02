@@ -109,6 +109,7 @@ func View(host *vfs.FS, cfg *env.ContainerConfig, m *Machine) *env.ContainerView
 	h.Write([]byte(cfg.Hostname + "|" + cfg.IP)) //nolint:errcheck // a hash takes everything
 	sum := h.Sum64()
 	v.mac = fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x", byte(sum)&0xfc|2, byte(sum>>8), byte(sum>>16), byte(sum>>24), byte(sum>>32), byte(sum>>40))
+	v.mac = cmp.Or(cfg.MAC, v.mac)
 	v.veth = int(sum>>48)%60 + 12
 	if cfg.IP == "" && !cfg.HostNetwork {
 		cfg.IP = "172.17.0." + strconv.Itoa(3+int(sum>>40)%9)

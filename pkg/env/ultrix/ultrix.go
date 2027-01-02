@@ -368,6 +368,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		putExec("/usr/local/bin/" + name)
 	}
 	putExec("/usr/local/sbin/sshd")
+	(&env.Installation{
+		Built:     time.Date(1995, 11, 14, 19, 22, 10, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -7610),
+	}).Date(nodes, now)
 }
 
 func parseUsers(nodes map[string]*vfs.Node) []env.User {

@@ -2,6 +2,7 @@ package debianamd64
 
 import (
 	"debug/elf"
+	_ "embed"
 	"fmt"
 	"io/fs"
 	"path"
@@ -14,6 +15,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
+
+// packaged is what packages of Debian sid own; see env.Installation.
+//
+//go:embed packaged.txt
+var packaged string
 
 func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	now := time.Now().UTC()
@@ -914,6 +920,12 @@ nvme 65536 4 - Live 0xffffffffc0610000
 			"chassis_type":    "3",
 		},
 	})
+	(&env.Installation{
+		Packaged:  packaged,
+		Built:     time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC),
+		Installed: now.AddDate(0, 0, -356),
+		Commands:  linuxfs.Command(elfHdr),
+	}).Date(nodes, now)
 }
 
 func buildCPUInfo() string {

@@ -83,7 +83,7 @@ func matchKeyword(got, full string) bool {
 
 func (s *dclSession) cmdShow(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		wprint(stderr, "%DCL-W-ABKEYW, ambiguous keyword\r\n")
+		wprint(stderr, insufficientParams)
 		return 1
 	}
 	rawItem := strings.ToUpper(args[0])
@@ -218,7 +218,7 @@ func (s *dclSession) cmdShow(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case matchKeyword(item, "TRANSLATION") && len(item) >= 2:
 		if len(args) < 2 {
-			wprint(stderr, "%DCL-W-MISSING, missing logical name\r\n")
+			wprint(stderr, insufficientParams)
 			return 1
 		}
 		return s.cmdShowLogical(args[1:], node, stdout, stderr)
@@ -481,7 +481,7 @@ func (s *dclSession) cmdShowSymbol(args []string, stdout, stderr io.Writer) int 
 func (s *dclSession) cmdDefine(args []string, stderr io.Writer) int {
 	_, pos := splitQualArgs("", args)
 	if len(pos) < 2 {
-		wprint(stderr, "%DCL-W-MISSING, missing logical name or equivalence string\r\n")
+		wprint(stderr, insufficientParams)
 		return 1
 	}
 	name := strings.ToUpper(strings.TrimSuffix(pos[0], ":"))
@@ -497,7 +497,7 @@ func (s *dclSession) cmdDefine(args []string, stderr io.Writer) int {
 
 func (s *dclSession) cmdSet(args []string, stderr io.Writer) int {
 	if len(args) == 0 {
-		wprint(stderr, "%DCL-W-ABKEYW, ambiguous keyword\r\n")
+		wprint(stderr, insufficientParams)
 		return 1
 	}
 	sub := strings.ToUpper(args[0])
@@ -507,7 +507,7 @@ func (s *dclSession) cmdSet(args []string, stderr io.Writer) int {
 	switch {
 	case matchKeyword(sub, "DEFAULT") && len(sub) >= 3:
 		if len(args) < 2 {
-			wprint(stderr, "%DCL-W-MISSING, missing directory specification\r\n")
+			wprint(stderr, insufficientParams)
 			return 1
 		}
 		target := vmsToVFS(s.cwd, args[1], s.logicals)

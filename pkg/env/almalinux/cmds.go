@@ -2,7 +2,6 @@ package almalinux
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -46,7 +45,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
 	reg(shell.Bash, "/usr/bin/sh", "/bin/sh")
 	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
-	reg(linuxcmd.CmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(linuxcmd.Stat("8.32"), "/usr/bin/stat", "/bin/stat")
 	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(posixcmd.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
 	reg(posixcmd.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
@@ -190,22 +189,35 @@ func (e *Env) Commands() map[string]shell.Command {
 	return cmds
 }
 
-// lscpuLines is lscpu's output on this machine.
-var lscpuLines = []string{
-	"Architecture:             x86_64",
-	"  CPU op-mode(s):         32-bit, 64-bit",
-	"  Byte Order:             Little Endian",
-	fmt.Sprintf("CPU(s):                   %d", cpuCores),
-	fmt.Sprintf("  On-line CPU(s) list:    0-%d", cpuCores-1),
-	"Vendor ID:                GenuineIntel",
-	fmt.Sprintf("  Model name:             %s", cpuModelName),
-	"    CPU family:           6",
-	"    Model:                106",
-	"    Thread(s) per core:   1",
-	fmt.Sprintf("    Core(s) per socket:   %d", cpuCores),
-	"    Socket(s):            1",
-	"    BogoMIPS:             5800.00",
+// cpu is what /proc/cpuinfo and lscpu describe.
+var cpu = linuxcmd.IceLake{
+	Model: cpuModelName, Cores: cpuCores, MHz: 2900, MaxMHz: 3500, CacheKB: 24576, Old: false,
+	Bugs: "spectre_v1 spectre_v2 spec_store_bypass swapgs mmio_stale_data eibrs_pbrsb gds bhi its vmscape",
 }
+
+// lscpuLines is what lscpu prints on a terminal.
+var lscpuLines = cpu.Lscpu("", []linuxcmd.Vulnerability{
+	{Name: "Gather data sampling", Status: "Mitigation; Microcode"},
+	{Name: "Indirect target selection", Status: "Mitigation; Aligned branch/return thunks"},
+	{Name: "Itlb multihit", Status: "Not affected"},
+	{Name: "L1tf", Status: "Not affected"},
+	{Name: "Mds", Status: "Not affected"},
+	{Name: "Meltdown", Status: "Not affected"},
+	{Name: "Mmio stale data", Status: "Mitigation; Clear CPU buffers; SMT disabled"},
+	{Name: "Reg file data sampling", Status: "Not affected"},
+	{Name: "Retbleed", Status: "Not affected"},
+	{Name: "Spec rstack overflow", Status: "Not affected"},
+	{Name: "Spec store bypass", Status: "Mitigation; Speculative Store Bypass disabled via prctl"},
+	{Name: "Spectre v1", Status: "Mitigation; usercopy/swapgs barriers and __user pointer sanitization"},
+	{
+		Name:   "Spectre v2",
+		Status: "Mitigation; Enhanced / Automatic IBRS; IBPB conditional; PBRSB-eIBRS SW sequence; BHI SW loop, KVM SW loop",
+	},
+	{Name: "Srbds", Status: "Not affected"},
+	{Name: "Tsa", Status: "Not affected"},
+	{Name: "Tsx async abort", Status: "Not affected"},
+	{Name: "Vmscape", Status: "Mitigation; IBPB before exit to userspace"},
+})
 
 func almaDisks() []linuxcmd.DiskDevice {
 	return []linuxcmd.DiskDevice{
@@ -251,31 +263,12 @@ func almaDisks() []linuxcmd.DiskDevice {
 }
 
 func almaMounts() []linuxcmd.MountInfo {
-	return []linuxcmd.MountInfo{
-		{Device: "sysfs", Mountpoint: "/sys", FSType: "sysfs", Options: "rw,seclabel,nosuid,nodev,noexec,relatime"},
-		{Device: "proc", Mountpoint: "/proc", FSType: "proc", Options: "rw,nosuid,nodev,noexec,relatime"},
-		{Device: "selinuxfs", Mountpoint: "/sys/fs/selinux", FSType: "selinuxfs", Options: "rw,nosuid,noexec,relatime"},
-		{
-			Device: "/dev/mapper/almalinux-root", Mountpoint: "/", FSType: "xfs",
-			Options: "rw,seclabel,relatime,attr2,inode64,logbufs=8,logbsize=32k,noquota",
-			SizeKB:  461373440, UsedKB: 55364812, AvailKB: 406008628,
-		},
-		{
-			Device: "devtmpfs", Mountpoint: "/dev", FSType: "devtmpfs",
-			Options: "rw,seclabel,nosuid,size=32820000k,nr_inodes=8205000,mode=755",
-			SizeKB:  32820000, UsedKB: 0, AvailKB: 32820000,
-		},
-		{Device: "devpts", Mountpoint: "/dev/pts", FSType: "devpts", Options: "rw,seclabel,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=000"},
-		{
-			Device: "tmpfs", Mountpoint: "/run", FSType: "tmpfs",
-			Options: "rw,seclabel,nosuid,nodev,size=13137056k,nr_inodes=819200,mode=755",
-			SizeKB:  13137056, UsedKB: 1840, AvailKB: 13135216,
-		},
-		{
-			Device: "tmpfs", Mountpoint: "/tmp", FSType: "tmpfs",
-			Options: "rw,seclabel,nosuid,nodev",
-			SizeKB:  32842640, UsedKB: 1024, AvailKB: 32841616,
-		},
+	root := linuxcmd.MountInfo{
+		Device: "/dev/mapper/almalinux-root", Mountpoint: "/", FSType: "xfs",
+		Options: "rw,seclabel,relatime,attr2,inode64,logbufs=8,logbsize=32k,noquota",
+		SizeKB:  461373440, UsedKB: 55364812, AvailKB: 406008628,
+	}
+	return append(linuxcmd.SystemMounts(linuxcmd.DevFirst, &root, memTotalKB, 1840, true), []linuxcmd.MountInfo{
 		{
 			Device: "/dev/nvme0n1p2", Mountpoint: "/boot", FSType: "xfs",
 			Options: "rw,seclabel,relatime,attr2,inode64,logbufs=8,logbsize=32k,noquota",
@@ -286,7 +279,7 @@ func almaMounts() []linuxcmd.MountInfo {
 			Options: "rw,relatime,fmask=0077,dmask=0077,codepage=437,iocharset=ascii,shortname=winnt,errors=remount-ro",
 			SizeKB:  613184, UsedKB: 8192, AvailKB: 604992,
 		},
-	}
+	}...)
 }
 
 func almaProcMounts() string     { return linuxcmd.FormatProcMounts(almaMounts()) }

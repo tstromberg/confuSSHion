@@ -26,7 +26,7 @@ func (s *Shell) syntaxError(f fds, src string, err error) {
 		}
 		tok = token(src, off)
 	}
-	s.Status = 2
+	s.Status, s.badSyntax = 2, true
 	if s.Dialect == DialectBash && !s.interactive {
 		s.lineno = s.lineBase + int(pos.Line())
 		name := s.Params[0]
@@ -62,7 +62,7 @@ func (s *Shell) syntaxError(f fds, src string, err error) {
 		printf(f.err, "syntax error: `%s' unexpected\n", tok)
 		return
 	}
-	printf(f.err, "%s: syntax error at line %d: `%s' unexpected\n", s.Params[0], max(pos.Line(), 1), tok)
+	printf(f.err, "%s: syntax error at line %d: `%s' unexpected\n", s.Params[0], s.lineBase+max(int(pos.Line()), 1), tok)
 }
 
 // almquistSyntax returns the messages dash or the FreeBSD shell gives for

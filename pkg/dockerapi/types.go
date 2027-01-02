@@ -2,6 +2,7 @@ package dockerapi
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"fmt"
 	"net"
 	"slices"
@@ -26,6 +27,7 @@ type endpoint struct { //nolint:govet // dockerd's field order
 	Aliases             []string `json:"Aliases"`
 	MacAddress          string   `json:"MacAddress"`
 	DriverOpts          any      `json:"DriverOpts"`
+	GwPriority          *int     `json:"GwPriority,omitempty"` // since Docker 28
 	NetworkID           string   `json:"NetworkID"`
 	EndpointID          string   `json:"EndpointID"`
 	Gateway             string   `json:"Gateway"`
@@ -121,17 +123,40 @@ func mounts(c *container) []mountPoint {
 	return out
 }
 
+// sinceDocker28 reports whether the daemon is Docker 28 or later.
+func (a *App) sinceDocker28() bool { return compareVersions(a.Engine.APIVersion, "1.48") >= 0 }
+
+// macOf returns the MAC address of the container id, which has the address
+// ip on the default bridge, or "". Before Docker 28 it was made of that
+// address; since, it is random.
+func (a *App) macOf(id, ip string) string {
+	ip4 := net.ParseIP(ip).To4()
+	switch {
+	case ip4 == nil:
+		return ""
+	case a.isWindows():
+		return fmt.Sprintf("00:15:5d:50:00:%02x", ip4[3])
+	case a.sinceDocker28():
+		h := sha256.Sum256([]byte("mac|" + id))
+		return net.HardwareAddr{h[0]&0xfc | 2, h[1], h[2], h[3], h[4], h[5]}.String()
+	default:
+		return net.HardwareAddr{2, 0x42, ip4[0], ip4[1], ip4[2], ip4[3]}.String()
+	}
+}
+
 // endpoints returns the container's network endpoints.
 func (a *App) endpoints(c *container) map[string]endpoint {
 	ep := endpoint{NetworkID: a.hash("network|" + c.network)}
+	if a.sinceDocker28() {
+		ep.GwPriority = new(int)
+	}
 	if c.state == stateRunning {
 		ep.EndpointID = a.hash("endpoint|" + c.id)
-		if ip := net.ParseIP(c.ip).To4(); ip != nil {
+		ep.MacAddress = a.macOf(c.id, c.ip)
+		if net.ParseIP(c.ip) != nil {
 			if a.isWindows() {
-				ep.MacAddress = fmt.Sprintf("00:15:5d:50:00:%02x", ip[3])
 				ep.Gateway, ep.IPAddress, ep.IPPrefixLen = "172.24.80.1", c.ip, 20
 			} else {
-				ep.MacAddress = fmt.Sprintf("02:42:ac:11:00:%02x", ip[3])
 				ep.Gateway, ep.IPAddress, ep.IPPrefixLen = "172.17.0.1", c.ip, 16
 			}
 		}

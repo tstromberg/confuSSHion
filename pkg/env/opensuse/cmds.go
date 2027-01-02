@@ -2,7 +2,6 @@ package opensuse
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -46,7 +45,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
 	reg(shell.Bash, "/usr/bin/sh", "/bin/sh")
 	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
-	reg(linuxcmd.CmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(linuxcmd.Stat("8.32"), "/usr/bin/stat", "/bin/stat")
 	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(posixcmd.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
 	reg(posixcmd.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
@@ -184,54 +183,32 @@ func (e *Env) Commands() map[string]shell.Command {
 	return cmds
 }
 
-// lscpuLines is lscpu's output on this machine.
-var lscpuLines = []string{
-	"Architecture:                            x86_64",
-	"  CPU op-mode(s):                        32-bit, 64-bit",
-	"  Address sizes:                         46 bits physical, 57 bits virtual",
-	"  Byte Order:                            Little Endian",
-	fmt.Sprintf("CPU(s):                                  %d", cpuCores),
-	fmt.Sprintf("  On-line CPU(s) list:                   0-%d", cpuCores-1),
-	"Vendor ID:                               GenuineIntel",
-	fmt.Sprintf("  Model name:                            %s", cpuModelName),
-	"    CPU family:                          6",
-	"    Model:                               106",
-	"    Thread(s) per core:                  1",
-	fmt.Sprintf("    Core(s) per socket:                  %d", cpuCores),
-	"    Socket(s):                           1",
-	"    Stepping:                            6",
-	"    CPU(s) scaling MHz:                  100%",
-	"    CPU max MHz:                         3400.0000",
-	"    CPU min MHz:                         800.0000",
-	"    BogoMIPS:                            4800.00",
-	"    Flags:                               " + cpuFlags,
-	"Virtualization features:",
-	"  Virtualization:                        VT-x",
-	"Caches (sum of all):",
-	fmt.Sprintf("  L1d:                                   %d KiB (%d instances)", 48*cpuCores, cpuCores),
-	fmt.Sprintf("  L1i:                                   %d KiB (%d instances)", 32*cpuCores, cpuCores),
-	fmt.Sprintf("  L2:                                    %d MiB (%d instances)", 20, cpuCores),
-	"  L3:                                    24 MiB (1 instance)",
-	"NUMA:",
-	"  NUMA node(s):                          1",
-	fmt.Sprintf("  NUMA node0 CPU(s):                     0-%d", cpuCores-1),
-	"Vulnerabilities:",
-	"  Gather data sampling:                  Mitigation; Microcode",
-	"  Itlb multihit:                         Not affected",
-	"  L1tf:                                  Not affected",
-	"  Mds:                                   Not affected",
-	"  Meltdown:                              Not affected",
-	"  Mmio stale data:                       Mitigation; Clear CPU buffers; SMT disabled",
-	"  Reg file data sampling:                Not affected",
-	"  Retbleed:                              Not affected",
-	"  Spec rstack overflow:                  Not affected",
-	"  Spec store bypass:                     Mitigation; Speculative Store Bypass disabled via prctl",
-	"  Spectre v1:                            Mitigation; usercopy/swapgs barriers and __user pointer sanitization",
-	"  Spectre v2:                            Mitigation; Enhanced / Automatic IBRS; IBPB conditional; RSB filling; PBRSB-eIBRS SW sequence; " +
-		"BHI SW loop, KVM SW loop",
-	"  Srbds:                                 Not affected",
-	"  Tsx async abort:                       Not affected",
+// cpu is what /proc/cpuinfo and lscpu describe.
+var cpu = linuxcmd.IceLake{
+	Model: cpuModelName, Cores: cpuCores, MHz: 2400, MaxMHz: 3400, CacheKB: 24576, Old: true,
+	Bugs: "spectre_v1 spectre_v2 spec_store_bypass swapgs mmio_stale_data eibrs_pbrsb gds bhi",
 }
+
+// lscpuLines is what lscpu prints on a terminal.
+var lscpuLines = cpu.Lscpu("41%", []linuxcmd.Vulnerability{
+	{Name: "Gather data sampling", Status: "Mitigation; Microcode"},
+	{Name: "Itlb multihit", Status: "Not affected"},
+	{Name: "L1tf", Status: "Not affected"},
+	{Name: "Mds", Status: "Not affected"},
+	{Name: "Meltdown", Status: "Not affected"},
+	{Name: "Mmio stale data", Status: "Mitigation; Clear CPU buffers; SMT disabled"},
+	{Name: "Reg file data sampling", Status: "Not affected"},
+	{Name: "Retbleed", Status: "Not affected"},
+	{Name: "Spec rstack overflow", Status: "Not affected"},
+	{Name: "Spec store bypass", Status: "Mitigation; Speculative Store Bypass disabled via prctl"},
+	{Name: "Spectre v1", Status: "Mitigation; usercopy/swapgs barriers and __user pointer sanitization"},
+	{
+		Name:   "Spectre v2",
+		Status: "Mitigation; Enhanced / Automatic IBRS; IBPB conditional; RSB filling; PBRSB-eIBRS SW sequence; BHI SW loop, KVM SW loop",
+	},
+	{Name: "Srbds", Status: "Not affected"},
+	{Name: "Tsx async abort", Status: "Not affected"},
+})
 
 func openSUSEDisks() []linuxcmd.DiskDevice {
 	return []linuxcmd.DiskDevice{
@@ -314,14 +291,12 @@ func openSUSEDisks() []linuxcmd.DiskDevice {
 }
 
 func openSUSEMounts() []linuxcmd.MountInfo {
-	return []linuxcmd.MountInfo{
-		{Device: "sysfs", Mountpoint: "/sys", FSType: "sysfs", Options: "rw,nosuid,nodev,noexec,relatime"},
-		{Device: "proc", Mountpoint: "/proc", FSType: "proc", Options: "rw,nosuid,nodev,noexec,relatime"},
-		{
-			Device: "/dev/nvme0n1p2", Mountpoint: "/", FSType: "btrfs",
-			Options: "rw,relatime,ssd,discard=async,space_cache=v2,subvolid=266,subvol=/@/.snapshots/1/snapshot",
-			SizeKB:  920391000, UsedKB: 91248000, AvailKB: 826280000,
-		},
+	root := linuxcmd.MountInfo{
+		Device: "/dev/nvme0n1p2", Mountpoint: "/", FSType: "btrfs",
+		Options: "rw,relatime,ssd,discard=async,space_cache=v2,subvolid=266,subvol=/@/.snapshots/1/snapshot",
+		SizeKB:  920391000, UsedKB: 91248000, AvailKB: 826280000,
+	}
+	return append(linuxcmd.SystemMounts(linuxcmd.RootFirst, &root, memTotalKB, 1940, false), []linuxcmd.MountInfo{
 		{
 			Device: "/dev/nvme0n1p2", Mountpoint: "/.snapshots", FSType: "btrfs",
 			Options: "rw,relatime,ssd,discard=async,space_cache=v2,subvolid=265,subvol=/@/.snapshots",
@@ -338,27 +313,11 @@ func openSUSEMounts() []linuxcmd.MountInfo {
 			SizeKB:  920391000, UsedKB: 91248000, AvailKB: 826280000,
 		},
 		{
-			Device: "devtmpfs", Mountpoint: "/dev", FSType: "devtmpfs",
-			Options: "rw,nosuid,size=32820000k,nr_inodes=8205000,mode=755",
-			SizeKB:  32820000, UsedKB: 0, AvailKB: 32820000,
-		},
-		{Device: "devpts", Mountpoint: "/dev/pts", FSType: "devpts", Options: "rw,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=000"},
-		{
-			Device: "tmpfs", Mountpoint: "/run", FSType: "tmpfs",
-			Options: "rw,nosuid,nodev,size=13137056k,nr_inodes=819200,mode=755",
-			SizeKB:  13137056, UsedKB: 1940, AvailKB: 13135116,
-		},
-		{
-			Device: "tmpfs", Mountpoint: "/tmp", FSType: "tmpfs",
-			Options: "rw,nosuid,nodev",
-			SizeKB:  32842640, UsedKB: 1024, AvailKB: 32841616,
-		},
-		{
 			Device: "/dev/nvme0n1p1", Mountpoint: "/boot/efi", FSType: "vfat",
 			Options: "rw,relatime,fmask=0022,dmask=0022,codepage=437,iocharset=iso8859-1,shortname=mixed,utf8,errors=remount-ro",
 			SizeKB:  523248, UsedKB: 8192, AvailKB: 515056,
 		},
-	}
+	}...)
 }
 
 func openSUSEProcMounts() string     { return linuxcmd.FormatProcMounts(openSUSEMounts()) }

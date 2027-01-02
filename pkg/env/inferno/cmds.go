@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"path"
 	"regexp"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 )
 
@@ -1179,7 +1181,7 @@ func cmdSleep(ctx context.Context, _ *session, args []string, sio stdio) string 
 		wprint(sio.err, "usage: sleep time\n")
 		return "usage"
 	}
-	env.SleepJitter(ctx, min(n, 3)*1000, min(n, 3)*1000+1)
+	clock.Sleep(ctx, time.Duration(min(n, math.MaxInt32))*time.Second)
 	return ""
 }
 

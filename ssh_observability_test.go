@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gliderlabs/ssh"
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
 	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
@@ -690,9 +691,9 @@ func TestSSHExecBotCommandsEndToEnd(t *testing.T) {
 		wantOut string
 		wantRC  int
 	}{
-		{`lscpu | grep Model`, "Model name:           SiFive U74-MC\n", 0}, // piped: flat
+		{`lscpu | grep Model`, "Model name:          SiFive U74-MC\n", 0}, // piped: flat
 		{`lscpu | grep moo`, "", 1},
-		{`df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`, "58G\n", 0},
+		{`df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`, "3.9G\n", 0},
 		{`free -m | grep Mem | awk '{print $2 ,$3, $4, $5, $6, $7}'`, "7869 1215 4805 1 2027 6654\n", 0},
 		{`ls -lh $(which ls)`, "/usr/bin/ls", 0},
 		{`cat /proc/cpuinfo | grep model | grep name | wc -l`, "0\n", 0},
@@ -944,6 +945,10 @@ func verifySSHExecPersona(t *testing.T, name string, persona env.Persona, user, 
 }
 
 func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
+	// The first filesystem is what was mounted first: udev where
+	// initramfs-tools made the initramfs (Ubuntu's df hides it, leaving /run),
+	// devtmpfs where systemd before 254 did, and the root since. Red Star's
+	// df puts the numbers of a long device name on a line of their own.
 	const cmd = `df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`
 
 	solEnv, err := solaris11.New(map[string]*vfs.Node{
@@ -1052,14 +1057,14 @@ func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
 		check   sshExecCheck
 	}{
 		{name: "solaris11", persona: solEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "G\n", wantRC: 0}},
-		{name: "debian-riscv", persona: debEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "58G\n", wantRC: 0}},
-		{name: "ubuntu-amd64", persona: ubEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "938G\n", wantRC: 0}},
+		{name: "debian-riscv", persona: debEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "3.9G\n", wantRC: 0}},
+		{name: "ubuntu-amd64", persona: ubEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "6.3G\n", wantRC: 0}},
 		{name: "fedora", persona: fedEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "450G\n", wantRC: 0}},
 		{name: "openeuler-loongarch", persona: oeEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "440G\n", wantRC: 0}},
 		{name: "opensuse-leap", persona: suseEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "878G\n", wantRC: 0}},
-		{name: "almalinux-ua", persona: almaEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "440G\n", wantRC: 0}},
-		{name: "astra-linux", persona: astraEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "440G\n", wantRC: 0}},
-		{name: "redstar", persona: rsEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "443G\n", wantRC: 0}},
+		{name: "almalinux-ua", persona: almaEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "4.0M\n", wantRC: 0}},
+		{name: "astra-linux", persona: astraEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "32G\n", wantRC: 0}},
+		{name: "redstar", persona: rsEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "\n", wantRC: 0}},
 		{name: "openwrt", persona: owEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "5.5M\n", wantRC: 0}},
 		{name: "freebsd-amd64", persona: fbsdEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "886G\n", wantRC: 0}},
 		{name: "openbsd-arm64", persona: obsdEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "1005M\n", wantRC: 0}},
@@ -1473,5 +1478,33 @@ func TestWindowsSSHLooseCryptoAndBannerCapture(t *testing.T) {
 	}
 	if reqHookCalls.Load() < 2 {
 		t.Errorf("expected OnRequest hook called >= 2 times, got %d", reqHookCalls.Load())
+	}
+}
+
+type deadlineConn struct {
+	net.Conn
+
+	at time.Time
+}
+
+func (c *deadlineConn) SetDeadline(t time.Time) error { c.at = t; return nil }
+
+// TestSleepHoldsConnection checks that the idle timeout spares a client whose
+// program sleeps, up to the longest session.
+func TestSleepHoldsConnection(t *testing.T) {
+	t.Parallel()
+	raw := &deadlineConn{}
+	now := time.Now()
+	c := &loggingConn{Conn: raw, stats: &connStats{startedAt: now}}
+	for _, tt := range []struct{ sleep, want time.Duration }{
+		{0, sshIdleTimeout},
+		{time.Hour, time.Hour + sshIdleTimeout},
+		{clock.Forever, clock.MaxSession},
+	} {
+		c.hold(tt.sleep)
+		_ = c.SetDeadline(now.Add(sshIdleTimeout)) //nolint:errcheck // always nil
+		if got := raw.at.Sub(now).Round(time.Minute); got != tt.want {
+			t.Errorf("sleep %v: the connection ends after %v, want %v", tt.sleep, got, tt.want)
+		}
 	}
 }

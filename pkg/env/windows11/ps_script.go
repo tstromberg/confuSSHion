@@ -87,7 +87,7 @@ func (s *cmdSession) evalPowerShell(ctx context.Context, script string, stdout, 
 // psBlock runs the statements of a script or script block.
 func (s *cmdSession) psBlock(ctx context.Context, script string, stdout, stderr io.Writer, depth int) {
 	for _, stmt := range psStatements(script) {
-		if s.ps.exited || ctx.Err() != nil {
+		if s.ps.exited || s.interrupted || ctx.Err() != nil {
 			return
 		}
 		s.ps.line = stmt
@@ -495,7 +495,7 @@ func (s *cmdSession) psCommand(ctx context.Context, stmt string, stdout, stderr 
 		if len(args) == 0 {
 			return
 		}
-		code := s.dispatch(ctx, args, strings.TrimSpace(rest), strings.NewReader(""), out, errOut)
+		code := s.dispatch(ctx, args, strings.TrimSpace(rest), s.stdin, out, errOut)
 		s.ps.vars["lastexitcode"] = strconv.Itoa(code)
 		s.ps.ok = code == 0
 		return

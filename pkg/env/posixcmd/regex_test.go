@@ -66,16 +66,16 @@ func TestRegexMatchesRealTools(t *testing.T) {
 	warning := regexp.MustCompile("(?m)^grep: warning: .*\n")
 	for _, tc := range cases {
 		tc.GNU.Out = warning.ReplaceAllString(tc.GNU.Out, "")
-		for _, real := range []struct {
+		for _, tool := range []struct {
 			name string
 			cmds map[string]shell.Command
 			want result
 		}{{"GNU", gnu, tc.GNU}, {"BSD", bsd, tc.BSD}} {
-			if real.name == "BSD" && strings.Contains(real.want.Out, "invalid option -- P") {
+			if tool.name == "BSD" && strings.Contains(tool.want.Out, "invalid option -- P") {
 				continue
 			}
-			t.Run(real.name+" "+strings.Join(tc.Args, " "), func(t *testing.T) {
-				out, status, delegated := runFilter(t, real.cmds[tc.Args[0]], tc.Args, tc.In)
+			t.Run(tool.name+" "+strings.Join(tc.Args, " "), func(t *testing.T) {
+				out, status, delegated := runFilter(t, tool.cmds[tc.Args[0]], tc.Args, tc.In)
 				if delegated {
 					// Package regexp has no back-references or lookbehind.
 					// The rest has nothing to do with regular expressions.
@@ -86,8 +86,8 @@ func TestRegexMatchesRealTools(t *testing.T) {
 					}
 					t.Fatal("left to the LLM")
 				}
-				if out != real.want.Out || status != real.want.Status {
-					t.Errorf("got %d %q\nwant %d %q", status, out, real.want.Status, real.want.Out)
+				if out != tool.want.Out || status != tool.want.Status {
+					t.Errorf("got %d %q\nwant %d %q", status, out, tool.want.Status, tool.want.Out)
 				}
 			})
 		}

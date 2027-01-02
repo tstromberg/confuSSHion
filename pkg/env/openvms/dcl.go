@@ -4,13 +4,15 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"io"
 	"path"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/clock"
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
 type dclSession struct {
@@ -22,6 +24,61 @@ type dclSession struct {
 	last     int
 	depth    int
 	exited   bool
+	// ask prompts at a terminal for a parameter that a command lacks, and
+	// reports false if the user cancels the command.
+	ask func(prompt string) (reply string, ok bool)
+}
+
+// insufficientParams is what DCL says where it cannot prompt.
+const insufficientParams = "%DCL-W-INSFPRM, missing command parameters - supply all required parameters\r\n"
+
+// requiredParams are the prompts for what verbs cannot do without.
+var requiredParams = []struct {
+	verb    string
+	prompts []string
+}{
+	{"APPEND", []string{"From", "To"}},
+	{"COPY", []string{"From", "To"}},
+	{"CREATE", []string{"File"}},
+	{"DEFINE", []string{"Log name", "Equ name"}},
+	{"DELETE", []string{"File"}},
+	{"RENAME", []string{"From", "To"}},
+	{"RUN", []string{"Program"}},
+	{"SEARCH", []string{"File", "String"}},
+	{"SET", []string{"What"}},
+	{"SHOW", []string{"What"}},
+	{"START", []string{"Queue"}},
+	{"TYPE", []string{"File"}},
+}
+
+// complete appends to the tokens of a command the parameters it lacks, or
+// reports false if the command is not to run.
+func (s *dclSession) complete(verb, verbQual string, tokens []string) ([]string, bool) {
+	if s.ask == nil || s.depth > 0 {
+		return tokens, true
+	}
+	for _, r := range requiredParams {
+		if !matchVerb(verb, r.verb) && (len(verb) < 2 || !strings.HasPrefix(r.verb, verb)) {
+			continue
+		}
+		quals, given := splitQualArgs(verbQual, tokens[1:])
+		if r.verb == "START" && len(quals) > 0 && !hasQual(quals, "QUEUE", 2) {
+			return tokens, true // such as START/CPU
+		}
+		for _, prompt := range r.prompts[min(len(given), len(r.prompts)):] {
+			reply := ""
+			for reply == "" {
+				line, ok := s.ask("_" + prompt + ": ")
+				if !ok {
+					return nil, false
+				}
+				reply = strings.TrimSpace(line)
+			}
+			tokens = append(tokens, strings.Fields(reply)...)
+		}
+		return tokens, true
+	}
+	return tokens, true
 }
 
 // formatVMSTime formats t as SYS$ASCTIM does, in 23 columns whatever the day.
@@ -107,7 +164,17 @@ func (e *Env) RunInteractive(
 			onStart(line)
 		}
 		var capBuf bytes.Buffer
-		mw := io.MultiWriter(rw, &capBuf)
+		// The capture comes first: it still has what a client that is gone misses.
+		mw := io.MultiWriter(&capBuf, rw)
+		sess.ask = func(prompt string) (string, bool) {
+			wprint(mw, prompt)
+			reply, err := reader.ReadLine()
+			if err != nil {
+				return "", false
+			}
+			wprintf(&capBuf, "%s\r\n", reply) // which the terminal echoes
+			return reply, true
+		}
 		code := sess.execLine(ctx, line, strings.NewReader(""), mw, mw)
 		sess.last = code
 		if onCmd != nil {
@@ -165,6 +232,10 @@ func (s *dclSession) execLineInner(ctx context.Context, trimmed string, stdin io
 	if dIdx := strings.IndexAny(verb, ";|&()<>,"); dIdx > 0 {
 		verb = verb[:dIdx]
 	}
+	tokens, ok := s.complete(verb, verbQual, tokens)
+	if !ok {
+		return 1
+	}
 	s.env.ExecDelay(ctx, verb)
 
 	switch {
@@ -178,6 +249,19 @@ func (s *dclSession) execLineInner(ctx context.Context, trimmed string, stdin io
 		return 0
 	case matchVerb(verb, "SHOW") || verb == "SH":
 		return s.cmdShow(tokens[1:], stdout, stderr)
+	case matchVerb(verb, "START"):
+		quals, queues := splitQualArgs(verbQual, tokens[1:])
+		switch {
+		case len(quals) > 0 && !hasQual(quals, "QUEUE", 2):
+			return 0 // as for a processor that runs already
+		case len(queues) == 0:
+			wprint(stderr, insufficientParams)
+		default:
+			wprint(stderr, "%JBC-E-NOSUCHQUE, no such queue\r\n")
+		}
+		return 1
+	case matchVerb(verb, "ENABLE"), matchVerb(verb, "DISABLE"):
+		return 0 // autostart queues, which the system has none of
 	case matchVerb(verb, "STOP"):
 		return s.cmdStop(verbQual, tokens[1:], stderr)
 	case matchVerb(verb, "MONITOR"):
@@ -211,7 +295,12 @@ func (s *dclSession) execLineInner(ctx context.Context, trimmed string, stdin io
 		return s.cmdAppend(verbQual, tokens[1:], stderr)
 	case matchVerb(verb, "PURGE"):
 		return 0
-	case matchVerb(verb, "WAIT") || matchVerb(verb, "CONTINUE"):
+	case matchVerb(verb, "WAIT"):
+		if len(tokens) > 1 {
+			clock.Sleep(ctx, deltaTime(tokens[1]))
+		}
+		return 0
+	case matchVerb(verb, "CONTINUE"):
 		return 0
 	case matchVerb(verb, "PRODUCT") || verb == "PROD":
 		return s.cmdProduct(tokens[1:], stdout, stderr)
@@ -279,7 +368,7 @@ func (s *dclSession) cmdStop(verbQual string, args []string, stderr io.Writer) i
 
 func (s *dclSession) cmdWrite(trimmed string, args []string, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
-		wprint(stderr, "%DCL-W-MISSING, missing logical name\r\n")
+		wprint(stderr, insufficientParams)
 		return 1
 	}
 	target := strings.ToUpper(strings.TrimSuffix(args[0], ":"))
@@ -886,4 +975,16 @@ func (s *dclSession) cmdPipe(ctx context.Context, rest string, stdin io.Reader, 
 		}
 	}
 	return code
+}
+
+// deltaTime parses a time as WAIT takes it: hours, minutes and seconds
+// between colons, each of which may be missing.
+func deltaTime(s string) (d time.Duration) {
+	units := []time.Duration{time.Hour, time.Minute, time.Second}
+	for i, field := range strings.SplitN(s, ":", len(units)) {
+		if n, err := strconv.ParseFloat(field, 64); err == nil && n > 0 {
+			d += time.Duration(min(n, 9999) * float64(units[i]))
+		}
+	}
+	return d
 }

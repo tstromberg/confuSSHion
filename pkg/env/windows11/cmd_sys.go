@@ -902,24 +902,4 @@ func (s *cmdSession) cmdStart(args []string, _ io.Writer) int {
 	return 0
 }
 
-func (s *cmdSession) cmdPing(args []string, stdout io.Writer) int {
-	host := "127.0.0.1"
-	for _, a := range args {
-		if !strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "/") {
-			host = a
-			break
-		}
-	}
-	if host == "127.0.0.1" || strings.EqualFold(host, "localhost") {
-		wprintf(stdout, "\r\nPinging %s with 32 bytes of data:\r\n"+
-			"Reply from 127.0.0.1: bytes=32 time<1ms TTL=128\r\n", host)
-		return 0
-	}
-	if s.env.OnOutbound != nil {
-		s.env.OnOutbound("ping", args)
-	}
-	wprintf(stdout, "\r\nPinging %s with 32 bytes of data:\r\nRequest timed out.\r\n", host)
-	return 1
-}
-
 // Parsing helpers.
