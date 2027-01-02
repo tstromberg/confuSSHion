@@ -488,6 +488,10 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 		return s.cmdStart(args[1:], stdout)
 	case "ping":
 		return s.cmdPing(ctx, args[1:], stdout)
+	case "choice":
+		return s.cmdChoice(ctx, args[1:], stdin, stdout, stderr)
+	case "pause":
+		return s.cmdPause(ctx, args[1:], stdin, stdout)
 	case "timeout":
 		return s.cmdTimeout(ctx, args[1:], stdin, stdout, stderr)
 	case "ssh", "scp", "sftp":

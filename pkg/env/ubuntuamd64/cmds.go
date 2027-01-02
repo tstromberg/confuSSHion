@@ -122,7 +122,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	ubuntuListeners = append(ubuntuListeners, e.k3s.Listeners()...)
 	reg(posixcmd.NewLsofCommand(ubuntuListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(posixcmd.NewFuserCommand(ubuntuListeners), "/usr/bin/fuser", "/bin/fuser")
-	reg(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
+	reg(
+		posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingIputils20240117),
+		"/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6",
+	)
 	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"),
 		"/usr/bin/traceroute", "/usr/sbin/traceroute", "/bin/traceroute", "/usr/bin/traceroute6")
 	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")

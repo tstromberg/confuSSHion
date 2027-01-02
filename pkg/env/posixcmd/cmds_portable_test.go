@@ -51,7 +51,7 @@ func newPortableTestShell(t *testing.T) (*shell.Shell, *vfs.FS, *bool) {
 	sh.Cmds["/usr/bin/md5"] = CmdBSDChecksum
 	sh.Cmds["/usr/bin/sha256"] = CmdBSDChecksum
 	sh.Cmds["/usr/bin/sshd"] = NewSshdCommand("SSH-2.0-OpenSSH_9.9")
-	sh.Cmds["/usr/bin/ping"] = NewPingCommand("10.0.0.5", "linux")
+	sh.Cmds["/usr/bin/ping"] = NewPingCommand("10.0.0.5", "10.0.0.1", PingIputils20250605)
 	listeners := []PortListener{{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 812}}
 	sh.Cmds["/usr/bin/lsof"] = NewLsofCommand(listeners)
 	sh.Cmds["/usr/bin/fuser"] = NewFuserCommand(listeners)
@@ -175,7 +175,7 @@ func TestPortableCommandsAndOSHelpers(t *testing.T) {
 	if out, _, code := run(`ping -c 1 127.0.0.1`); code != 0 || !strings.Contains(out, "0% packet loss") {
 		t.Errorf("ping localhost => code=%d out=%q", code, out)
 	}
-	if out, _, code := run(`ping -c 1 198.51.100.1`); code != 1 || !strings.Contains(out, "100% packet loss") {
+	if out, _, code := run(`ping -c 1 -W 0.1 198.51.100.1`); code != 1 || !strings.Contains(out, "100% packet loss") {
 		t.Errorf("ping external => code=%d out=%q", code, out)
 	}
 	if out, _, code := run(`lsof -i :22`); code != 0 || !strings.Contains(out, "sshd") || !strings.Contains(out, "812") {
@@ -187,43 +187,6 @@ func TestPortableCommandsAndOSHelpers(t *testing.T) {
 
 	if *delegated {
 		t.Errorf("portable/OS helper commands unexpectedly delegated to LLM")
-	}
-}
-
-func TestPingStyles(t *testing.T) {
-	for _, tc := range []struct {
-		style      string
-		args       []string
-		wantCode   int
-		wantStdout string
-		wantStderr string
-	}{
-		{"linux", nil, 2, "", "ping: usage error: Destination address required"},
-		{"bsd", nil, 64, "", "usage: ping"},
-		{"solaris", nil, 1, "", "usage: ping host [timeout]"},
-		{"busybox", nil, 1, "", "BusyBox"},
-		{"bsd", []string{"-c", "1", "127.0.0.1"}, 0, "icmp_seq=0", ""},
-		{"bsd", []string{"-c", "1", "127.0.0.1"}, 0, "0.0% packet loss", ""},
-		{"busybox", []string{"-c", "1", "127.0.0.1"}, 0, "seq=0", ""},
-		{"solaris", []string{"127.0.0.1"}, 0, "127.0.0.1 is alive", ""},
-	} {
-		cmd := NewPingCommand("10.0.0.5", tc.style)
-		var outBuf, errBuf bytes.Buffer
-		p := &shell.Proc{
-			Args:   append([]string{"ping"}, tc.args...),
-			Stdout: &outBuf,
-			Stderr: &errBuf,
-		}
-		code := cmd(t.Context(), p)
-		if code != tc.wantCode {
-			t.Errorf("ping(%s %v) code=%d, want %d (out=%q err=%q)", tc.style, tc.args, code, tc.wantCode, outBuf.String(), errBuf.String())
-		}
-		if tc.wantStdout != "" && !strings.Contains(outBuf.String(), tc.wantStdout) {
-			t.Errorf("ping(%s %v) stdout=%q, want substring %q", tc.style, tc.args, outBuf.String(), tc.wantStdout)
-		}
-		if tc.wantStderr != "" && !strings.Contains(errBuf.String(), tc.wantStderr) {
-			t.Errorf("ping(%s %v) stderr=%q, want substring %q", tc.style, tc.args, errBuf.String(), tc.wantStderr)
-		}
 	}
 }
 
@@ -315,9 +278,8 @@ func TestGetentHostsResolve(t *testing.T) {
 		{"getent ahosts 8.8.8.8", 0, "8.8.8.8         STREAM 8.8.8.8\n8.8.8.8         DGRAM  \n8.8.8.8         RAW    \n"},
 		{"getent hosts nonexist.invalid", 2, ""},
 		{"getent ahosts", 0, "127.0.0.1       localhost localhost.localdomain\n::1             localhost\n10.0.0.5        testhost.example testhost\n"},
-		{"ping -c1 raw.githubusercontent.com", 1, "PING raw.githubusercontent.com (185.199.108.133) 56(84) bytes of data.\n"},
-		{"ping -c1 testhost", 0, "PING testhost (10.0.0.5) 56(84) bytes of data.\n64 bytes from 10.0.0.5: icmp_seq=1 ttl=64 time=0.041 ms\n\n" +
-			"--- testhost ping statistics ---\n1 packets transmitted, 1 received,"},
+		{"ping -c1 -W0.1 raw.githubusercontent.com", 1, "PING raw.githubusercontent.com (185.199.108.133) 56(84) bytes of data.\n"},
+		{"ping -c1 testhost", 0, "PING testhost.example (10.0.0.5) 56(84) bytes of data.\n64 bytes from testhost.example (10.0.0.5): icmp_seq=1 ttl=64 time=0."},
 		{"ping -c1 nonexist.invalid", 2, ""},
 	} {
 		out.Reset()

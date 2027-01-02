@@ -70,7 +70,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdNetstat, "/usr/ucb/netstat")
 	reg(e.cmdIfconfig, "/etc/ifconfig")
 	reg(e.cmdRoute, "/etc/route")
-	reg(posixcmd.NewPingCommand(e.Config.IPv4, "bsd"), "/etc/ping")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingReno), "/etc/ping")
 	reg(e.cmdNslookup, "/usr/ucb/nslookup")
 	reg(cmdGetconf, "/usr/bin/getconf")
 

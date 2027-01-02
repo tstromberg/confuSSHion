@@ -3,12 +3,15 @@ package zos
 import (
 	"context"
 	"fmt"
+	"math"
+	"math/rand/v2"
 	"net"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -181,28 +184,73 @@ func (e *Env) peer(p *shell.Proc) (host, port string) {
 	return env.SubnetJumpIP(e.Config.IPv4, "10.20.4.2"), "52144"
 }
 
-// cmdPing is the z/OS UNIX ping (oping). The LPAR reaches only its own
-// networks; everything else times out.
-func (e *Env) cmdPing(_ context.Context, p *shell.Proc) int {
-	count := 1
-	var host string
-	args := p.Args[1:]
+// maxPings is how many echoes are printed when nobody waits for them.
+const maxPings = 1000
+
+// pingLimits are the lowest and highest values of ping's numeric options.
+var pingLimits = map[byte][2]int{'c': {0, math.MaxInt32}, 'l': {8, 65487}, 't': {1, 100}}
+
+// pingFlags are the arguments of ping.
+type pingFlags struct {
+	values  map[byte]int // of the numeric options
+	host    string
+	count   int
+	verbose bool
+}
+
+// pingArgs parses the arguments of ping, reporting whether they are valid.
+func pingArgs(args []string) (f pingFlags, ok bool) {
+	f.values = map[byte]int{'c': -1, 'l': 256, 't': 10}
 	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == "-c" && i+1 < len(args):
-			if n, err := strconv.Atoi(args[i+1]); err == nil && n > 0 {
-				count = min(n, 10)
+		arg := args[i]
+		if len(arg) < 2 || arg[0] != '-' {
+			f.host = arg
+			continue
+		}
+		switch opt := arg[1]; opt {
+		case 'c', 'l', 't', 'A', 'i', 'P', 'p', 's':
+			value := arg[2:]
+			if value == "" {
+				i++
+				if i == len(args) {
+					return f, false
+				}
+				value = args[i]
 			}
-			i++
-		case strings.HasPrefix(a, "-"):
+			if limits, numeric := pingLimits[opt]; numeric {
+				n, err := strconv.Atoi(value)
+				if err != nil || n < limits[0] || n > limits[1] {
+					return f, false
+				}
+				f.values[opt] = n
+			}
+		case 'v':
+			f.verbose = true
+		case 'n':
 		default:
-			host = a
+			return f, false
 		}
 	}
-	if host == "" {
-		p.Errorf("Usage: ping [-?] [-a addrtype] [-c count] [-l length] [-p tcpname] [-s srcip] [-t timeout] [-v] host")
+	f.count = f.values['c']
+	switch {
+	case f.count < 0 && f.verbose:
+		f.count = 3
+	case f.count < 0:
+		f.count = 1
+	default:
+	}
+	return f, f.host != "" && (f.count > 0 || !f.verbose)
+}
+
+// cmdPing is the z/OS UNIX ping (oping). The LPAR reaches only its own
+// networks; everything else times out.
+func (e *Env) cmdPing(ctx context.Context, p *shell.Proc) int {
+	flags, ok := pingArgs(p.Args[1:])
+	if !ok {
+		p.Errorf("Usage: ping [-?] [-A addrtype] [-c count] [-i interface] [-l length] [-n] [-P pmtu] [-p tcpname] [-s srcip] [-t timeout] [-v] host")
 		return 1
 	}
+	values, host, count, verbose := flags.values, flags.host, flags.count, flags.verbose
 	ip := host
 	if net.ParseIP(host) == nil {
 		switch strings.ToLower(host) {
@@ -215,17 +263,59 @@ func (e *Env) cmdPing(_ context.Context, p *shell.Proc) int {
 			return 2
 		}
 	}
-	p.Printf("CS V3R1: Pinging host %s at IPv4 address %s. Use ^C to abort.\n", host, ip)
+	p.Printf("CS V3R1: Pinging host %s (%s)\n", host, ip)
+	if verbose {
+		p.Printf("with %d bytes of ICMP data\n", values['l'])
+	}
 	local := ip == "127.0.0.1" || ip == e.Config.IPv4 || ip == e.Config.Gateway
-	for i := 1; i <= count; i++ {
+	times := make([]float64, 0, 3) // of the first replies, in milliseconds
+	for i := 1; count == 0 || i <= count; i++ {
+		pause := time.Duration(values['t']) * time.Second
+		if local {
+			pause = time.Second
+			if i == count {
+				pause = 0
+			}
+			ms := 1 + rand.Float64() //nolint:gosec // not a secret
+			if len(times) < maxPings {
+				times = append(times, ms)
+			}
+			if verbose {
+				p.Printf("Ping #%d from %s: bytes=%d seq=%d ttl=64 time=%.2f ms\n", i, ip, values['l']+8, i, ms)
+			} else {
+				p.Printf("Ping #%d response took %.3f seconds.\n", i, ms/1000)
+			}
+		}
+		if clock.Skips(ctx) && i == maxPings { // nobody reads on
+			return p.Sleep(ctx, clock.Forever)
+		}
+		if status := p.Sleep(ctx, pause); status != 0 || ctx.Err() != nil {
+			return 128 + 2
+		}
 		if !local {
 			p.Printf("Ping #%d timed out\n", i)
-			continue
 		}
-		p.Printf("Ping #%d response took 0.00%d seconds.\n", i, 1+i%3)
+	}
+	if verbose {
+		received := 0
+		if local {
+			received = count
+		}
+		p.Printf("Ping statistics for %s (%s)\n  Packets: Sent=%d, Received=%d, Lost=%d (%d%% loss)\n",
+			host, ip, count, received, count-received, (count-received)*100/count)
 	}
 	if !local {
 		return 2
+	}
+	if verbose {
+		var sum, squares float64
+		for _, ms := range times {
+			sum += ms
+			squares += ms * ms
+		}
+		n := float64(len(times))
+		p.Printf("  Approximate round trip times in milliseconds:\n  Minimum=%.2f ms, Maximum=%.2f ms, Average=%.2f ms, StdDev=%.2f ms\n",
+			slices.Min(times), slices.Max(times), sum/n, math.Sqrt(max(squares/n-sum*sum/n/n, 0)))
 	}
 	return 0
 }

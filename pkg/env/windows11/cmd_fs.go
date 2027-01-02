@@ -11,6 +11,9 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
+// echoDelimiters may follow echo in place of a space, as in "echo.".
+const echoDelimiters = `.:(/\+,;=[]`
+
 // expandNoSpaceBuiltin splits common DOS/cmd.exe no-space invocations such as
 // "cd\", "cd..", "cd/d", "dir\windows", "dir/b", "md\tmp", "rd\tmp".
 func expandNoSpaceBuiltin(args []string) []string {
@@ -19,6 +22,9 @@ func expandNoSpaceBuiltin(args []string) []string {
 	}
 	raw := args[0]
 	low := strings.ToLower(raw)
+	if len(low) > 4 && strings.HasPrefix(low, "echo") && strings.IndexByte(echoDelimiters, low[4]) >= 0 {
+		return append([]string{raw[:4], raw[4:]}, args[1:]...)
+	}
 	for _, kw := range []string{"chdir", "mkdir", "rmdir", "type", "dir", "cd", "md", "rd"} {
 		if len(low) > len(kw) && strings.HasPrefix(low, kw) {
 			next := low[len(kw)]

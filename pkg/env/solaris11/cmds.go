@@ -75,7 +75,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(p["expr"], "/usr/bin/expr", "/usr/xpg4/bin/expr", "/usr/gnu/bin/expr")
 	reg(p["ssh-keygen"], "/usr/bin/ssh-keygen")
 	reg(posixcmd.NewSshdCommand(e.SSHBanner), "/usr/lib/ssh/sshd", "/usr/sbin/sshd")
-	reg(posixcmd.NewPingCommand(e.Config.IPv4, "solaris"), "/usr/sbin/ping", "/usr/bin/ping")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingSolaris), "/usr/sbin/ping", "/usr/bin/ping")
 	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "solaris"), "/usr/sbin/traceroute", "/usr/bin/traceroute")
 	reg(shell.PrintfCmd, "/usr/bin/printf", "/usr/gnu/bin/printf")
 	reg(shell.KillCmd, "/usr/bin/kill")

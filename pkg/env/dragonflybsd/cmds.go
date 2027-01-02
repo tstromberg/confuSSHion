@@ -69,7 +69,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdID, "/usr/bin/id")
 	reg(posixcmd.NewSshdCommand(DefaultSSHBanner), "/usr/sbin/sshd")
 	reg(posixcmd.CmdCronStub, "/usr/sbin/cron")
-	reg(posixcmd.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingDragonFly), "/sbin/ping")
 	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "/usr/sbin/traceroute", "/usr/sbin/traceroute6")
 	listeners := []posixcmd.PortListener{{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: sshdPID}}
 	listeners = append(listeners, e.webListeners()...)

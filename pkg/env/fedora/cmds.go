@@ -117,7 +117,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	fedoraListeners = append(fedoraListeners, e.k3s.Listeners()...)
 	reg(posixcmd.NewLsofCommand(fedoraListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(posixcmd.NewFuserCommand(fedoraListeners), "/usr/bin/fuser", "/usr/sbin/fuser")
-	reg(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
+	reg(
+		posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingIputils20240905),
+		"/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6",
+	)
 	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"), "/usr/bin/traceroute", "/usr/bin/traceroute6")
 	ipCmd, ifconfigCmd, ssCmd, netstatCmd := unixcmd.LinuxNet(unixcmd.LinuxNetConfig{
 		Iface: "eno1", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: defaultNetmask, Gateway: e.Config.Gateway,

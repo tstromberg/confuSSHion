@@ -7,7 +7,6 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"io/fs"
 	"path"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -53,198 +52,6 @@ func CmdCronStub(_ context.Context, p *shell.Proc) int {
 	}
 	p.Errorf("%s: can't lock /var/run/%s.pid, otherpid may be 812: Resource temporarily unavailable", name, name)
 	return 1
-}
-
-// NewPingCommand returns an OS-authentic ping(8) handler. Loopback and the
-// host's own IPv4 succeed with realistic latency; external hosts time out
-// (100% packet loss) since the honeypot has no outbound ICMP.
-func NewPingCommand(hostIPv4, style string) shell.Command {
-	return func(ctx context.Context, proc *shell.Proc) int {
-		count := 4
-		target := ""
-		for i := 1; i < len(proc.Args); i++ {
-			arg := proc.Args[i]
-			switch {
-			case strings.HasPrefix(arg, "-c") && (len(arg) > 2 || i+1 < len(proc.Args)):
-				v := arg[2:] // -c1 as well as -c 1
-				if v == "" {
-					i++
-					v = proc.Args[i]
-				}
-				if n, err := strconv.Atoi(v); err == nil && n > 0 {
-					count = min(n, 5)
-				}
-			case (arg == "-W" || arg == "-w" || arg == "-i" || arg == "-s" || arg == "-I" || arg == "-t") && i+1 < len(proc.Args):
-				i++
-			case strings.HasPrefix(arg, "-"):
-			default:
-				target = arg
-			}
-		}
-		if target == "" {
-			switch style {
-			case "bsd":
-				proc.Errorf("usage: ping [-AaDdfnoQqRrv] [-c count] [-i wait] [-s packetsize] host")
-				return 64
-			case "solaris":
-				proc.Errorf("usage: ping host [timeout]")
-				return 1
-			case "busybox":
-				proc.Errorf("BusyBox v1.36.1 multi-call binary.\n\nUsage: ping [OPTIONS] HOST")
-				return 1
-			default:
-				proc.Errorf("ping: usage error: Destination address required")
-				return 2
-			}
-		}
-		resolvedIP, isLocal, ok := pingTarget(ctx, proc, target, hostIPv4)
-		if !ok && style == "linux" && proc.Sh.Resolve != nil {
-			proc.Errorf("ping: %s: Name or service not known", target)
-			return 2
-		}
-		switch style {
-		case "solaris":
-			if isLocal {
-				proc.Printf("%s is alive\n", target)
-				return 0
-			}
-			proc.Printf("no answer from %s\n", target)
-			return 1
-		case "bsd":
-			proc.Printf("PING %s (%s): 56 data bytes\n", target, resolvedIP)
-			if isLocal {
-				for seq := range count {
-					proc.Printf("64 bytes from %s: icmp_seq=%d ttl=64 time=0.04%d ms\n", resolvedIP, seq, seq+1)
-				}
-				proc.Printf("\n--- %s ping statistics ---\n", target)
-				proc.Printf("%d packets transmitted, %d packets received, 0.0%% packet loss\n", count, count)
-				proc.Printf("round-trip min/avg/max/stddev = 0.041/0.043/0.045/0.002 ms\n")
-				return 0
-			}
-			proc.Printf("\n--- %s ping statistics ---\n", target)
-			proc.Printf("%d packets transmitted, 0 packets received, 100.0%% packet loss\n", count)
-			return 2
-		case "busybox":
-			proc.Printf("PING %s (%s): 56 data bytes\n", target, resolvedIP)
-			if isLocal {
-				for seq := range count {
-					proc.Printf("64 bytes from %s: seq=%d ttl=64 time=0.04%d ms\n", resolvedIP, seq, seq+1)
-				}
-				proc.Printf("\n--- %s ping statistics ---\n", target)
-				proc.Printf("%d packets transmitted, %d packets received, 0%% packet loss\n", count, count)
-				proc.Printf("round-trip min/avg/max = 0.041/0.043/0.045 ms\n")
-				return 0
-			}
-			proc.Printf("\n--- %s ping statistics ---\n", target)
-			proc.Printf("%d packets transmitted, 0 packets received, 100%% packet loss\n", count)
-			return 1
-		default:
-		}
-		proc.Printf("PING %s (%s) 56(84) bytes of data.\n", target, resolvedIP)
-		if isLocal {
-			for seq := 1; seq <= count; seq++ {
-				proc.Printf("64 bytes from %s: icmp_seq=%d ttl=64 time=0.04%d ms\n", resolvedIP, seq, seq)
-			}
-			proc.Printf("\n--- %s ping statistics ---\n", target)
-			proc.Printf("%d packets transmitted, %d received, 0%% packet loss, time %dms\n", count, count, (count-1)*1000)
-			proc.Printf("rtt min/avg/max/mdev = 0.041/0.043/0.045/0.002 ms\n")
-			return 0
-		}
-		proc.Printf("\n--- %s ping statistics ---\n", target)
-		proc.Printf("%d packets transmitted, 0 received, 100%% packet loss, time %dms\n", count, (count-1)*1000)
-		return 1
-	}
-}
-
-// NewUltrixPingCommand implements the positional arguments and output of
-// ULTRIX ping(8). Repeated probes use the same bounded simulation as other pings.
-func NewUltrixPingCommand(hostIPv4 string) shell.Command {
-	return func(ctx context.Context, proc *shell.Proc) int {
-		args := proc.Args[1:]
-		long := false
-		for len(args) > 0 && strings.HasPrefix(args[0], "-") {
-			long = long || strings.ContainsAny(args[0][1:], "ldrv")
-			args = args[1:]
-		}
-		if len(args) == 0 {
-			proc.Printf("Usage:  ping [-ldrv] host [data size [npackets]]\n")
-			return 1
-		}
-		target := args[0]
-		addr, local, ok := pingTarget(ctx, proc, target, hostIPv4)
-		if !ok || strings.Contains(addr, ":") {
-			proc.Printf("%s: unknown host %s\n", proc.Args[0], target)
-			return 1
-		}
-		if !long && len(args) == 1 {
-			if local {
-				proc.Printf("%s is alive\n", target)
-				return 0
-			}
-			proc.Printf("no answer from %s\n", target)
-			return 1
-		}
-		size, count := 56, 4
-		if len(args) >= 2 {
-			size, _ = strconv.Atoi(args[1]) //nolint:errcheck // legacy atoi treats malformed sizes as zero
-			if size > 4096 {
-				proc.Errorf("ping: packet size too large")
-				return 1
-			}
-			if size < 0 {
-				proc.Errorf("ping: invalid packet size")
-				return 1
-			}
-		}
-		if len(args) >= 3 {
-			if n, err := strconv.Atoi(args[2]); err == nil && n > 0 {
-				count = min(n, 5)
-			}
-		}
-		proc.Printf("PING %s", target)
-		if target != addr {
-			proc.Printf(" (%s)", addr)
-		}
-		proc.Printf(": %d data bytes\n", size)
-		received := 0
-		if local {
-			received = count
-			for seq := range count {
-				proc.Printf("%d bytes from %s: icmp_seq=%d. ", size+8, addr, seq)
-				if size >= 8 {
-					proc.Printf("time=0. ms")
-				}
-				proc.Printf("\n")
-			}
-		}
-		proc.Printf("\n----%s PING Statistics----\n", target)
-		proc.Printf("%d packets transmitted, %d packets received, %d%% packet loss\n", count, received, 100*(count-received)/count)
-		if received > 0 && size >= 8 {
-			proc.Printf("round-trip (ms)  min/avg/max = 0/0/0\n")
-		}
-		return 0
-	}
-}
-
-// pingTarget returns the address ping sends to for target, and whether it
-// is this host. A name gets the first IPv4 address /etc/hosts or DNS gives
-// it, as getaddrinfo(3) sorts them on a host without an IPv6 route, or else
-// its first address; ok is false, and the address target, for a name that
-// does not resolve.
-func pingTarget(ctx context.Context, proc *shell.Proc, target, hostIPv4 string) (addr string, local, ok bool) {
-	switch target {
-	case "localhost":
-		return "127.0.0.1", true, true
-	case "127.0.0.1", "::1", hostIPv4:
-		return target, true, true
-	default:
-	}
-	found := hostsFor(ctx, proc, etcHosts(proc), "ahosts", target)
-	if len(found) == 0 {
-		return target, false, false
-	}
-	addr = found[max(slices.IndexFunc(found, func(e hostEntry) bool { return !strings.Contains(e.ip, ":") }), 0)].ip
-	return addr, addr == hostIPv4 || strings.HasPrefix(addr, "127."), true
 }
 
 type tracerouteOpts struct {
@@ -388,7 +195,11 @@ func NewTracerouteCommand(hostIPv4, gatewayIPv4, style string) shell.Command {
 			return code
 		}
 		target := o.pos[0]
-		resolvedIP, isLocal, ok := pingTarget(ctx, proc, target, hostIPv4)
+		family := byte('4')
+		if strings.Contains(target, ":") {
+			family = '6'
+		}
+		dest, ok := (&Pinger{IPv4: hostIPv4}).lookup(ctx, proc, target, family)
 		if !ok {
 			switch style {
 			case "linux":
@@ -402,7 +213,7 @@ func NewTracerouteCommand(hostIPv4, gatewayIPv4, style string) shell.Command {
 				return 1
 			}
 		}
-		printTracerouteHops(proc, &o, target, resolvedIP, gatewayIPv4, isLocal)
+		printTracerouteHops(proc, &o, target, dest.addr.String(), gatewayIPv4, dest.alive())
 		return 0
 	}
 }

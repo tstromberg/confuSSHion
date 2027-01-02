@@ -41,7 +41,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(posixcmd.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/usr/local/sbin/sshd")
-	reg(posixcmd.NewPingCommand(e.Config.IPv4, "solaris"), "/usr/sbin/ping", "/etc/ping")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingUnixWare), "/usr/sbin/ping", "/etc/ping")
 	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "solaris"), "/usr/sbin/traceroute", "/etc/traceroute")
 
 	// Core SVR5 identity & hardware inspection.

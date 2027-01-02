@@ -233,6 +233,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	if !fl.UseXPApache {
 		exes = append(exes,
 			"/C/Windows/System32/vaultcmd.exe",
+			"/C/Windows/System32/choice.exe",
 			"/C/Windows/System32/timeout.exe",
 			"/C/Windows/System32/OpenSSH/sshd.exe",
 			"/C/Windows/System32/OpenSSH/ssh.exe",
@@ -314,7 +315,7 @@ func (e *Env) applyVintagePersona(nodes map[string]*vfs.Node) {
 		putFile("/C/WINDOWS/HOSTS", hostsBody)
 		putNote("/C/DOCS/NOTES.TXT", fl.AdminNotes)
 		for _, exe := range []string{
-			"/C/DOS/COMMAND.COM", "/C/DOS/MEM.EXE", "/C/DOS/MSD.EXE", "/C/DOS/EDIT.COM", "/C/DOS/SMARTDRV.EXE",
+			"/C/DOS/COMMAND.COM", "/C/DOS/CHOICE.COM", "/C/DOS/MEM.EXE", "/C/DOS/MSD.EXE", "/C/DOS/EDIT.COM", "/C/DOS/SMARTDRV.EXE",
 			"/C/WINDOWS/WIN.COM", "/C/WINDOWS/IPCONFIG.EXE", "/C/WINDOWS/NETSTAT.EXE",
 			"/C/WINDOWS/PING.EXE", "/C/WINDOWS/ROUTE.EXE", "/C/WINDOWS/TELNETD.EXE",
 			"/C/WINDOWS/SSHD.EXE", "/C/WINDOWS/SYSTEM/WINSOCK.DLL", "/C/TRUMPET/TCPMAN.EXE",
@@ -339,7 +340,7 @@ func (e *Env) applyVintagePersona(nodes map[string]*vfs.Node) {
 		putFile("/C/WINDOWS/Desktop/README.TXT", "Windows 95 OSR2 workstation. Do not turn off without Shut Down.\r\n")
 		putFile("/C/cygwin/etc/sshd_config", "Port 22\r\nProtocol 2\r\nPasswordAuthentication yes\r\n")
 		for _, exe := range []string{
-			"/C/WINDOWS/COMMAND.COM", "/C/WINDOWS/COMMAND/COMMAND.COM", "/C/WINDOWS/COMMAND/MEM.EXE",
+			"/C/WINDOWS/COMMAND.COM", "/C/WINDOWS/COMMAND/COMMAND.COM", "/C/WINDOWS/COMMAND/CHOICE.COM", "/C/WINDOWS/COMMAND/MEM.EXE",
 			"/C/WINDOWS/MSD.EXE", "/C/WINDOWS/SYSTEM/DXDIAG.EXE",
 			"/C/WINDOWS/IPCONFIG.EXE", "/C/WINDOWS/WINIPCFG.EXE", "/C/WINDOWS/NETSTAT.EXE",
 			"/C/WINDOWS/PING.EXE", "/C/WINDOWS/ROUTE.EXE", "/C/cygwin/bin/sshd.exe",

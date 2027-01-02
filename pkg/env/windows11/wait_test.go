@@ -189,6 +189,10 @@ func TestKeysDuringWaits(t *testing.T) {
 		"ping -n 1 127.0.0.1 >nul & ping -t 127.0.0.1 & echo no\r", "ec", "\x03",
 		"powershell -c \"Start-Sleep 600; echo no\"\r", "\x03",
 		"timeout /t -1\r", "\r",
+		"choice /c ab & echo chose\r", "x", "b",
+		"choice & echo no\r", "\x03",
+		"pause & echo resumed\r", " ",
+		"pause & echo no\r", "\x03",
 		"ping -n 2 127.0.0.1\r", "echo ahead\r", "exit\r",
 	} {
 		time.Sleep(150 * time.Millisecond)
@@ -203,6 +207,7 @@ func TestKeysDuringWaits(t *testing.T) {
 	for _, want := range []string{
 		`continue \.\.\.\r\nkey\r\n`, `quit \.\.\.(\x1b\S+\s*\d+\x1b\S+)?\r\n\^C\r\n`,
 		`Average = 0ms\r\nControl-C\r\n\^C\r\n`, `Press any key to continue \.\.\.\r\n`, `\r\nahead\r\n`,
+		`\[A,B\]\?\x07B\r\nchose\r\n`, `\[Y,N\]\?\^C\r\n`, `continue \. \. \. \r\nresumed\r\n`, `continue \. \. \. \^C\r\n`,
 	} {
 		if !regexp.MustCompile(want).MatchString(out.String()) {
 			t.Errorf("no %q in %q", want, out.String())
@@ -211,9 +216,81 @@ func TestKeysDuringWaits(t *testing.T) {
 	if regexp.MustCompile(`\nno\r`).MatchString(out.String()) {
 		t.Errorf("went on after Ctrl-C: %q", out.String())
 	}
-	if len(ran) != 8 {
+	if len(ran) != 12 {
 		t.Errorf("ran %q", ran)
 	}
+}
+
+// TestChoice has choice and pause wait for a key that does not come, or that
+// comes from a pipe.
+func TestChoice(t *testing.T) {
+	t.Parallel()
+	const (
+		noKey = "\r\nERROR: The file is either empty or does not contain the valid choices.\r\n"
+		usage = "\r\nType \"CHOICE /?\" for usage.\r\n"
+	)
+	for _, tt := range []struct {
+		flavor, cmd, want string
+		code              int
+		terminal          bool
+		took              time.Duration
+	}{
+		// As malware does before it deletes itself.
+		{"windows11", "choice /C Y /N /D Y /T 3 & echo gone", "Y\r\ngone\r\n", 0, true, 3 * time.Second},
+		{"windows11", "choice /C Y /N /D Y /T 3 >nul", "", 1, true, 3 * time.Second},
+		{"windows11", "choice /t 5 /d n", "[Y,N]?N\r\n", 2, true, 5 * time.Second},
+		{"windows11", "choice /t 0 /d y", "[Y,N]?Y\r\n", 1, false, 0},
+		{"windows11", "choice /c:ync /m \"Go on\" /t 1 /d c", "Go on [Y,N,C]?C\r\n", 3, true, time.Second},
+		{"windows11", "echo n| choice", "[Y,N]?N\r\n", 2, true, 0},
+		{"windows11", "echo 6| choice /c 123456 /n", "6\r\n", 6, false, 0},
+		{"windows11", "echo x| choice", "[Y,N]?" + noKey, 255, true, 0},
+		{"windows-server-2022", "choice /t 5 /d y <nul", "[Y,N]?" + noKey, 255, true, 0},
+		{"windows11", "choice /cs /c aA /t 1 /d A", "[a,A]?A\r\n", 2, true, time.Second},
+		{"windows11", "choice -help", "ERROR: Invalid argument/option - '-help'." + usage, 255, true, 0},
+		{"windows11", "choice /c", "ERROR: Invalid syntax. Value expected for '/c'." + usage, 255, true, 0},
+		{"windows11", "choice /c yy", "ERROR: Duplicate choices are not allowed. For case-sensitive choice options\r\nspecify /CS.\r\n", 255, true, 0},
+		{"windows-xp", "choice", "'choice' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n", 1, true, 0},
+		{"windows-95", "choice /c:yn /t:n,2 Format", "Format[Y,N]?N\r\n", 2, true, 2 * time.Second},
+		{"windows11", "pause <nul & echo went on", "Press any key to continue . . . \r\nwent on\r\n", 0, true, 0},
+		{"windows11", "echo.| pause >nul", "", 0, true, 0},
+	} {
+		t.Run(tt.flavor+" "+tt.cmd, func(t *testing.T) {
+			t.Parallel()
+			e, fsys := flavorEnv(t, tt.flavor)
+			synctest.Test(t, func(t *testing.T) {
+				s := e.newCmdSession(fsys, "", nil)
+				if tt.terminal {
+					s.stdin = &shell.TerminalReader{Reader: s.stdin}
+				}
+				var out bytes.Buffer
+				start := time.Now()
+				code := s.execLine(t.Context(), tt.cmd, s.stdin, &out, &out)
+				if took := time.Since(start); code != tt.code || out.String() != tt.want || took < tt.took || took > tt.took+startup {
+					t.Errorf("printed %q, exit %d after %v, want %q, %d after %v", out.String(), code, took, tt.want, tt.code, tt.took)
+				}
+			})
+		})
+	}
+}
+
+// TestChoiceOpenPipe has a client keep its end of a pipe open, sending nothing
+// at first.
+func TestChoiceOpenPipe(t *testing.T) {
+	t.Parallel()
+	e, fsys := flavorEnv(t, "windows11")
+	synctest.Test(t, func(t *testing.T) {
+		in, client := io.Pipe()
+		var out bytes.Buffer
+		s := e.newCmdSession(fsys, "", nil)
+		start := time.Now()
+		code := s.execLine(t.Context(), "choice /t 3 /d n", in, &out, &out)
+		if took := time.Since(start); code != 2 || took < 3*time.Second || took > 3*time.Second+startup {
+			t.Errorf("exit %d after %v: %q", code, took, out.String())
+		}
+		if err := client.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 // TestPipedSession has a client without a terminal run timeout at the prompt.
@@ -237,6 +314,7 @@ func TestInputRedirectionAndEscapes(t *testing.T) {
 		{`echo ^<?php system($_GET[c]); ?^>>C:\x.php & type C:\x.php`, "<?php system($_GET[c]); ?>\r\n"},
 		{`findstr php < C:\x.php`, "<?php system($_GET[c]); ?>\r\n"},
 		{`echo a ^& b ^| c`, "a & b | c\r\n"},
+		{`echo.& echo:a b& echo,& ECHO.c`, "\r\na b\r\n\r\nc\r\n"},
 		{`echo "a^b"`, "\"a^b\"\r\n"},
 		{`findstr a < C:\none`, "The system cannot find the file specified.\r\n"},
 		{`cat << EOF`, "<< was unexpected at this time.\r\n"},

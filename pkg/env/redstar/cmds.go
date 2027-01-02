@@ -116,7 +116,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	listeners = append(listeners, e.webListeners()...)
 	reg(posixcmd.NewLsofCommand(listeners), "/usr/bin/lsof", "/usr/sbin/lsof", "/bin/lsof")
 	reg(posixcmd.NewFuserCommand(listeners), "/sbin/fuser", "/usr/bin/fuser", "/usr/sbin/fuser", "/bin/fuser")
-	reg(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingIputils20071127), "/usr/bin/ping", "/bin/ping")
 	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"),
 		"/bin/traceroute", "/usr/bin/traceroute", "/bin/traceroute6", "/usr/bin/traceroute6")
 	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")

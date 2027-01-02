@@ -58,6 +58,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		delete(cmds, "/sbin/mount")
 		delete(cmds, "/sbin/ifconfig")
 		cmds["/usr/etc/mount"], cmds["/usr/etc/ifconfig"] = e.command, e.command
+		cmds["/usr/etc/ping"] = posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingNeXTSTEP)
 	}
 	h := e.host()
 	cmds["/usr/bin/uptime"] = unixcmd.Uptime(h)
@@ -81,14 +82,17 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 	if e.Profile.Name == "irix" {
 		cmds["/usr/sbin/top"] = e.irixTop
+		cmds["/usr/etc/ping"] = posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingIRIX)
 		cmds["/usr/etc/traceroute"] = posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
 	}
 	if e.Profile.Name == "rhapsody" {
+		cmds["/sbin/ping"] = posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingRhapsody)
 		cmds["/usr/sbin/traceroute"] = posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
 		cmds["/usr/bin/wc"] = bsd44Wc
 	}
 	if e.Profile.Name == "macos" {
 		cmds["/usr/bin/top"] = e.macTop
+		cmds["/sbin/ping"] = posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingMacOS)
 		cmds["/usr/bin/vi"] = unixcmd.Vi(unixcmd.ViVim)
 		cmds["/usr/bin/vim"] = unixcmd.Vi(unixcmd.ViVim)
 		cmds["/usr/bin/view"] = unixcmd.Vi(unixcmd.ViVim)

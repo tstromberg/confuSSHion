@@ -167,7 +167,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	listeners = append(listeners, e.k3s.Listeners()...)
 	reg(posixcmd.NewLsofCommand(listeners), "/usr/bin/lsof")
 	reg(posixcmd.NewFuserCommand(listeners), "/usr/bin/fuser")
-	reg(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/usr/bin/ping6")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingIputils20250605), "/usr/bin/ping", "/usr/bin/ping6")
 	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"),
 		"/usr/bin/traceroute", "/usr/sbin/traceroute", "/usr/bin/traceroute6", "/usr/sbin/traceroute6")
 	xferCfg := posixcmd.TransferConfig{

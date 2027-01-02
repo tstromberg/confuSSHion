@@ -130,8 +130,21 @@ func (j Job) ended() bool { return !j.End.IsZero() && !j.End.After(time.Now()) }
 // meantime. It returns early if ctx ends or the user interrupts it, which
 // ends the whole command line.
 func (s *Shell) pause(ctx context.Context, end time.Time) (interrupted bool) {
+	ctx, unwatch := s.watchKeys(ctx, "^C\r\n")
+	s.idle(ctx, end)
+	if !unwatch() {
+		return false
+	}
+	if s.interrupt != nil {
+		s.interrupt()
+	}
+	return true
+}
+
+// idle waits until end or until ctx ends, printing what background jobs have
+// to in the meantime.
+func (s *Shell) idle(ctx context.Context, end time.Time) {
 	start := time.Now()
-	ctx, unwatch := s.watchKeys(ctx)
 	for ctx.Err() == nil {
 		left := time.Until(end)
 		if clock.Skips(ctx) {
@@ -148,13 +161,6 @@ func (s *Shell) pause(ctx context.Context, end time.Time) (interrupted bool) {
 		clock.Sleep(ctx, left)
 	}
 	s.procs.rested += int(time.Since(start).Seconds() * restedSteps)
-	if !unwatch() {
-		return false
-	}
-	if s.interrupt != nil {
-		s.interrupt()
-	}
-	return true
 }
 
 // Sleep has the program wait for d, and returns its exit status: 0, or 130
@@ -171,17 +177,35 @@ func (p *Proc) Sleep(ctx context.Context, d time.Duration) int {
 	return 0
 }
 
-// watchKeys is RawMux.Watch, echoing what is typed, for the terminal of an
-// interactive shell.
-func (s *Shell) watchKeys(ctx context.Context) (watched context.Context, stop func() bool) {
-	if s.interrupt == nil || s.rawMux == nil || clock.Skips(ctx) {
+// Interruptible is for a program that handles SIGINT itself, so that the rest
+// of the command line runs after it. It returns a context that ends when the
+// user presses Ctrl-C, and a function to call at the end of the program, which
+// reports whether they did.
+func (p *Proc) Interruptible(ctx context.Context) (watched context.Context, stop func() bool) {
+	return p.Sh.watchKeys(ctx, "^C")
+}
+
+// Wait has the program wait for d or until ctx ends.
+func (p *Proc) Wait(ctx context.Context, d time.Duration) {
+	d = clock.Remaining(ctx, d)
+	if clock.Skips(ctx) {
+		clock.Sleep(ctx, d)
+		return
+	}
+	p.Sh.idle(ctx, after(time.Now(), d))
+}
+
+// watchKeys is RawMux.Watch, echoing what is typed, and interrupted for
+// Ctrl-C, on the user's terminal.
+func (s *Shell) watchKeys(ctx context.Context, interrupted string) (watched context.Context, stop func() bool) {
+	if s.rawMux == nil || clock.Skips(ctx) {
 		return ctx, func() bool { return false }
 	}
 	return s.rawMux.Watch(ctx, func(b byte) bool {
 		var echo string
 		switch {
 		case b == 0x03:
-			echo = "^C\r\n"
+			echo = interrupted
 		case b == '\r' || b == '\n':
 			echo = "\r\n"
 		case b >= ' ' && b != 0x7f:

@@ -20,10 +20,21 @@ import (
 type limitedBuffer struct {
 	bytes.Buffer
 
-	max int
+	max   int
+	lines int // how many head reads from it before it closes the pipe, or 0
+	taken int // lines so far, if that matters
 }
 
+// closed reports whether nobody reads any more.
+func (b *limitedBuffer) closed() bool { return b.lines > 0 && b.taken >= b.lines }
+
 func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if b.closed() {
+		return len(p), nil
+	}
+	if b.lines > 0 {
+		b.taken += bytes.Count(p, []byte("\n"))
+	}
 	if b.Len()+len(p) > b.max {
 		return 0, vfs.ErrNoSpace
 	}

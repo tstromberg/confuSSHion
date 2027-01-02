@@ -1186,8 +1186,11 @@ func HostsAddrs(p *shell.Proc, name string) []netip.Addr {
 }
 
 // etcHosts returns the entries of /etc/hosts.
-func etcHosts(p *shell.Proc) []hostEntry {
-	raw, err := p.Sh.FS.ReadFile("/etc/hosts")
+func etcHosts(p *shell.Proc) []hostEntry { return hostsIn(p, "/etc/hosts") }
+
+// hostsIn parses a hosts file.
+func hostsIn(p *shell.Proc, file string) []hostEntry {
+	raw, err := p.Sh.FS.ReadFile(file)
 	if err != nil {
 		return nil
 	}

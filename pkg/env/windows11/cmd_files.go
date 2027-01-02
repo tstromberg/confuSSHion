@@ -163,7 +163,7 @@ func (*cmdSession) cmdEcho(rawLine string, stdout io.Writer) int {
 		_, _ = io.WriteString(stdout, "ECHO is on.\r\n") //nolint:errcheck // best-effort
 		return 0
 	}
-	if strings.HasPrefix(rest, ".") {
+	if strings.IndexByte(echoDelimiters, rest[0]) >= 0 {
 		_, _ = fmt.Fprintf(stdout, "%s\r\n", rest[1:]) //nolint:errcheck // best-effort
 		return 0
 	}

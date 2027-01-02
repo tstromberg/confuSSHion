@@ -23,17 +23,19 @@ type RawMux struct {
 	rw       io.ReadWriter
 	resizeCh chan struct{}
 	cond     *sync.Cond
-	rawCh    chan byte     // non-nil while a TUI owns raw input; holds one byte
-	rawAck   chan struct{} // closed on Release; signaled to request the next 1-byte read
-	cooked   []byte        // typed while a program ran, for whoever reads next
-	seen     int           // how much of cooked a Watch has gone through
-	mu       sync.Mutex    // guards the above, from cond on, and the below
-	reading  bool          // true while a 1-byte rawReadLoop goroutine is running
+	rawCh    chan byte  // non-nil while a TUI owns raw input; holds one byte
+	cooked   []byte     // typed while a program ran, for whoever reads next
+	seen     int        // how much of cooked a Watch has gone through
+	mu       sync.Mutex // guards the above, from cond on, and the below
+	reading  bool       // true while a readByte is in flight
 	eof      bool
 }
 
-// NewRawMux returns a RawMux for the terminal rw.
+// NewRawMux returns a RawMux for the terminal rw, or rw if it is one.
 func NewRawMux(rw io.ReadWriter) *RawMux {
+	if m, ok := rw.(*RawMux); ok {
+		return m
+	}
 	m := &RawMux{
 		rw:       rw,
 		resizeCh: make(chan struct{}, 1),
@@ -45,7 +47,7 @@ func NewRawMux(rw io.ReadWriter) *RawMux {
 // Read implements io.Reader for term.Terminal's cooked line-editing input.
 func (m *RawMux) Read(p []byte) (int, error) {
 	m.mu.Lock()
-	for len(m.cooked) == 0 && m.reading && !m.eof {
+	for len(m.cooked) == 0 && (m.reading || m.rawCh != nil) && !m.eof {
 		m.cond.Wait()
 	}
 	if len(m.cooked) > 0 {
@@ -65,57 +67,36 @@ func (m *RawMux) Read(p []byte) (int, error) {
 // Write implements io.Writer for term.Terminal output.
 func (m *RawMux) Write(p []byte) (int, error) { return m.rw.Write(p) }
 
-func (m *RawMux) rawReadLoop(ch chan byte, ack chan struct{}) {
+// readByte reads one byte, for whoever owns the input once it comes.
+func (m *RawMux) readByte() {
 	var b [1]byte
-	for {
-		if _, ok := <-ack; !ok {
-			m.mu.Lock()
-			m.reading = false
-			m.cond.Broadcast()
-			m.mu.Unlock()
-			return
-		}
-		n, err := m.rw.Read(b[:])
-		for n == 0 && err == nil {
-			n, err = m.rw.Read(b[:])
-		}
-		m.mu.Lock()
+	n, err := m.rw.Read(b[:])
+	for n == 0 && err == nil {
+		n, err = m.rw.Read(b[:])
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reading = false
+	defer m.cond.Broadcast()
+	if n == 0 {
+		m.eof = true
 		if m.rawCh != nil {
-			// Possibly another TUI's, acquired while this read was in flight.
-			ch, ack = m.rawCh, m.rawAck
+			close(m.rawCh)
+			m.rawCh = nil
 		}
-		if err != nil {
-			m.eof = true
-			m.reading = false
-			if m.rawCh != nil {
-				close(ch)
-				m.rawCh = nil
-			}
-			m.cond.Broadcast()
-			m.mu.Unlock()
-			return
-		}
-		if m.rawCh != nil && len(m.cooked) == 0 {
-			select {
-			case ch <- b[0]:
-				m.mu.Unlock()
-				continue
-			default:
-			}
-		}
-		// A finite TUI released while this single read was in flight, or has
-		// not got to what was typed before: keep the byte for cooked mode or
-		// for RequestNext, in that order.
-		m.cooked = append(m.cooked, b[0])
-		if m.rawCh != nil {
-			m.mu.Unlock()
-			continue
-		}
-		m.reading = false
-		m.cond.Broadcast()
-		m.mu.Unlock()
 		return
 	}
+	if m.rawCh != nil && len(m.cooked) == 0 {
+		select {
+		case m.rawCh <- b[0]:
+			return
+		default:
+		}
+	}
+	// A finite TUI released while this read was in flight, or has not got to
+	// what was typed before: keep the byte for cooked mode or for RequestNext,
+	// in that order.
+	m.cooked = append(m.cooked, b[0])
 }
 
 func (m *RawMux) notifyResize() {
@@ -140,7 +121,6 @@ type RawSession struct {
 	sh       *Shell
 	mux      *RawMux
 	ch       chan byte
-	ack      chan struct{}
 	released bool
 }
 
@@ -149,24 +129,24 @@ type RawSession struct {
 func (r *RawSession) RequestNext() {
 	r.mux.mu.Lock()
 	if !r.released && r.mux.rawCh == r.ch {
-		r.mux.next(r.ch, r.ack)
+		r.mux.next()
 	}
 	r.mux.mu.Unlock()
 }
 
-// next hands the owner of ch a byte typed before, or has one read. The caller
-// holds m.mu.
-func (m *RawMux) next(ch chan byte, ack chan struct{}) {
-	if len(m.cooked) > 0 {
+// next hands the owner of the input a byte typed before, or has one read
+// unless that is under way. The caller holds m.mu.
+func (m *RawMux) next() {
+	switch {
+	case len(m.cooked) > 0:
 		select {
-		case ch <- m.cooked[0]:
+		case m.rawCh <- m.cooked[0]:
 			m.cooked, m.seen = m.cooked[1:], max(m.seen-1, 0)
 		default: // there is one already
 		}
-		return
-	}
-	select {
-	case ack <- struct{}{}:
+	case !m.reading:
+		m.reading = true
+		go m.readByte()
 	default:
 	}
 }
@@ -198,7 +178,6 @@ func (r *RawSession) Release() {
 		}
 		r.mux.rawCh = nil
 	}
-	close(r.ack)
 	r.mux.cond.Broadcast()
 	r.mux.mu.Unlock()
 }
@@ -231,23 +210,13 @@ func (m *RawMux) acquire() *RawSession {
 		return nil
 	}
 	ch := make(chan byte, 1)
-	ack := make(chan struct{}, 1)
-	m.rawCh, m.rawAck = ch, ack
-	switch {
-	case !m.reading:
-		m.next(ch, ack)
-		m.reading = true
-		go m.rawReadLoop(ch, ack)
-	case len(m.cooked) > 0:
-		m.next(ch, ack)
-	default: // the read still in flight is for this session
-	}
+	m.rawCh = ch
+	m.next()
 	return &RawSession{
 		Keys:   ch,
 		Resize: m.resizeCh,
 		mux:    m,
 		ch:     ch,
-		ack:    ack,
 	}
 }
 

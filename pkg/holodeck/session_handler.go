@@ -525,7 +525,7 @@ func (h *Holodeck) handlePersona(
 		sh.Stdout = io.MultiWriter(outBuf, combinedBuf, session)
 		sh.Stderr = io.MultiWriter(errBuf, combinedBuf, session.Stderr())
 		if _, _, hasPTY := session.Pty(); hasPTY { // ssh -tt
-			sh.Stdin = &shell.TerminalReader{Reader: sh.Stdin}
+			sh.AttachTerminal(session)
 			sh.Stdout = &shell.TerminalWriter{Writer: sh.Stdout}
 			sh.Stderr = &shell.TerminalWriter{Writer: sh.Stderr}
 		}

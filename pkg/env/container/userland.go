@@ -404,7 +404,17 @@ func (v *view) glibc(reg func(shell.Command, ...string)) {
 	reg(linuxcmd.CmdChpasswd, "chpasswd")
 	reg(linuxcmd.CmdIptables, "iptables", "ip6tables")
 	reg(unixcmd.ShadowPasswd(unixcmd.LinuxPAM{}, false), "passwd")
-	reg(posixcmd.NewPingCommand(v.cfg.IP, "linux"), "ping", "ping6")
+	iputils := posixcmd.PingIputils20240117
+	switch {
+	case v.image == bookworm:
+		iputils = posixcmd.PingIputils20221126
+	case v.image == trixie:
+		iputils = posixcmd.PingIputils20240905
+	case v.amazon():
+		iputils = posixcmd.PingIputils20210202
+	default:
+	}
+	reg(posixcmd.NewPingCommand(v.cfg.IP, v.gateway(), iputils), "ping", "ping6")
 	adm := shell.UserAdmConfig{
 		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/bin/sh", HashPrefix: "$y$j9T$", ShadowGroup: "shadow", MinUID: 1000,
 	}

@@ -699,46 +699,17 @@ func (s *session) cmdArp(args []string, stdout, stderr io.Writer) int {
 // cmdPing pings as the BSD-derived TCP/IP 4.x ping does. The hosts this
 // machine talks to answer; everything else is beyond the firewall.
 func (s *session) cmdPing(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	ip := s.env.Config.IPv4
-	count, target := 4, ""
-	for i := 1; i < len(args); i++ {
-		switch {
-		case args[i] == "-c" && i+1 < len(args):
-			if n, err := strconv.Atoi(args[i+1]); err == nil {
-				count = min(max(n, 1), 20)
-			}
-			i++
-		case !strings.HasPrefix(args[i], "-"):
-			target = args[i]
-		default:
-		}
+	ping := posixcmd.Pinger{
+		IPv4: s.env.Config.IPv4, Gateway: s.env.Config.Gateway, HostsFile: "/MPTN/ETC/HOSTS", Program: posixcmd.PingOS2,
 	}
-	addr := s.hostsLookup(target)
-	if addr == "" {
-		addr = target
-	}
-	neighbours := []string{ip, "127.0.0.1"}
 	for _, n := range []int{1, 2, 5, 31, 32} {
-		neighbours = append(neighbours, subnetHost(ip, n))
+		ping.Neighbours = append(ping.Neighbours, subnetHost(ping.IPv4, n))
 	}
-	if !slices.Contains(neighbours, addr) {
-		sh := s.shell()
-		ping := posixcmd.NewPingCommand(ip, "bsd")
-		return ping(ctx, &shell.Proc{
-			Sh: sh, Env: sh.Vars, Stdin: stdin, Stdout: lfToCRLF{stdout}, Stderr: lfToCRLF{stderr},
-			Path: "/MPTN/BIN/PING.EXE", Args: append([]string{"ping"}, args[1:]...), PID: sessionPID + 1,
-		})
-	}
-	wprintf(stdout, "PING %s (%s): 56 data bytes\r\n", target, addr)
-	for i := range count {
-		wprintf(stdout, "64 bytes from %s: icmp_seq=%d. time=%d. ms\r\n", addr, i, i%2)
-		if i+1 < count {
-			env.SleepJitter(ctx, 900, 1000)
-		}
-	}
-	wprintf(stdout, "\r\n----%s PING Statistics----\r\n%d packets transmitted, %d packets received, 0%% packet loss\r\n"+
-		"round-trip (ms)  min/avg/max = 0/0/1\r\n", target, count, count)
-	return 0
+	sh := s.shell()
+	return ping.Run(ctx, &shell.Proc{
+		Sh: sh, Env: sh.Vars, Stdin: stdin, Stdout: lfToCRLF{stdout}, Stderr: lfToCRLF{stderr},
+		Path: "/MPTN/BIN/PING.EXE", Args: append([]string{"ping"}, args[1:]...), PID: sessionPID + 1,
+	})
 }
 
 // cmdLookup resolves a name from %ETC%\HOSTS, as host and nslookup do when

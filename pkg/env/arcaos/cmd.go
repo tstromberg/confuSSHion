@@ -105,6 +105,13 @@ func (s *session) setVar(name, val string) {
 func (e *Env) RunExec(ctx context.Context, req env.ExecRequest) int {
 	s := e.newSession(req.FS, req.Home)
 	s.onStart, s.onCmd = req.OnStart, req.OnCmd
+	if _, terminal := req.Stdin.(*shell.TerminalReader); terminal {
+		s.rw = shell.NewRawMux(struct {
+			io.Reader
+			io.Writer
+		}{req.Stdin, req.Stdout})
+		req.Stdin = &shell.TerminalReader{Reader: s.rw}
+	}
 	if req.OnStart != nil {
 		req.OnStart(req.Cmd)
 	}
@@ -147,9 +154,11 @@ func (e *Env) RunInteractive(
 	_ env.Fallback,
 ) int {
 	s := e.newSession(fsys, home)
+	if _, piped := rw.(env.Piped); !piped {
+		rw = shell.NewRawMux(rw) // for Ctrl-C
+	}
 	s.tty, s.rw, s.onStart, s.onCmd = term.NewTerminal(rw, ""), rw, onStart, onCmd
 	if usesBash(fsys) {
-		s.rw = rw
 		return s.bash(ctx, true)
 	}
 	out := lfWriter{s.tty}
@@ -733,6 +742,9 @@ func (s *session) shell() *shell.Shell {
 		sh.Aliases = make(map[string]string)
 		sh.Unknown = s.env.unknownProgram
 		sh.ExecDelay = s.env.ExecDelay
+		if _, ok := s.rw.(*shell.RawMux); ok {
+			sh.AttachTerminal(s.rw)
+		}
 		s.unix = sh
 	}
 	s.unix.Dir = s.cwd

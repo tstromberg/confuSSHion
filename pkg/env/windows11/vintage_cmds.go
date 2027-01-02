@@ -47,6 +47,10 @@ func (s *cmdSession) vintageUnavailable(lower, rawName string, stderr io.Writer)
 		wprint(stderr, fl.unrecognizedMsg(rawName))
 		return true
 	}
+	if !fl.isModern() && !fl.isDOS() && lower == "choice" { // gone from NT until Vista
+		wprint(stderr, fl.unrecognizedMsg(rawName))
+		return true
+	}
 	if fl.isVintageNT() && ntVintageDisallowed[lower] {
 		wprint(stderr, fl.unrecognizedMsg(rawName))
 		return true

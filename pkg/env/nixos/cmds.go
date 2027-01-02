@@ -195,7 +195,7 @@ func (e *Env) registerNetAndStorageCommands(
 	listeners = append(listeners, e.k3s.Listeners()...)
 	regSw(posixcmd.NewLsofCommand(listeners), "lsof")
 	regSw(posixcmd.NewFuserCommand(listeners), "fuser")
-	regWrap(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "ping", "ping6")
+	regWrap(posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingIputils20250605), "ping", "ping6")
 	regSw(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"), "traceroute", "traceroute6")
 	xferCfg := posixcmd.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.25.0", CurlUA: "curl/8.23.0",

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -86,7 +87,8 @@ func TestUltrix45CommandsLLMFree(t *testing.T) {
 	} {
 		outBuf.Reset()
 		errBuf.Reset()
-		if code := sh.RunCommand(t.Context(), tt.command); code != tt.status ||
+		ctx, _ := clock.Detached(t.Context()) // ping gives up after 20 seconds
+		if code := sh.RunCommand(ctx, tt.command); code != tt.status ||
 			!strings.Contains(outBuf.String(), tt.output) || errBuf.Len() != 0 {
 			t.Errorf("%s: code=%d stdout=%q stderr=%q", tt.command, code, outBuf.String(), errBuf.String())
 		}

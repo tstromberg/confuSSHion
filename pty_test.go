@@ -206,6 +206,8 @@ func TestSleepIsExact(t *testing.T) {
 		{"freebsd-amd64", "sleep 1.5s; echo on", "on\n", 1500 * time.Millisecond},
 		{"windows11", "powershell -c \"Start-Sleep -Milliseconds 1500\"", "", 1500 * time.Millisecond},
 		{"windows11", "ping -n 3 127.0.0.1 >nul & echo back", "back\r\n", 2 * time.Second},
+		{"fedora", "ping -c 3 127.0.0.1 >/dev/null; echo $?", "0\n", 2 * time.Second},
+		{"openbsd-arm64", "ping -c 1 -w 1 192.0.2.1 >/dev/null; echo $?", "1\n", 2 * time.Second},
 		{"openvms", "WAIT 00:00:01.5", "", 1500 * time.Millisecond},
 	} {
 		t.Run(tt.dist+" "+tt.cmd, func(t *testing.T) {
@@ -223,6 +225,39 @@ func TestSleepIsExact(t *testing.T) {
 			// Logging in and starting programs take a while of their own.
 			if took := time.Since(start); string(out) != tt.want || took < tt.took || took > tt.took+6*time.Second {
 				t.Errorf("printed %q after %v, want %q after %v", out, took, tt.want, tt.took)
+			}
+		})
+	}
+}
+
+// TestPingUntilInterrupted presses Ctrl-C on a ping that has no end.
+func TestPingUntilInterrupted(t *testing.T) {
+	t.Parallel()
+	for dist, cmd := range map[string]string{
+		"fedora": "ping 127.0.0.1", "freebsd-amd64": "ping 127.0.0.1", "macos": "ping 127.0.0.1", "irix": "ping 127.0.0.1",
+		"nextstep": "/usr/etc/ping 127.0.0.1", "netlink-gpon": "ping 127.0.0.1", "hurd": "ping 127.0.0.1",
+		"unixware": "ping -s 127.0.0.1", "arcaos": "ping 127.0.0.1", "windows11": "ping -t 127.0.0.1",
+	} {
+		t.Run(dist, func(t *testing.T) {
+			t.Parallel()
+			client, _ := dialPersona(t, dist, "root")
+			sess, err := client.NewSession()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := sess.RequestPty("xterm", 24, 80, nil); err != nil {
+				t.Fatal(err)
+			}
+			keys, err := sess.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			time.AfterFunc(4*time.Second, func() {
+				_, _ = keys.Write([]byte{0x03}) //nolint:errcheck // then the session does not end
+			})
+			out, err := sess.CombinedOutput(cmd)
+			if !strings.Contains(strings.ToLower(string(out)), "ping statistics") {
+				t.Errorf("printed %q (%v)", out, err)
 			}
 		})
 	}

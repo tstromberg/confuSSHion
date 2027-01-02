@@ -153,7 +153,7 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 	}
 	reg(Passwd(cfg), "/bin/passwd", "/usr/bin/passwd")
 	reg(unixcmd.Power, "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
-	reg(Ping(cfg), "/bin/ping", "/usr/bin/ping")
+	reg(posixcmd.NewBusyBoxPingCommand(cfg.IPv4, cfg.Gateway, cfg.Version, cfg.BuildDate), "/bin/ping", "/usr/bin/ping")
 	if slices.Contains(cfg.Applets, "traceroute") {
 		reg(Traceroute(cfg), "/bin/traceroute", "/usr/bin/traceroute")
 	}
@@ -951,30 +951,6 @@ func Dropbear(cfg *Config) shell.Command {
 		}
 		p.Errorf("%s", listenErr)
 		return 1
-	}
-}
-
-// Ping returns BusyBox ping(1) with a usage banner matching cfg.Version and
-// cfg.BuildDate, delegating actual pings to posixcmd.NewPingCommand.
-func Ping(cfg *Config) shell.Command {
-	base := posixcmd.NewPingCommand(cfg.IPv4, "busybox")
-	return func(ctx context.Context, p *shell.Proc) int {
-		hasTarget := false
-		for i := 1; i < len(p.Args); i++ {
-			arg := p.Args[i]
-			switch {
-			case (arg == "-c" || arg == "-W" || arg == "-w" || arg == "-i" || arg == "-s" || arg == "-I" || arg == "-t") && i+1 < len(p.Args):
-				i++
-			case strings.HasPrefix(arg, "-"):
-			default:
-				hasTarget = true
-			}
-		}
-		if !hasTarget {
-			p.Errorf("BusyBox v%s (%s) multi-call binary.\n\nUsage: ping [OPTIONS] HOST", cfg.Version, cfg.BuildDate)
-			return 1
-		}
-		return base(ctx, p)
 	}
 }
 

@@ -75,7 +75,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(linuxcmd.Stat("9.5"), "stat")
 	reg(linuxcmd.CmdGNUTar, "tar")
 	reg(posixcmd.NewSshdCommand(e.SSHBanner), "sshd")
-	reg(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "ping")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingHaiku), "ping")
 	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "traceroute")
 	reg(unixcmd.HaikuPasswd(), "passwd")
 	reg(unixcmd.HaikuSu, "su")

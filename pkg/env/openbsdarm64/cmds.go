@@ -83,7 +83,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(posixcmd.CmdBSDChecksum, "/bin/md5", "/bin/sha1", "/bin/sha256", "/bin/sha512")
 	reg(posixcmd.NewSshdCommand(e.SSHBanner), "/usr/sbin/sshd")
 	reg(posixcmd.CmdCronStub, "/usr/sbin/cron")
-	reg(posixcmd.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingOpenBSD), "/sbin/ping", "/sbin/ping6")
 	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "/usr/sbin/traceroute", "/usr/sbin/traceroute6")
 	reg(cmdUserinfo, "/usr/sbin/userinfo")
 	reg(cmdConfig, "/usr/sbin/config")

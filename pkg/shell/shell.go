@@ -185,6 +185,13 @@ func (p *Proc) StdoutFIFO() bool {
 	return err == nil && n.Mode&fs.ModeNamedPipe != 0
 }
 
+// StdoutClosed reports whether standard output is a pipe that nobody reads any
+// more, so that writing to it ends the program.
+func (p *Proc) StdoutClosed() bool {
+	b, ok := p.Stdout.(*limitedBuffer)
+	return ok && b.closed()
+}
+
 // Netcat runs the shell's Netcat hook, which simulates nc, tftp, and
 // BusyBox's ftpget, reporting false when there is none
 // or it does not simulate this command line.
@@ -815,10 +822,25 @@ func (s *Shell) RunCommand(ctx context.Context, cmd string) int {
 	if s.OnCommandStart != nil {
 		s.OnCommandStart(cmd)
 	}
-	s.Run(ctx, cmd)
+	line, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if s.rawMux != nil {
+		s.interrupt = cancel
+	}
+	s.Run(line, cmd)
+	if line.Err() != nil && ctx.Err() == nil {
+		s.Status = statusInterrupted
+	}
 	s.execReplaced = false
 	s.linger(ctx)
 	return s.Status
+}
+
+// AttachTerminal has RunCommand read from the user's terminal rw, as with
+// `ssh -t host cmd`, where Ctrl-C interrupts the command.
+func (s *Shell) AttachTerminal(rw io.ReadWriter) {
+	s.rawMux = NewRawMux(rw)
+	s.Stdin = &TerminalReader{s.rawMux}
 }
 
 // RunInteractive drives an interactive session with VT100 line editing,
@@ -1454,7 +1476,7 @@ func (s *Shell) binary(ctx context.Context, c *syntax.BinaryCmd, f fds) int {
 	case syntax.Pipe, syntax.PipeAll:
 		// Stages run one after another, each reading what the last wrote.
 		// Unless it does, it has slept while the last did.
-		buf := &limitedBuffer{max: vfs.MaxBytes}
+		buf := &limitedBuffer{max: vfs.MaxBytes, lines: headLines(c.Y)}
 		left := f
 		left.out = buf
 		if c.Op == syntax.PipeAll {
@@ -1471,6 +1493,33 @@ func (s *Shell) binary(ctx context.Context, c *syntax.BinaryCmd, f fds) int {
 		s.unsupported("binary_cmd", c.Op.String())
 		return 2
 	}
+}
+
+// headLines returns how many lines st reads if it is head, which ends what
+// writes more into the pipe, and otherwise 0.
+func headLines(st *syntax.Stmt) int {
+	call, ok := st.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 || call.Args[0].Lit() != "head" {
+		return 0
+	}
+	lines := 10
+	for i := 1; i < len(call.Args); i++ {
+		arg := call.Args[i].Lit()
+		count, ok := strings.CutPrefix(arg, "--lines=")
+		if !ok {
+			count = strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "n")
+		}
+		if arg == "-n" && i+1 < len(call.Args) {
+			i++
+			count = call.Args[i].Lit()
+		}
+		n, err := strconv.Atoi(count)
+		if err != nil || n <= 0 {
+			return 0
+		}
+		lines = n
+	}
+	return lines
 }
 
 func (s *Shell) ifClause(ctx context.Context, c *syntax.IfClause, f fds) int {

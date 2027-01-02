@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -46,7 +47,8 @@ func (s *session) run(cmd string) (stdout, stderr string, code int) {
 	s.t.Helper()
 	s.out.Reset()
 	s.err.Reset()
-	code = s.sh.RunCommand(s.t.Context(), cmd)
+	ctx, _ := clock.Detached(s.t.Context()) // ping waits for 10 seconds
+	code = s.sh.RunCommand(ctx, cmd)
 	return s.out.String(), s.err.String(), code
 }
 
@@ -103,7 +105,8 @@ func TestSystemReports(t *testing.T) {
 		{"cat /etc/rc", []string{"_BPX_JOBNAME='SYSLOGD'"}},
 		{"ls /usr/lpp", []string{"HOD", "ihsa_zos", "java", "zosmf", "zowe"}},
 		{"cat /u/rpatel/claims-batch/zowe.config.json", []string{`"port": 7554`}},
-		{"oping -c 2 8.8.8.8", []string{"Ping #2 timed out"}},
+		{"oping -c 2 8.8.8.8", []string{"CS V3R1: Pinging host 8.8.8.8 (8.8.8.8)\n", "Ping #2 timed out"}},
+		{"ping -v localhost", []string{"with 256 bytes of ICMP data\nPing #1 from 127.0.0.1: bytes=264 seq=1 ttl=64 time=1.", "Packets: Sent=3, Received=3, Lost=0 (0% loss)"}},
 		{"java -version 2>&1", []string{"IBM Semeru Runtime Certified Edition for z/OS"}},
 		{"mount -q /", []string{"/global/zosmf\n", "/u\n", "/tmp\n"}},
 	} {

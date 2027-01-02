@@ -39,7 +39,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(linuxcmd.CmdLs, "/usr/bin/ls")
 	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar")
 	reg(posixcmd.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd")
-	reg(posixcmd.NewPingCommand(e.Config.IPv4, "bsd"), "/usr/sbin/ping", "/etc/ping")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingAIX), "/usr/sbin/ping", "/etc/ping")
 	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "/usr/sbin/traceroute", "/etc/traceroute")
 
 	reg(e.cmdUname, "/usr/bin/uname")

@@ -97,7 +97,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	// inetutils' BSD-style ping and ifconfig, and psmisc's fuser.
 	listeners := []posixcmd.PortListener{{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: sshdPID}}
 	reg(posixcmd.NewFuserCommand(listeners), "/usr/bin/fuser", "/bin/fuser")
-	reg(posixcmd.NewPingCommand(e.Config.IPv4, "bsd"), "/usr/bin/ping", "/bin/ping")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, e.Config.Gateway, posixcmd.PingInetutils), "/usr/bin/ping", "/bin/ping")
 	reg(posixcmd.NewSshdCommand(DefaultSSHBanner), "/usr/sbin/sshd", "/sbin/sshd")
 	reg(posixcmd.CmdCronStub, "/usr/sbin/cron", "/sbin/cron")
 

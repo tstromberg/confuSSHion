@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/clock"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
@@ -56,7 +57,9 @@ func (s *Server) deviceFixture(r *http.Request, body []byte, run webapp.Runner) 
 		target = target[:min(len(target), 2048)]
 		var out string
 		if run != nil {
-			res := webapp.RunResult(r, run, "gpon-diagnostics", "root", "ping -c 4 "+target)
+			// The form returns while the command runs, whose output is asked for later.
+			unseen, _ := clock.Detached(r.Context())
+			res := webapp.RunContainer(r.WithContext(unseen), run, "gpon-diagnostics", "root", "ping -c 4 "+target, nil)
 			out = strings.TrimSpace(res.Stdout + res.Stderr)
 		}
 		if out == "" {
