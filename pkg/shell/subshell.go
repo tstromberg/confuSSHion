@@ -7,7 +7,6 @@ import (
 	"maps"
 	"path"
 	"slices"
-	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -20,7 +19,6 @@ func runSubShell(ctx context.Context, proc *Proc, dialect Dialect, banner string
 	child := proc.Sh.sub(true)
 	child.Status = 0
 	child.Dialect = dialect
-	child.ultrixSh5 = path.Base(proc.Path) == "sh5"
 	child.depth = proc.Sh.depth + 1
 	child.Stdin, child.Stdout, child.Stderr = proc.Stdin, proc.Stdout, proc.Stderr
 	child.initialEnviron = procEnviron(proc.Env)
@@ -32,36 +30,35 @@ func runSubShell(ctx context.Context, proc *Proc, dialect Dialect, banner string
 	for k := range proc.Env {
 		child.Export[k] = true
 	}
-	if child.Vars["IFS"] == "" {
+	if child.Vars["IFS"] == "" || child.bourne() { // which trusts nobody else's
 		child.Vars["IFS"] = " \t\n"
 	}
+	if child.Vars["PWD"] == "" && !child.bourne() && dialect != DialectCsh {
+		child.Vars["PWD"], child.Export["PWD"] = child.Dir, true
+	}
+	child.identify()
+	child.deepen()
+	clear(child.hashed)
 	child.PID, child.owner, child.ancestors = proc.PID, "", proc.Sh.lineage()
 	child.History, child.historyNew = nil, 0
 	child.Params = []string{proc.Args[0]} // as invoked: sh, or /bin/sh
 	child.lineBase, child.lineno, child.interactive, child.cmdString, child.script = 0, 0, false, false, false
 	child.fromStdin = false
-	child.SetBash(proc.Sh.Bash, proc.Sh.programPath(proc.Args[0]))
-	defer child.closeSockets(proc.Sh.sockets)
-
-	args := proc.Args[1:]
-	interactive := false // -i
-	stdinScript := false // -s: the script is stdin, and the operands its arguments
-	for len(args) > 0 && strings.HasPrefix(args[0], "-") && args[0] != "-c" {
-		if args[0] == "--" {
-			args = args[1:]
-			break
-		}
-		if args[0] == "--version" && dialect == DialectBash && child.Bash.Version != "" {
-			printf(proc.Stdout, "%s", child.Bash.versionText())
-			return 0
-		}
-		if !strings.HasPrefix(args[0], "--") {
-			interactive = interactive || strings.ContainsRune(args[0], 'i')
-			stdinScript = stdinScript || strings.ContainsRune(args[0], 's')
-		}
-		args = args[1:]
+	if child.bourne() {
+		child.Aliases = nil
+		child.bourneDefaults()
+	} else if child.Aliases == nil {
+		child.Aliases = make(map[string]string)
 	}
-	if stdinScript {
+	child.SetBash(proc.Sh.Bash, proc.Sh.programPath(proc.Args[0]))
+	defer child.closeSockets(proc.Sh.descs)
+
+	opts, status, ok := child.invoked(proc)
+	if !ok {
+		return status
+	}
+	args, interactive := opts.args, opts.interactive
+	if opts.stdin {
 		child.Params = append(child.Params, args...)
 	}
 	childPrompt := func(cur *Shell) string {
@@ -87,25 +84,16 @@ func runSubShell(ctx context.Context, proc *Proc, dialect Dialect, banner string
 	}
 	var src string
 	switch {
-	case len(args) > 0 && args[0] == "-c":
-		if len(args) < 2 {
-			proc.Errorf("%s: -c: option requires an argument", child.Params[0])
-			return 2
-		}
-		src = args[1]
-		if len(args) > 2 {
-			child.Params = slices.Clone(args[2:])
+	case opts.command:
+		src = args[0]
+		if len(args) > 1 {
+			child.Params = slices.Clone(args[1:])
 		}
 		child.startCmdString()
-	case len(args) > 0 && !stdinScript:
+	case len(args) > 0 && !opts.stdin:
 		data, err := child.FS.ReadFile(proc.Abs(args[0]))
 		if err != nil {
-			if dialect == DialectBash {
-				proc.Errorf("%s: %s: No such file or directory", child.Params[0], args[0])
-				return 127
-			}
-			proc.Errorf("%s: %s: cannot open", child.Params[0], args[0])
-			return 1
+			return child.cannotOpen(args[0])
 		}
 		src = trimBinaryPayload(data)
 		child.Params = slices.Clone(args)
@@ -139,6 +127,7 @@ func runSubShell(ctx context.Context, proc *Proc, dialect Dialect, banner string
 			default:
 			}
 			prompt = childPrompt
+			child.interactive, child.prompted = true, true
 		}
 		child.steps = proc.Sh.steps
 		record := isScriptInput(proc.Stdin)
@@ -156,7 +145,9 @@ func runSubShell(ctx context.Context, proc *Proc, dialect Dialect, banner string
 		src = trimBinaryPayload(data)
 	}
 	child.steps = proc.Sh.steps
-	child.eval(ctx, src, fds{in: child.Stdin, out: child.Stdout, err: child.Stderr})
+	streams := fds{in: child.Stdin, out: child.Stdout, err: child.Stderr}
+	child.eval(ctx, src, streams)
+	child.end(ctx, streams)
 	proc.Sh.steps = child.steps
 	return child.Status
 }

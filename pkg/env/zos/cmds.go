@@ -6,7 +6,6 @@ import (
 	"io"
 	"path"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -43,7 +42,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdHostname, "/bin/hostname")
 	reg(e.cmdID, "/bin/id")
 	reg(cmdLogname, "/bin/logname")
-	reg(cmdTTY, "/bin/tty")
+	reg(portable["tty"], "/bin/tty")
 	reg(e.cmdPs, "/bin/ps")
 	reg(unixcmd.Vi(unixcmd.ViClassic), "/bin/vi", "/bin/view")
 	reg(e.cmdDf, "/bin/df")
@@ -303,20 +302,6 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 func cmdLogname(_ context.Context, p *shell.Proc) int {
 	p.Printf("%s\n", mvsUser(p.Sh.FS))
 	return 0
-}
-
-func cmdTTY(_ context.Context, p *shell.Proc) int {
-	silent := slices.Contains(p.Args[1:], "-s")
-	if p.Terminal() {
-		if !silent {
-			p.Printf("/dev/ttyp0000\n")
-		}
-		return 0
-	}
-	if !silent {
-		p.Printf("not a tty\n")
-	}
-	return 1
 }
 
 // cmdChtag displays or sets z/OS file tags (the code set of a text file).

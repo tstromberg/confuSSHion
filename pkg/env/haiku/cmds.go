@@ -615,6 +615,9 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 	})
 }
 
+// sessionTTY is a session's terminal: Haiku keeps them in /dev/tt.
+const sessionTTY = "tt/p0"
+
 func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
 	if slices.ContainsFunc(p.Args[1:], func(a string) bool { return a == "--boot" || len(a) > 1 && a[0] == '-' && strings.ContainsRune(a, 'b') }) {
 		return 0 // Haiku keeps no utmp boot record
@@ -623,8 +626,11 @@ func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
 	if user == "" {
 		user = "user"
 	}
-	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.48.2.2")
-	p.Printf("%-8s ttyp0        %s (%s)\n", user, p.Sh.Login.UTC().Format("2006-01-02 15:04"), jumpIP)
+	if !p.Sh.OnTerminal() {
+		return 0
+	}
+	from := (&unixcmd.Host{JumpIP: env.SubnetJumpIP(e.Config.IPv4, "10.48.2.2")}).From(p)
+	p.Printf("%-8s %-12s %s (%s)\n", user, sessionTTY, p.Sh.Login.UTC().Format("2006-01-02 15:04"), from)
 	return 0
 }
 

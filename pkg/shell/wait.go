@@ -236,8 +236,9 @@ func (e pipeEnd) Len() int { return e.buf.Len() }
 
 // waitBuiltin implements wait. Jobs that are not known to end, as they are
 // programs that only seem to run, are not waited for.
-func waitBuiltin(ctx context.Context, p *Proc) int {
+func waitBuiltin(ctx context.Context, p *Proc) (status int) {
 	var wanted []Job
+	known := true
 	args := p.Args[1:]
 	first := len(args) > 0 && args[0] == "-n"
 	if first {
@@ -245,11 +246,25 @@ func waitBuiltin(ctx context.Context, p *Proc) int {
 	}
 	for _, arg := range args {
 		if j := p.Sh.job(arg); j != nil {
-			wanted = append(wanted, *j)
+			wanted, known = append(wanted, *j), true
+			continue
+		}
+		known = false
+		if p.Sh.Dialect == DialectBash {
+			switch _, err := strconv.Atoi(arg); {
+			case strings.HasPrefix(arg, "%"):
+				p.Warnf("wait: %s: no such job", arg)
+			case err != nil:
+				p.Warnf("wait: `%s': not a pid or valid job spec", arg)
+			default:
+				p.Warnf("wait: pid %s is not a child of this shell", arg)
+			}
 		}
 	}
 	p.Sh.settle()
-	status := 0
+	if !known { // the last of them
+		defer func() { status = 127 }()
+	}
 	if len(args) == 0 {
 		wanted = p.Sh.Jobs()
 	} else if len(wanted) > 0 {
@@ -467,7 +482,27 @@ func jobsBuiltin(_ context.Context, p *Proc) int {
 		slices.SortFunc(jobs, func(a, b Job) int { return a.id - b.id })
 	default:
 	}
-	pids := slices.Contains(p.Args[1:], "-p")
+	pids, status := slices.Contains(p.Args[1:], "-p"), 0
+	if named := slices.DeleteFunc(slices.Clone(p.Args[1:]), func(a string) bool { return strings.HasPrefix(a, "-") }); len(named) > 0 {
+		jobs = jobs[:0]
+		for _, name := range named {
+			j := s.job(name)
+			switch {
+			case j != nil:
+				jobs = append(jobs, *j)
+				continue
+			case s.Dialect == DialectBash:
+				p.Warnf("jobs: %s: no such job", name)
+				status = 1
+			case s.almquist():
+				p.Warnf("jobs: No such job: %s", name)
+				return 2
+			default:
+				p.Warnf("jobs: no such job")
+				status = 1
+			}
+		}
+	}
 	for i := range jobs {
 		if pids {
 			p.Printf("%d\n", jobs[i].PID)
@@ -480,7 +515,7 @@ func jobsBuiltin(_ context.Context, p *Proc) int {
 			s.forget(jobs[i].PID)
 		}
 	}
-	return 0
+	return status
 }
 
 // jobText renders the command of a job as the shell shows it. Bash writes

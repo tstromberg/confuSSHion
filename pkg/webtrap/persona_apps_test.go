@@ -4,7 +4,6 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/endeavouros"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
+	"github.com/tstromberg/confuSSHion/pkg/env/unicos"
 	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/store"
@@ -192,7 +192,9 @@ func TestKestraFlowOnWindows(t *testing.T) {
 	}
 }
 
-func TestScreenConnectInstallerFollowsPersona(t *testing.T) {
+// TestScreenConnectFollowsPersona has every persona answer for ScreenConnect,
+// which wins samples, as the web server it has.
+func TestScreenConnectFollowsPersona(t *testing.T) {
 	linux, err := fedora.New(nil, fedora.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -201,37 +203,32 @@ func TestScreenConnectInstallerFollowsPersona(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const installer = "/Bin/ScreenConnect.ClientSetup.msi"
+	cray, err := unicos.New(nil, unicos.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
-		name    string
-		persona env.Persona
-		hasApp  bool
+		name, server string
+		persona      env.Persona
+		port         int
 	}{
-		{"fedora", linux, false},
-		{"windows", windows, true},
+		{"fedora", "Apache/", linux, 443},
+		{"unicos", "Apache/1.3.9 (Unix)", cray, 80},
+		{"windows", "Microsoft-HTTPAPI/2.0", windows, 443},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv, st := newPersonaServer(t, tc.persona, 443)
-			req := httptest.NewRequest(http.MethodGet, installer, http.NoBody)
-			site, ok := srv.site()
-			if !ok {
-				t.Fatal("persona has no HTTPS site")
+			srv, st := newPersonaServer(t, tc.persona, tc.port)
+			rec := serve(srv, httptest.NewRequest(http.MethodGet, "/Bin/ScreenConnect.ClientSetup.msi", http.NoBody))
+			if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "\xd0\xcf\x11\xe0") {
+				t.Errorf("installer = %d, %d bytes", rec.Code, rec.Body.Len())
 			}
-			native := site.App.Respond(req, nil, nil)
-			rec := serve(srv, req)
-			nonce := regexp.MustCompile(`"_metabaseNonce">"\w+"`) // new in every page
-			if rec.Code != native.Status || nonce.ReplaceAllString(rec.Body.String(), "") != nonce.ReplaceAllString(string(native.Body), "") {
-				t.Errorf("served response differs from the persona's route: got %d, want %d", rec.Code, native.Status)
-			}
-			if got := strings.Contains(rec.Header().Get("Server"), "Microsoft-HTTPAPI"); got != tc.hasApp {
-				t.Errorf("Windows HTTP header present = %t, want %t", got, tc.hasApp)
+			server := rec.Header().Get("Server")
+			if !strings.Contains(server, tc.server) || tc.name != "windows" && strings.Contains(server, "ScreenConnect") {
+				t.Errorf("Server = %q, want %s", server, tc.server)
 			}
 			records, err := st.ListUnsyncedRequestRecords(t.Context(), 2)
-			if err != nil || len(records) != 1 {
-				t.Fatalf("request records = %d, err = %v", len(records), err)
-			}
-			if got := records[0].SessionSID != ""; got != tc.hasApp {
-				t.Errorf("installer request linked to session = %t, want %t", got, tc.hasApp)
+			if err != nil || len(records) != 1 || records[0].SessionSID == "" {
+				t.Fatalf("request records = %+v, err = %v, want one with a session", records, err)
 			}
 		})
 	}

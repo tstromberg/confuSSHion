@@ -135,6 +135,7 @@ func (e *Env) host() *unixcmd.Host {
 		Hostname:  e.Config.Hostname,
 		Domain:    e.Config.Domain,
 		JumpIP:    env.SubnetJumpIP(e.Config.IPv4, "10.88.0.2"),
+		TTY:       "ttyp0",
 		Procps:    "4.0.4",
 		Coreutils: "9.4",
 		Addrs:     []string{e.Config.IPv4},

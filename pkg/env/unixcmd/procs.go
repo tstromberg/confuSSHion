@@ -42,7 +42,7 @@ type Procs func(p *shell.Proc) []Proc
 // SessionTTY returns the terminal of the session running p: "pts/0" for an
 // interactive login, "?" for a non-interactive exec.
 func SessionTTY(p *shell.Proc) string {
-	if p.Sh.TTY == nil {
+	if !p.Sh.OnTerminal() {
 		return "?"
 	}
 	return "pts/0"

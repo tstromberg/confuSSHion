@@ -71,7 +71,7 @@ func (h *Holodeck) ExecInteractive(ctx context.Context, req *ExecRequest, rw io.
 
 	sh := shell.NewWithShell(fsys, pid, dir, initEnv, shellPath)
 	sh.Cmds = cmds
-	setBash(curEnv, sh, shellPath)
+	equip(curEnv, sh, shellPath)
 	if busyBox != "" {
 		sh.BusyBox = busyBox
 	}

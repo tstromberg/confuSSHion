@@ -169,7 +169,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		host.WaitForCPU(r.Context(), r.RemoteAddr)
 	}
 	_, native := site.App.(webapp.TLSServer)
-	body, readErr := readRequest(w, r, native)
+	body, done, readErr := readRequest(w, r, native)
+	defer done()
 	authBody, protectedRoute := openwebui.AuditRoute(r.URL.Path)
 	auditBody := body
 	if authBody {
@@ -180,7 +181,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !authBody {
 		artifacts, captureNote = uploadArtifacts(r, body, readErr != nil)
 	}
-	rawUpload := len(artifacts) > 0
+	kind, _ := uploadFormat(r)
+	rawUpload := kind != "" && len(artifacts) > 0
 	if readErr != nil {
 		klog.Infof("webtrap: body from %s cut at %d bytes: %v", r.RemoteAddr, len(body), readErr)
 	}
@@ -225,6 +227,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var resp webapp.Response
 	r = r.WithContext(ctx)
+	plain := r // without the hooks that record what an application makes of it
 	r = webapp.WithResultRunner(r, runResult)
 	r = webapp.WithContainerRunner(r, func(ctx context.Context, method, user, cmd string, container *env.ContainerConfig) webapp.Result {
 		return x.record(ctx, method, user, cmd, "", false, container)
@@ -247,6 +250,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		resp = site.App.Respond(r, body, run)
 	case handled:
 		resp = hnap
+	case readErr != nil && !native && errors.As(readErr, new(*http.MaxBytesError)):
+		// What the server says to the request, which part of a body could misuse
+		// and which has nothing to record but that part.
+		resp = site.App.Respond(plain, nil, func(string, string, string) (string, string) { return "", "" })
 	case readErr != nil:
 		resp = bodyErrorResponse(readErr)
 	default:
@@ -276,7 +283,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// A live answer runs the request's own command itself, and the command
 		// arrives in the query: looking for injections there would run it twice.
 		if resp.Live == nil {
-			s.injections(r, auditBody, record) // the application's answer stands
+			s.injections(r, auditBody[:min(len(auditBody), maxScannedBody)], record) // the application's answer stands
 		}
 	}
 	if !x.tripped && (len(x.artifacts) > 0 || readErr != nil || captureNote != "") {
@@ -302,7 +309,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			TS: time.Now().UTC(), Protocol: protocol, RemoteAddr: r.RemoteAddr,
 			LocalAddr: localAddrFromRequest(r), Port: s.Port, Method: r.Method,
 			Target: r.URL.RequestURI(), Host: r.Host, UserAgent: r.UserAgent(),
-			Headers: headers, Body: append([]byte{}, auditBody...), BodyBytes: int64(len(body)),
+			Headers: headers, Body: append([]byte{}, auditBody[:min(len(auditBody), maxRecordedBody)]...), BodyBytes: int64(len(body)),
 			BodyComplete: readErr == nil, Status: audit.status, ResponseBytes: int64(audit.bodyBytes),
 			ResponseHeaders: audit.headers, ResponsePreview: audit.preview,
 			Disposition: requestDisposition(x.sessionSID, audit.status, readErr), SessionSID: x.sessionSID,

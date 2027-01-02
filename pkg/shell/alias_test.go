@@ -22,7 +22,8 @@ func TestAliases(t *testing.T) {
 	s.Stdout, s.Stderr, s.Stdin = &out, &out, strings.NewReader("")
 	s.TTY = &scriptTTY{}
 	s.Run(t.Context(), "alias hi='echo hello' echo='echo -n'")
-	s.Run(t.Context(), "hi 'a  b'; type hi; alias hi; unalias hi echo; hi; unalias nope")
+	s.Run(t.Context(), "hi 'a  b'; type hi; alias hi; unalias hi echo; unalias nope")
+	s.Run(t.Context(), "hi") // on a line read once the alias is gone
 	for _, want := range []string{"hello a  b", "hi is aliased to `echo hello'", "alias hi='echo hello'", "hi: command not found", "unalias: nope: not found"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output = %q, want %q", out.String(), want)

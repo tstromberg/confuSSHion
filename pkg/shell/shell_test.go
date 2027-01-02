@@ -110,7 +110,7 @@ func TestRunBash(t *testing.T) {
 		{"param ops", `s="/usr/bin/bash"; echo ${#s} ${s#*/} ${s##*/} ${s%/*} "[${s%%/*}]" ${s/bin/sbin} ${s:1:3}`, "13 usr/bin/bash bash /usr/bin [] /usr/sbin/bash usr\n", "", 0},
 		{"param case", `v=hello; echo ${v^} ${v^^}`, "Hello HELLO\n", "", 0},
 		{"default assign", `echo ${U:-dflt} ${U-unset} ${A:=set}; echo $A`, "dflt unset set\nset\n", "", 0},
-		{"error unset", `echo ${Q:?}; echo after`, "after\n", "bash: line 1: Q: parameter null or not set\n", 0},
+		{"error unset", `echo ${Q:?}; echo after`, "", "bash: line 1: Q: parameter null or not set\n", 127},
 		{"tilde", `cd /tmp; cd ~; pwd; echo ~/sub`, "/root\n/root/sub\n", "", 0},
 		{"cd dash", `cd /tmp; cd -; pwd`, "/root\n/root\n", "", 0},
 		{"export assign", `export FOO=bar; bash -c 'echo $FOO'`, "bar\n", "", 0},
@@ -132,7 +132,7 @@ func TestRunBash(t *testing.T) {
 		{"printf", `printf '%s=%02d\n' n 7`, "n=07\n", "", 0},
 		{"umask", `umask; umask 077; umask`, "0022\n0077\n", "", 0},
 		{"syntax error", `fi`, "", "bash: -c: line 1: syntax error near unexpected token `fi'\nbash: -c: line 1: `fi'\n", 2},
-		{"unterminated", `if true; then`, "", "bash: -c: line 2: syntax error: unexpected end of file\n", 2},
+		{"unterminated", `if true; then`, "", "bash: -c: line 2: syntax error: unexpected end of file from `if' command on line 1\n", 2},
 		{"unknown program", `vi /etc/motd`, "unknown /usr/bin/vi [\"vi\" \"/etc/motd\"]\n", "", 0},
 		{"exit status", `echo a; exit 42; echo b`, "a\n", "", 42},
 		{"endless loop", `while true; do :; done; echo done`, "", "", 0},
@@ -160,7 +160,7 @@ func TestRunBash(t *testing.T) {
 func TestKsh93Dialect(t *testing.T) {
 	s, out, errs := newTestShell(t)
 	s.RunCommand(t.Context(), `sh -c 'echo "a\tb\c"; echo -n X; umask; nosuch; echo $?'`)
-	if want := "a\tbX022\n127\n"; out.String() != want {
+	if want := "a\tbX0022\n127\n"; out.String() != want {
 		t.Errorf("stdout = %q, want %q", out, want)
 	}
 	if want := "sh: nosuch: not found\n"; errs.String() != want {
@@ -292,6 +292,7 @@ func TestInteractiveTerminal(t *testing.T) {
 
 func TestUnsupportedLogging(t *testing.T) {
 	s, _, _ := newTestShell(t)
+	s.Dialect = DialectPOSIX // whose shells have neither of these
 	var kinds []string
 	s.OnUnsupported = func(kind, _ string) {
 		kinds = append(kinds, kind)
@@ -491,7 +492,7 @@ func TestPrintfAdvanced(t *testing.T) {
 		{`printf '%*s|%0*d' 5 hi 4 7`, "   hi|0007"},
 		{`printf '%.2f' 3.14159`, "3.14"},
 		{`printf '%b' 'a\nb\cignored'`, "a\nb"},
-		{`printf '%q' "a b'c"`, `'a b'\''c'`},
+		{`printf '%q' "a b'c"`, `a\ b\'c`},
 		{`printf '\n%s|%s\n' small_math "$((295*949+64))"`, "\nsmall_math|280019\n"},
 	}
 	for _, tc := range cases {
@@ -791,12 +792,12 @@ func TestDashBuiltins(t *testing.T) {
 		{"true & echo done", "done\n", ""},
 		{"if true", "", "sh: 1: Syntax error: end of file unexpected (expecting \"then\")\n"},
 		{"while true; do", "", "sh: 1: Syntax error: end of file unexpected (expecting \"done\")\n"},
-		{"case x in", "", "sh: 1: Syntax error: end of file unexpected (expecting word)\n"},
+		{"case x in", "", "sh: 1: Syntax error: end of file unexpected (expecting \")\")\n"},
 		{"echo ${x", "", "sh: 1: Syntax error: Missing '}'\n"},
 		{`echo "abc`, "", "sh: 1: Syntax error: Unterminated quoted string\n"},
 		{"echo ;;", "", "sh: 1: Syntax error: \";;\" unexpected\n"},
 		{"if true; then fi", "", "sh: 1: Syntax error: \"fi\" unexpected\n"},
-		{"echo $((1/0)); echo after", "", "sh: 1: arithmetic expression: division error: \"1/0\"\n"},
+		{"echo $((1/0)); echo after", "", "sh: 1: arithmetic expression: division by zero: \"1/0\"\n"},
 		{"export A='a b' B=\"it's\"; export -p", "export A='a b'\nexport B='it'\"'\"'s'\n", ""},
 		{"readonly R Q=1; readonly -p", "readonly Q='1'\nreadonly R\n", ""},
 		{"set -o", "Current option settings\nerrexit         off\nnoglob          off\nignoreeof       off\n" +
@@ -935,11 +936,14 @@ func TestBashReadonly(t *testing.T) {
 		{"bash", "readonly R=1; readonly R=3; echo after", "after\n", "bash: line 1: R: readonly variable\n", 0},
 		{"bash", "readonly R=1; f() { local R=2; }; f; echo after $?", "after 1\n", "bash: line 1: local: R: readonly variable\n", 0},
 		{"bash", "readonly R=1; unset R", "", "bash: line 1: unset: R: cannot unset: readonly variable\n", 1},
-		{"bash", "readonly R Q=1; readonly -p", "declare -r Q=\"1\"\ndeclare -r R\n", "", 0},
+		{"bash", "readonly R Q=1; readonly -p", "declare -r BASHOPTS=\"checkwinsize:cmdhist:complete_fullquote:extquote:force_fignore:globasciiranges:globskipdots:hostcomplete:interactive_comments:patsub_replacement:progcomp:promptvars:sourcepath\"\ndeclare -ir PPID=\"1\"\n" +
+			"declare -r Q=\"1\"\ndeclare -r R\ndeclare -r SHELLOPTS=\"braceexpand:hashall:interactive-comments\"\n", "", 0},
 		{"bash", "local x", "", "bash: line 1: local: can only be used in a function\n", 1},
 		{"bash", `printf "%d|\n" abc 12`, "0|\n12|\n", "bash: line 1: printf: abc: invalid number\n", 1},
-		{"bash", `export D='$x' B="it's"; export -p`, "declare -x B=\"it's\"\ndeclare -x D=\"\\$x\"\n", "", 0},
-		{"sh", `export E; readonly R=1; export -p; readonly -p`, "export E\nreadonly R=\"1\"\n", "", 0},
+		{"bash", `export D='$x' B="it's"; export -p`, "declare -x B=\"it's\"\ndeclare -x D=\"\\$x\"\ndeclare -x OLDPWD\n", "", 0},
+		{"sh", `export E; readonly R=1; export -p; readonly -p`, "export E\nexport OLDPWD\n" +
+			"readonly BASHOPTS=\"checkwinsize:cmdhist:complete_fullquote:extquote:force_fignore:globasciiranges:globskipdots:hostcomplete:interactive_comments:patsub_replacement:progcomp:promptvars:sourcepath\"\nreadonly PPID=\"1\"\n" +
+			"readonly R=\"1\"\nreadonly SHELLOPTS=\"braceexpand:hashall:interactive-comments:posix\"\n", "", 0},
 	}
 	for _, tt := range tests {
 		s, out, errs := newTestShell(t)

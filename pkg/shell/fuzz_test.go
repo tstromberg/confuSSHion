@@ -80,7 +80,7 @@ func FuzzShell(f *testing.F) {
 				t.Fatalf("slow input (%v): %q", dialect, src)
 			}
 			cancel()
-			_ = Incomplete(src)
+			_ = sh.Incomplete(src)
 		}
 	})
 }

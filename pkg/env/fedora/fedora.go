@@ -422,7 +422,7 @@ VARIANT_ID=server
 		"lsblk", "lspci", "lsusb", "free", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof", "vi", "vim", "view",
 		"w", "who", "last", "id", "whoami", "logname", "groups", "getent", "df", "du", "mount", "umount", "findmnt", "stat", "dd", "tar", "gzip", "gunzip",
 		"grep", "egrep", "fgrep", "sed", "awk", "gawk", "head", "tail", "wc", "sort", "uniq",
-		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
+		"cut", "tr", "tty", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
 		"readlink", "basename", "dirname", "seq", "file", "strings", "sync",
 		"true", "false", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum", "crontab", "nohup", "setsid",
 		"nice", "ionice", "timeout", "test", "[", "stdbuf", "screen", "tmux", "unzip", "chattr", "lsattr", "chroot", "getcap", "perl",

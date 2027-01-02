@@ -24,7 +24,7 @@ type BSDTTY struct {
 // Of returns the terminal of the session running p: its pty when
 // interactive, none for a non-interactive exec.
 func (t BSDTTY) Of(p *shell.Proc) string {
-	if p.Sh.TTY == nil {
+	if !p.Sh.OnTerminal() {
 		return t.None
 	}
 	return t.Session
@@ -245,6 +245,9 @@ func BSDPS(h *Host, memKB int, tt BSDTTY, procs Procs) shell.Command {
 		selected := len(o.pids) > 0 || len(o.users) > 0
 		var rows [][]string
 		for _, r := range currentProcs(p, procs) { //nolint:gocritic // each row is read once
+			if r.TTY == "?" {
+				r.TTY = tt.None
+			}
 			switch {
 			case selected && !o.pids[r.PID] && !o.users[r.User]:
 				continue
@@ -351,7 +354,10 @@ func BSDHostname(h *Host, fqdn bool) shell.Command {
 func LoginProcs(p *shell.Proc, tt BSDTTY, sh, loginArgs string, vszKB, rssKB int) []Proc {
 	tty, args, stat := tt.Of(p), sh, "R"
 	if p.Sh.TTY != nil {
-		args, stat = loginArgs, "R+"
+		args = loginArgs
+	}
+	if p.Sh.OnTerminal() {
+		stat = "R+"
 	}
 	return []Proc{
 		{

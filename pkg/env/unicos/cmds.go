@@ -318,7 +318,7 @@ func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 			filter = a
 		}
 	}
-	if p.Sh.TTY != nil && (filter == "" || filter == p.Sh.FS.User) {
+	if p.Sh.OnTerminal() && (filter == "" || filter == p.Sh.FS.User) {
 		from := e.host().From(p)
 		p.Printf("%-8s  %-8s  %-16s %s   still logged in\n", p.Sh.FS.User, sessionTTY, from, p.Sh.Login.In(zone).Format("Mon Jan _2 15:04"))
 	}
@@ -363,7 +363,7 @@ func (e *Env) cmdFinger(_ context.Context, p *shell.Proc) int {
 	}
 	zone := e.TimeZone()
 	if len(names) == 0 {
-		if p.Sh.TTY == nil {
+		if !p.Sh.OnTerminal() {
 			p.Printf("No one logged on.\n")
 			return 0
 		}
@@ -495,7 +495,7 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	}
 	procs := e.processes(p)
 	ownTTY := ""
-	if p.Sh.TTY != nil {
+	if p.Sh.OnTerminal() {
 		ownTTY = sessionTTY[3:]
 	}
 	self := proc{pid: p.PID, ppid: p.Sh.PID, jid: sessionJID(p), user: p.Sh.FS.User, tty: ownTTY, cmd: "ps", sz: 60, state: 'R'}

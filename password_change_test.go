@@ -394,7 +394,7 @@ func TestAllUnixPersonasHavePasswd(t *testing.T) {
 	// RACF asks every caller, even a superuser, for the current password.
 	asksOld := map[string]bool{"zos": true}
 	// Squashfs firmware personas mount / read-only, so passwd cannot rewrite /etc/passwd.
-	readOnlyRoot := map[string]bool{"hisilicon-dvr": true, "hisilicon": true}
+	readOnlyRoot := map[string]bool{"hisilicon-dvr": true, "hisilicon": true, "netlink-gpon": true}
 	nonUnix := map[string]bool{
 		"windows11":           true,
 		"windows-xp":          true,
@@ -449,9 +449,12 @@ func TestAllUnixPersonasHavePasswd(t *testing.T) {
 		outBuf.Reset()
 		errBuf.Reset()
 		cmd := `printf 'NewPass99\nNewPass99\n' | passwd`
-		if dist == "redstar" {
+		switch {
+		case dist == "redstar":
 			cmd = `echo NewPass99 | passwd --stdin`
-		} else if user != "root" {
+		case dist == "ultrix": // 4.3BSD has no printf
+			cmd = `(echo NewPass99; echo NewPass99) | passwd`
+		case user != "root":
 			cmd = `printf 'OldPass1\nNewPass99\nNewPass99\n' | passwd`
 		}
 		if readOnlyRoot[dist] {

@@ -49,6 +49,11 @@ const (
 	DialectBash Dialect = iota
 	// DialectKsh matches SysV ksh93 (Solaris /usr/bin/sh, AIX /usr/bin/ksh).
 	DialectKsh
+	// DialectV7 is the Seventh Edition's Bourne shell as 4.3BSD shipped it
+	// (NeXTSTEP and ULTRIX /bin/sh).
+	DialectV7
+	// DialectSVR4 is System V's Bourne shell (UnixWare sh, ULTRIX sh5).
+	DialectSVR4
 	// DialectPOSIX matches BSD /bin/sh and OpenBSD pdksh (FreeBSD, OpenBSD, NetBSD, ULTRIX).
 	DialectPOSIX
 	// DialectBusyBox matches BusyBox ash (OpenWrt, embedded Linux routers).
@@ -56,7 +61,7 @@ const (
 	// DialectDash matches the Debian Almquist shell, /bin/sh on Debian and
 	// Ubuntu, which numbers its error messages by input line.
 	DialectDash
-	// DialectAsh matches the FreeBSD Almquist shell, /bin/sh on FreeBSD and
+	// DialectAsh matches the BSDs' Almquist shells, /bin/sh on NetBSD, FreeBSD and
 	// DragonFly, whose builtins report errors without the shell's name.
 	DialectAsh
 	// DialectCsh matches tcsh, /bin/csh on FreeBSD and DragonFly.
@@ -78,6 +83,8 @@ type Proc struct {
 	PID    int
 	// NativeFallback is set by a native command when it reaches a modeling limit.
 	NativeFallback *NativeFallback
+
+	command bool // run by way of command, which makes no builtin special
 }
 
 // NativeFallback carries optional source that the native command already
@@ -104,11 +111,6 @@ func (p *Proc) Errorf(format string, args ...any) {
 // ShellErrorf reports an error from the shell running p, such as that it
 // cannot execute p's program, prefixed as the shell prefixes its errors.
 func (p *Proc) ShellErrorf(format string, args ...any) {
-	if p.Sh.svr42 {
-		// pfmt(3) labels it; only exec failures are worded so yet.
-		printf(p.Stderr, "UX:sh: ERROR: "+format+"\n", args...)
-		return
-	}
 	p.Sh.errorf(p.Stderr, format, args...)
 }
 
@@ -255,12 +257,15 @@ type procs struct {
 	first     *Shell // the one that started the others
 	rested    int    // steps that sleeping has made up for
 	next      int
+	ended     map[int]int // the status of shells that a subshell has killed
 }
 
 type savedVar struct {
 	val      string
 	existed  bool
 	exported bool
+	arr      *array
+	attrs    string
 }
 
 // Shell is one shell process and the state it gives the programs it runs.
@@ -271,6 +276,7 @@ type Shell struct {
 	Stderr    io.Writer
 	TTY       TTY       // nil unless the shell is interactive
 	Login     time.Time // when the session began, as utmp records the login
+	Line      string    // the terminal as utmp names it; "" means "pts/0"
 	ttyOut    io.Writer // unwrapped terminal stdout saved by RunInteractive
 	ttyErr    io.Writer // unwrapped terminal stderr saved by RunInteractive
 	capOut    io.Writer // per-command transcript capture buffer saved by RunInteractive
@@ -292,8 +298,8 @@ type Shell struct {
 	// Resolve, if set, looks name up in DNS for programs such as getent
 	// and ping, returning no addresses for a name that does not resolve.
 	Resolve        func(ctx context.Context, name string) []netip.Addr
-	moved          []movedFDs      // standard streams exec redirected, in order
-	sockets        map[int]*socket // descriptors exec opened, closed when the command line ends
+	moved          []movedFDs          // standard streams exec redirected, in order
+	descs          map[int]*descriptor // descriptors above 2 that exec opened, closed when the command line ends
 	OnCommandStart func(cmd string)
 	OnCommand      func(cmd, output string, exitCode int)
 	Bash           BashInfo            // the GNU bash build; a known version also enables prompt escape decoding
@@ -302,7 +308,17 @@ type Shell struct {
 	client         io.Writer           // where the output of a recorded command goes
 	flushCommand   func()              // flushes parent OnCommand before entering a nested interactive shell
 	Vars           map[string]string
-	Arrays         map[string][]string
+	arrays         map[string]*array
+	attrs          map[string]string // what declare made of variables, as letters
+	exportedFuncs  map[string]bool
+	shopts         map[string]bool // shopt options changed from their defaults
+	dirStack       []string        // what pushd keeps, without the current directory
+	pipes          []pipe          // process substitutions of the commands running
+	pipeStatus     []int           // the statuses of the last pipeline
+	calls          []string        // the functions running, the first one first
+	subshells      int             // how many shells this one is a part of
+	sourceFile     string          // the file being read with .
+	text           string          // the source being run
 	Export         map[string]bool
 	Aliases        map[string]string // if non-nil, the shell has alias and unalias
 	readonly       map[string]bool   // variables that may not be assigned or unset
@@ -333,19 +349,46 @@ type Shell struct {
 	// "1.20.2", if known; its wording changed over the years.
 	BusyBox string
 
-	zos       bool // z/OS UNIX /bin/sh, whose messages carry their FSUM and EDC IDs
-	korn      bool // a Korn shell, with whence and the history alias
-	pdksh     bool // OpenBSD's ksh, also its sh: the public domain Korn shell
-	svr42     bool // UnixWare's SVR4.2 sh, which labels its messages UX:sh
-	bsd44     bool // 4.4BSD ash (Rhapsody /bin/sh), whose find_command/exverror omit the shell name
-	ultrix    bool // ULTRIX retains traditional Bourne shell behavior
-	ultrixSh5 bool
+	zos        bool            // z/OS UNIX /bin/sh, whose messages carry their FSUM and EDC IDs
+	korn       bool            // a Korn shell, with whence and the history alias
+	pdksh      bool            // OpenBSD's ksh, also its sh: the public domain Korn shell
+	netbsd     bool            // NetBSD's sh, and not FreeBSD's
+	ksh93      bool            // the Korn shell of 1993, as Solaris has it, and not AIX's older one
+	edits      []edit          // what the last check would change in the source
+	frames     []frame         // for ksh93's messages
+	scoped     map[string]bool // ksh93 functions with variables of their own
+	shellName  string          // $0, while a function of ksh93's has another
+	traceLater []string        // redirections to trace after the command
+	uxLabels   bool            // UnixWare, whose sh labels its messages UX:sh
+	bsd44      bool            // 4.4BSD ash (Rhapsody /bin/sh), whose find_command/exverror omit the shell name
 
-	badSyntax bool // whether the source last run failed to parse
-	fromStdin bool // whether the commands come from standard input
+	// The Bourne shells' own state.
+	hashed         map[string]int    // how often a command found on PATH has run
+	ulimits        map[string]string // limits set, by letter, the hard ones after an H
+	optind, optoff int               // where getopts is: the argument, and the letter in it
+	prompted       bool              // -i was given, so errors leave the shell running
+	aborted        bool              // an error has taken the shell back to its prompt
 
-	lineBase int // input lines read before the source now running
-	lineno   int // line of the running command, for error messages
+	traps      map[string]string // what trap runs on a signal or, for EXIT, at the end
+	inherited  map[string]string // the traps of the shell this one was forked from
+	unchecked  int               // conditions being evaluated, whose failures set -e ignores
+	traceDepth int               // command substitutions and evals under way, which set -x shows
+	loops      int               // loops being run
+
+	badSyntax    bool   // whether the source last run failed to parse
+	commandName  string // eval, exec or a file read with ., which some shells name in errors
+	sourced      int    // how many files read with . are running
+	forked       bool   // a part of a shell, such as ( )
+	forkPID      int    // its own process ID, once anyone has asked
+	viaCommand   bool   // a builtin runs by way of command, which makes none special
+	substituting bool   // the commands come from backquotes
+	evaluating   bool   // the commands being read are those given to eval
+	fromStdin    bool   // whether the commands come from standard input
+
+	lineBase int               // input lines read before the source now running
+	live     map[string]string // the aliases there were when the shell read the line
+	funcLine int               // the line the function running starts on
+	lineno   int               // line of the running command, for error messages
 	steps    int
 	depth    int
 	brk      int // enclosing loops still to break out of
@@ -391,7 +434,10 @@ func NewWithShell(fsys *vfs.FS, pid int, dir string, env map[string]string, shPa
 			}
 		} else if base != "" && base != "." && base != "/" {
 			shellName = base
+			bourne, isBourne := bourneDialect(fsys, shPath)
 			switch {
+			case isBourne:
+				dialect = bourne
 			case base == "bash":
 				dialect = DialectBash
 			case base == "csh" || base == "tcsh":
@@ -400,7 +446,9 @@ func NewWithShell(fsys *vfs.FS, pid int, dir string, env map[string]string, shPa
 				dialect = DialectBusyBox
 			case base == "dash" || base == "sh" && hasDash(fsys):
 				dialect = DialectDash
-			case base == "sh" && freeBSDFamily(fsys):
+			case base == "sh" && hasFile(fsys, "/etc/config/netif.options"): // IRIX, whose sh is ksh
+				dialect = DialectKsh
+			case base == "sh" && (freeBSDFamily(fsys) || hasFile(fsys, "/netbsd")):
 				dialect = DialectAsh
 			case strings.HasPrefix(shPath, "/usr/bin/") && (base == "sh" || strings.HasPrefix(base, "ksh")):
 				dialect = DialectKsh
@@ -413,11 +461,14 @@ func NewWithShell(fsys *vfs.FS, pid int, dir string, env map[string]string, shPa
 	if fsys != nil {
 		loginUser = fsys.User
 	}
+	if _, set := vars["PATH"]; !set && (dialect == DialectBash || dialect == DialectDash) {
+		vars["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" // built into it
+	}
 	s := &Shell{
 		FS:             fsys,
 		Dir:            dir,
 		Vars:           vars,
-		Arrays:         make(map[string][]string),
+		arrays:         make(map[string]*array),
 		Aliases:        make(map[string]string), // every Bourne and C shell has alias
 		Export:         make(map[string]bool),
 		funcs:          make(map[string]*syntax.Stmt),
@@ -431,30 +482,62 @@ func NewWithShell(fsys *vfs.FS, pid int, dir string, env map[string]string, shPa
 		LoginUser:      loginUser,
 		initialEnviron: procEnviron(env),
 
-		// Only a z/OS UNIX file system has the TSO bridge /bin/tsocmd, only
-		// OpenBSD has rcctl, only UnixWare has a cf.d kernel build tree,
-		// Rhapsody has /mach_kernel, and ULTRIX has /etc/sizer.
-		zos:       dialect == DialectPOSIX && hasFile(fsys, "/bin/tsocmd"),
-		pdksh:     dialect == DialectPOSIX && hasFile(fsys, "/usr/sbin/rcctl"),
-		svr42:     dialect == DialectPOSIX && hasFile(fsys, "/etc/conf/cf.d"),
-		bsd44:     dialect == DialectPOSIX && hasFile(fsys, "/mach_kernel"),
-		ultrix:    fsys != nil && fsys.Base != nil && fsys.Over != nil && hasFile(fsys, "/etc/sizer"),
-		ultrixSh5: shellName == "sh5",
+		hashed: make(map[string]int),
 	}
 	s.procs.first = s
-
-	// UNICOS /bin/sh is the Korn shell (SR-2011: "sh (see ksh)").
-	s.korn = dialect == DialectKsh || s.zos || dialect == DialectPOSIX && hasFile(fsys, "/etc/udb")
+	s.identify()
 	for k := range env {
 		s.Export[k] = true
 	}
 	if s.Vars["IFS"] == "" {
 		s.Vars["IFS"] = " \t\n"
 	}
-	if s.Vars["PWD"] == "" {
-		s.Vars["PWD"] = dir
+	if s.bourne() {
+		s.Aliases = nil // which came with later shells, as did PWD
+		delete(s.Vars, "PWD")
+		delete(s.Export, "PWD")
+		s.bourneDefaults()
+	} else if s.Vars["PWD"] == "" {
+		s.Vars["PWD"], s.Export["PWD"] = dir, true
+	}
+	if s.Vars["SHLVL"] == "" {
+		s.deepen()
 	}
 	return s
+}
+
+// identify works out from the system which shell of its dialect s is.
+func (s *Shell) identify() {
+	posix := s.Dialect == DialectPOSIX
+	// Only a z/OS UNIX file system has the TSO bridge /bin/tsocmd, only
+	// OpenBSD has rcctl, only UnixWare has a cf.d kernel build tree, and
+	// Rhapsody has /mach_kernel.
+	s.zos = posix && hasFile(s.FS, "/bin/tsocmd")
+	s.pdksh = posix && (hasFile(s.FS, "/usr/sbin/rcctl") || hasFile(s.FS, "/netbsd")) // the ksh of OpenBSD and NetBSD
+	s.uxLabels = s.Dialect == DialectSVR4 && hasFile(s.FS, "/etc/conf/cf.d")
+	s.bsd44 = posix && hasFile(s.FS, "/mach_kernel")
+	s.netbsd = s.Dialect == DialectAsh && hasFile(s.FS, "/netbsd")
+	s.ksh93 = s.Dialect == DialectKsh && !hasKsh88(s.FS)
+	// UNICOS /bin/sh is the Korn shell (SR-2011: "sh (see ksh)").
+	if s.ksh93 {
+		s.identifyAliases()
+	}
+	s.korn = s.Dialect == DialectKsh || s.zos || posix && hasFile(s.FS, "/etc/udb")
+}
+
+// hasKsh88 reports whether fsys holds a system whose ksh is that of 1988:
+// AIX, IBM i, IRIX, or UnixWare.
+func hasKsh88(fsys *vfs.FS) bool {
+	return slices.ContainsFunc([]string{"/usr/bin/lslpp", "/QOpenSys", "/etc/config/netif.options", "/etc/conf/cf.d"},
+		func(name string) bool { return hasFile(fsys, name) })
+}
+
+// deepen counts s in SHLVL, as bash, ksh93 and tcsh do.
+func (s *Shell) deepen() {
+	if s.Dialect == DialectBash || s.ksh93 || s.Dialect == DialectCsh && hasFile(s.FS, "/bin/tcsh") {
+		n, _ := strconv.Atoi(s.Vars["SHLVL"]) //nolint:errcheck // 0 if it is no number
+		s.Vars["SHLVL"], s.Export["SHLVL"] = strconv.Itoa(max(n, 0)+1), true
+	}
 }
 
 // SetLoginShell marks s as a login shell (argv[0] prefixed with "-", matching
@@ -513,29 +596,56 @@ func (s *Shell) LastPID() int { return s.procs.next - 1 }
 func (s *Shell) sub(process bool) *Shell {
 	c := *s
 	c.Vars = maps.Clone(s.Vars)
-	c.Arrays = make(map[string][]string, len(s.Arrays))
-	for k, v := range s.Arrays {
-		c.Arrays[k] = slices.Clone(v)
+	c.arrays = make(map[string]*array, len(s.arrays))
+	for k, v := range s.arrays {
+		c.arrays[k] = v.clone()
 	}
+	c.attrs, c.shopts, c.exportedFuncs = maps.Clone(s.attrs), maps.Clone(s.shopts), maps.Clone(s.exportedFuncs)
+	c.dirStack, c.calls, c.pipes, c.pipeStatus = slices.Clone(s.dirStack), slices.Clone(s.calls), nil, nil
+	c.subshells++
 	c.Export = maps.Clone(s.Export)
 	c.funcs = maps.Clone(s.funcs)
 	c.readonly = maps.Clone(s.readonly)
 	c.opts = maps.Clone(s.opts)
 	c.Params = slices.Clone(s.Params)
-	c.sockets = maps.Clone(s.sockets)
+	c.descs = maps.Clone(s.descs)
 	c.moved = slices.Clip(s.moved)
-	c.localScopes = nil
-	c.steps, c.brk, c.cont, c.ret, c.Exited = 0, 0, 0, false, false
+	c.localScopes = slices.Clone(s.localScopes)
+	for i := range c.localScopes {
+		c.localScopes[i] = maps.Clone(c.localScopes[i])
+	}
+	c.hashed = maps.Clone(s.hashed)
+	c.ulimits = maps.Clone(s.ulimits)
+	// A new process starts with no traps, though it still ignores what its
+	// parent did, and bash and ksh list the parent's until it has its own.
+	c.traps, c.inherited = nil, nil
+	if s.Dialect == DialectBash && s.Bash.atLeast(4, 0) || s.Dialect == DialectKsh {
+		c.inherited = s.traps
+	}
+	for sig, cmd := range s.traps {
+		if cmd == "" && sig != "EXIT" {
+			c.setTrap(sig, "", false)
+		}
+	}
+	if s.Dialect == DialectBash {
+		c.loops = 0
+	}
+	c.forked, c.forkPID, c.traceLater = true, 0, nil
+	c.steps, c.brk, c.cont, c.ret, c.Exited, c.aborted = 0, 0, 0, false, false, false
 	c.flushCommand = nil
-	c.atPrompt = false
+	c.atPrompt, c.prompted = false, false
 	if process {
 		if c.Aliases != nil {
 			c.Aliases = make(map[string]string)
 		}
+		c.frames, c.scoped, c.shellName = nil, nil, ""
 		maps.DeleteFunc(c.Vars, func(k, _ string) bool { return !s.Export[k] && k != "IFS" })
-		clear(c.Arrays)
-		clear(c.funcs)
-		c.moved = nil
+		clear(c.arrays)
+		maps.DeleteFunc(c.funcs, func(name string, _ *syntax.Stmt) bool { return !c.exportedFuncs[name] })
+		c.attrs, c.shopts, c.dirStack, c.calls, c.subshells = nil, nil, nil, nil, 0
+		c.forked, c.sourced, c.sourceFile, c.commandName, c.evaluating, c.viaCommand = false, 0, "", "", false, false
+		c.moved, c.opts, c.localScopes, c.inherited = nil, nil, nil, nil
+		c.loops, c.unchecked, c.traceDepth = 0, 0, 0
 		c.TTY = nil
 		c.PID = s.fork()
 	}
@@ -553,21 +663,55 @@ func (s *Shell) env() map[string]string {
 	return env
 }
 
+// name is what the shell calls itself in messages: $0, or for bash and the
+// dash-like ones the file it is reading with a dot.
+func (s *Shell) name() string {
+	if s.Dialect == DialectBash && s.sourceFile != "" {
+		return s.sourceFile
+	}
+	return s.Params[0]
+}
+
 // prefix starts an error message from the shell or, if builtin is set, from
 // one of its builtins. Non-interactive bash numbers both by line, but before
 // 5.1 a -c string starts at line 0, which only builtin errors still print.
 func (s *Shell) prefix(builtin bool) string {
 	switch {
+	case s.uxLabels && s.interactive:
+		return "UX:sh: ERROR: "
+	case s.uxLabels:
+		return "UX:sh (" + s.Params[0] + "): ERROR: "
+	case s.bourne() && s.interactive:
+		return ""
+	case s.ksh93:
+		if !builtin && s.commandName == "exec" {
+			return s.ksh93Prefix(false) + "exec: "
+		}
+		return s.ksh93Prefix(builtin)
 	case s.Dialect == DialectKsh && s.TTY != nil:
 		return ""
 	case s.Dialect == DialectDash:
-		return s.Params[0] + ": " + strconv.Itoa(max(s.lineno, 1)) + ": "
+		p := s.Params[0] + ": " + strconv.Itoa(max(s.lineno, 1)) + ": "
+		if !builtin && s.commandName != "" {
+			p += s.commandName + ": "
+		}
+		return p
+	case s.Dialect == DialectAsh && !builtin && s.commandName != "":
+		return s.commandName + ": "
+	case (s.Dialect == DialectKsh || s.Dialect == DialectBash) && !builtin && s.commandName == "exec" && s.TTY == nil:
+		command := s.commandName
+		s.commandName = ""
+		defer func() { s.commandName = command }()
+		return s.prefix(false) + command + ": "
 	case s.Dialect == DialectAsh && builtin, s.Dialect == DialectCsh, s.bsd44:
 		return ""
 	case s.Dialect == DialectBash && !s.interactive && (s.lineno > 0 || builtin && s.lineno == 0):
-		return s.Params[0] + ": line " + strconv.Itoa(s.lineno) + ": "
+		return s.name() + ": line " + strconv.Itoa(s.lineno) + ": "
 	case s.Dialect == DialectBusyBox:
-		return s.ashPrefix("")
+		if builtin {
+			return s.ashPrefix("")
+		}
+		return s.ashPrefix(s.commandName)
 	case s.pdksh:
 		return s.kshPrefix()
 	default:
@@ -632,8 +776,16 @@ func (s *Shell) errorf(w io.Writer, format string, args ...any) {
 
 // Incomplete reports whether src ends partway through a command, so that a
 // caller reading lines should read another before calling Run.
-func Incomplete(src string) bool {
-	f, err := parse(src)
+func (s *Shell) Incomplete(src string) bool {
+	if s.bourne() {
+		return s.bourneIncomplete(src)
+	}
+	if s.almquist() {
+		if e, _ := s.check(src); e != nil {
+			return e.eof()
+		}
+	}
+	f, err := s.parse(src)
 	if err != nil {
 		return syntax.IsIncomplete(err)
 	}
@@ -649,20 +801,20 @@ func Incomplete(src string) bool {
 
 // Run parses and runs src.
 func (s *Shell) Run(ctx context.Context, src string) {
-	s.steps = 0
+	s.steps, s.aborted = 0, false
 	s.eval(ctx, src, fds{in: s.Stdin, out: s.Stdout, err: s.Stderr})
 	s.closeSockets(nil)
 }
 
 // closeSockets closes the descriptors exec opened, except those the parent
 // shell, whose own they are, passed down in inherited.
-func (s *Shell) closeSockets(inherited map[int]*socket) {
-	for fd, sk := range s.sockets {
-		if inherited[fd] != sk {
-			_ = sk.Close() //nolint:errcheck // nothing to report on a simulated socket
+func (s *Shell) closeSockets(inherited map[int]*descriptor) {
+	for fd, d := range s.descs {
+		if inherited[fd] != d && d != nil && d.sock != nil {
+			_ = d.sock.Close() //nolint:errcheck // nothing to report on a simulated socket
 		}
 	}
-	s.sockets = nil
+	s.descs = nil
 }
 
 // RunStream runs the commands read from r as they arrive, one complete
@@ -718,7 +870,7 @@ func (s *Shell) runStream(ctx context.Context, r io.Reader, prompt func(*Shell) 
 		// Bash and ksh read a byte at a time, so that a command finds what
 		// follows its own line. The others have read on.
 		stdin = in
-		if s.Dialect == DialectDash || s.Dialect == DialectAsh || s.Dialect == DialectBusyBox {
+		if s.almquist() {
 			stdin = sharedInput{in.from}
 		}
 	}
@@ -731,7 +883,7 @@ func (s *Shell) runStream(ctx context.Context, r io.Reader, prompt func(*Shell) 
 		}
 		line, err := in.ReadString('\n')
 		pending.WriteString(line)
-		if err == nil && Incomplete(pending.String()) {
+		if err == nil && s.Incomplete(pending.String()) {
 			continue
 		}
 		src := pending.String()
@@ -739,7 +891,7 @@ func (s *Shell) runStream(ctx context.Context, r io.Reader, prompt func(*Shell) 
 		if cmd := strings.TrimSpace(src); cmd != "" {
 			s.lineBase = lines
 			run := func() {
-				s.steps, s.badSyntax = 0, false
+				s.steps, s.badSyntax, s.aborted = 0, false, false
 				s.eval(ctx, src, fds{in: stdin, out: s.Stdout, err: s.Stderr})
 			}
 			if record {
@@ -763,6 +915,7 @@ func (s *Shell) runStream(ctx context.Context, r io.Reader, prompt func(*Shell) 
 			break
 		}
 	}
+	s.end(ctx, fds{in: stdin, out: s.Stdout, err: s.Stderr})
 	if record {
 		s.linger(ctx)
 	}
@@ -831,10 +984,15 @@ func (s *Shell) RunCommand(ctx context.Context, cmd string) int {
 	if line.Err() != nil && ctx.Err() == nil {
 		s.Status = statusInterrupted
 	}
+	s.end(ctx, fds{in: s.Stdin, out: s.Stdout, err: s.Stderr})
 	s.execReplaced = false
 	s.linger(ctx)
 	return s.Status
 }
+
+// OnTerminal reports whether the session has a terminal, as an interactive
+// shell and a command of `ssh -t host cmd` do.
+func (s *Shell) OnTerminal() bool { return s.TTY != nil || s.rawMux != nil }
 
 // AttachTerminal has RunCommand read from the user's terminal rw, as with
 // `ssh -t host cmd`, where Ctrl-C interrupts the command.
@@ -907,7 +1065,7 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 		}
 		pending.WriteString(line)
 		full := pending.String()
-		if Incomplete(full) {
+		if s.Incomplete(full) {
 			continue
 		}
 		pending.Reset()
@@ -936,6 +1094,7 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 			s.Stdout, s.Stderr = origOut, origErr
 		})
 	}
+	s.end(ctx, fds{in: s.Stdin, out: &TerminalWriter{s.Stdout}, err: &TerminalWriter{s.Stderr}})
 	s.saveHistory()
 	return s.Status
 }
@@ -973,15 +1132,25 @@ func (s *Shell) eval(ctx context.Context, src string, f fds) {
 		s.evalCsh(ctx, src, f)
 		return
 	}
-	var file *syntax.File
-	var err error
-	if s.ultrix && s.Dialect == DialectPOSIX {
-		file, src, err = parseUltrixBourne(src, s.ultrixSh5)
-	} else {
-		file, err = parse(src)
+	if s.bourne() {
+		s.evalBourne(ctx, src, f, false)
+		return
 	}
-	if err != nil {
-		s.syntaxError(f, src, err)
+	defer func(was string) { s.text = was }(s.text)
+	file, bad, err := s.parseChecked(src)
+	if err != nil || bad != nil {
+		// The shell reads a command line at a time, so it has run those
+		// before the error, and may not have got as far. A Korn shell parses
+		// all there is to eval first.
+		if file != nil && (!s.evaluating || !s.ksh93) {
+			s.topLevel(ctx, src, file.Stmts, f)
+		}
+		if !s.halted(ctx) {
+			s.syntaxError(f, src, err, bad)
+			if s.depth > 0 && s.strict() && s.Dialect != DialectKsh {
+				s.abandon(s.Status) // from eval or a file read with .
+			}
+		}
 		return
 	}
 	prevExec := s.execReplaced
@@ -990,9 +1159,32 @@ func (s *Shell) eval(ctx context.Context, src string, f fds) {
 	} else {
 		s.execReplaced = false
 	}
-	s.stmts(ctx, file.Stmts, f)
+	s.topLevel(ctx, src, file.Stmts, f)
 	s.execReplaced = prevExec
 	s.badSyntax = false // whatever an eval in it came to
+}
+
+// topLevel runs list, the commands of src, minding set -v and set -n.
+func (s *Shell) topLevel(ctx context.Context, src string, list []*syntax.Stmt, f fds) {
+	lines := strings.SplitAfter(src, "\n")
+	shown := 0
+	defer func(was map[string]string) { s.live = was }(s.live)
+	for i := range list {
+		if s.halted(ctx) {
+			return
+		}
+		if i == 0 || list[i].Pos().Line() > list[i-1].End().Line() {
+			s.live = maps.Clone(s.Aliases)
+		}
+		end := max(min(int(list[i].End().Line()), len(lines)), shown)
+		if end > shown && s.option("verbose", false) && (!s.almquist() || !s.cmdString) {
+			printf(f.err, "%s\n", strings.TrimSuffix(strings.Join(lines[shown:end], ""), "\n"))
+		}
+		shown = end
+		if !s.option("noexec", false) {
+			s.stmts(ctx, list[i:i+1], f)
+		}
+	}
 }
 
 // isSimpleExecStmt reports whether stmts is a single simple command with no
@@ -1008,49 +1200,6 @@ func isSimpleExecStmt(stmts []*syntax.Stmt) bool {
 	}
 	call, ok := st.Cmd.(*syntax.CallExpr)
 	return ok && len(call.Args) > 0
-}
-
-// parse parses src as a bash script (which also covers ksh93 / POSIX syntax).
-// Like bash, it reads a "((" that does not form an arithmetic command, as in
-// "((X=f; [ -f $X ]) || ((curl ...)))", as two subshells.
-func parse(src string) (*syntax.File, error) {
-	f, err := parseBash(src)
-	retry := src
-	for range 8 {
-		if err == nil {
-			return f, nil
-		}
-		i := nestedSubshell(retry, err)
-		if i < 0 {
-			break
-		}
-		retry = retry[:i+1] + " " + retry[i+1:]
-		var rerr error
-		if f, rerr = parseBash(retry); rerr == nil {
-			return f, nil
-		}
-		err = rerr
-	}
-	return parseBash(src) // the error, as the source has it
-}
-
-func parseBash(src string) (*syntax.File, error) {
-	return syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
-}
-
-// nestedSubshell returns the offset of the "((" a parse error falls in or
-// after, if it opens a command and not a $(( )) expansion, or -1.
-func nestedSubshell(src string, err error) int {
-	end := len(src)
-	if e, ok := errors.AsType[syntax.ParseError](err); ok && !e.Incomplete {
-		end = min(int(e.Pos.Offset())+2, len(src))
-	}
-	for i := strings.LastIndex(src[:end], "(("); i >= 0; i = strings.LastIndex(src[:i], "((") {
-		if i == 0 || src[i-1] != '$' {
-			return i
-		}
-	}
-	return -1
 }
 
 // fds are a command's standard input, output, and error.
@@ -1084,7 +1233,10 @@ func (s *Shell) current(f fds) fds {
 
 // halted reports whether execution of the current list must stop.
 func (s *Shell) halted(ctx context.Context) bool {
-	return s.Exited || s.ret || s.brk > 0 || s.cont > 0 || s.steps-s.procs.rested > maxSteps || ctx.Err() != nil
+	if status, ended := s.procs.ended[s.PID]; ended {
+		s.Exited, s.Status = true, status
+	}
+	return s.Exited || s.aborted || s.ret || s.brk > 0 || s.cont > 0 || s.steps-s.procs.rested > maxSteps || ctx.Err() != nil
 }
 
 func (s *Shell) stmts(ctx context.Context, list []*syntax.Stmt, f fds) {
@@ -1123,7 +1275,7 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 		case !s.atPrompt:
 		case s.Dialect == DialectBash:
 			printf(f.out, "[%d] %d\n", s.nextJob(), pid)
-		case s.Dialect == DialectDash || s.Dialect == DialectAsh || s.Dialect == DialectBusyBox:
+		case s.almquist():
 		default:
 			printf(f.out, "%d\n", pid)
 		}
@@ -1147,16 +1299,58 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 	s.substStatus = 0
 	f = s.current(f)
 	before := f
-	f, op, err := s.redirect(ctx, st.Redirs, f)
+	if n := len(s.pipes); !s.bourne() {
+		defer func() {
+			if len(s.pipes) > n {
+				s.closePipes(ctx, n, before)
+			}
+		}()
+	}
+	redirs, illegal := st.Redirs, false
+	if s.bourne() {
+		redirs, illegal = s.bourneRedirects(st)
+	}
+	f, op, err := s.redirect(ctx, redirs, f)
+	if len(op.traced) > 0 {
+		switch st.Cmd.(type) {
+		case *syntax.CallExpr, *syntax.DeclClause:
+			s.traceLater = op.traced // after the command
+		default:
+			for _, line := range op.traced {
+				s.printTracef("%s", line)
+			}
+		}
+	}
 	if err != nil {
 		dropBG()
 		op.closeSockets(nil)
+		if s.bourne() {
+			s.bourneNotOpened(f.err, st.Cmd, err)
+			s.Exited = s.Exited || s.errexits()
+			return
+		}
 		s.errorf(f.err, "%v", err)
 		s.Status = 1
-		if s.Dialect == DialectDash || s.Dialect == DialectAsh {
+		if s.plainAsh() {
 			s.Status = 2
 		}
+		if call, ok := st.Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 && s.strict() &&
+			(specialBuiltins[call.Args[0].Lit()] || s.Dialect == DialectAsh && s.funcs[call.Args[0].Lit()] != nil) {
+			s.abandon(s.Status)
+		}
+		s.Exited = s.Exited || s.errexits()
 		return
+	}
+	if st.Negated {
+		s.unchecked++
+	}
+	outer := s.descs
+	if len(op.fds) > 0 { // for the commands in this one
+		s.descs = maps.Clone(s.descs)
+		if s.descs == nil {
+			s.descs = make(map[int]*descriptor)
+		}
+		maps.Copy(s.descs, op.fds)
 	}
 	var status int
 	var slept time.Duration
@@ -1165,23 +1359,30 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 	} else {
 		status = s.cmd(ctx, st.Cmd, f)
 	}
+	if illegal && !s.halted(ctx) {
+		status = s.failed(f.err, failure("", "illegal io"))
+	}
 	if c, ok := st.Cmd.(*syntax.CallExpr); ok && len(c.Args) == 1 && c.Args[0].Lit() == "exec" {
 		// exec without a command opens its redirections in the shell.
-		for fd, sk := range op.fds {
-			if old := s.sockets[fd]; old != nil && old != sk {
-				_ = old.Close() //nolint:errcheck // nothing to report on a simulated socket
+		for fd, d := range op.fds {
+			if old := outer[fd]; old != nil && old != d && old.sock != nil && (d == nil || old.sock != d.sock) {
+				_ = old.sock.Close() //nolint:errcheck // nothing to report on a simulated socket
 			}
-			if s.sockets == nil {
-				s.sockets = make(map[int]*socket)
-			}
-			s.sockets[fd] = sk
 		}
-		if f != before {
+		if f != before || len(op.files) > 0 {
 			s.moved = append(s.moved, movedFDs{before, f, op.files})
 			op.files = nil
 		}
+	} else {
+		for fd := range op.fds { // which were for this command only
+			if d, open := outer[fd]; open {
+				s.descs[fd] = d
+			} else {
+				delete(s.descs, fd)
+			}
+		}
 	}
-	op.closeSockets(s.sockets)
+	op.closeSockets(s.descs)
 	files := op.files
 	for _, m := range s.moved {
 		files = append(files, m.files...)
@@ -1215,7 +1416,9 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 		}
 		status = 0
 	}
+	raw := status
 	if st.Negated {
+		s.unchecked--
 		if status == 0 {
 			status = 1
 		} else {
@@ -1223,6 +1426,49 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 		}
 	}
 	s.Status = status
+	if b, ok := st.Cmd.(*syntax.BinaryCmd); !ok || b.Op != syntax.Pipe && b.Op != syntax.PipeAll {
+		if _, compound := st.Cmd.(*syntax.BinaryCmd); !compound {
+			s.pipeStatus = []int{raw}
+		}
+	}
+	if status == 0 || st.Negated || st.Background || s.unchecked > 0 || s.halted(ctx) || !s.checked(st.Cmd) {
+		return
+	}
+	if cmd := s.traps["ERR"]; cmd != "" && (len(s.localScopes) == 0 || s.option("errtrace", false)) {
+		delete(s.traps, "ERR") // which does not trap its own
+		s.runTrap(ctx, cmd, before)
+		if !s.Exited {
+			s.setTrap("ERR", cmd, false)
+		}
+	}
+	s.Exited = s.Exited || s.errexits()
+}
+
+// errexits reports whether set -e has a command that fails now end the shell.
+func (s *Shell) errexits() bool { return s.unchecked == 0 && s.option("errexit", false) }
+
+// checked reports whether set -e looks at the status of cmd itself, and not
+// only at those of the commands in it.
+func (s *Shell) checked(cmd syntax.Command) bool {
+	switch c := cmd.(type) {
+	case *syntax.CallExpr:
+		return !s.bourne() || s.bourneBuiltinCall(c) == ""
+	case *syntax.BinaryCmd:
+		return c.Op == syntax.Pipe || c.Op == syntax.PipeAll
+	case *syntax.Subshell, *syntax.DeclClause, *syntax.TestClause, *syntax.ArithmCmd:
+		return true
+	default:
+		return false
+	}
+}
+
+// sources renders words for display.
+func sources(words []*syntax.Word) string {
+	out := make([]string, len(words))
+	for i, w := range words {
+		out[i] = source(w)
+	}
+	return strings.Join(out, " ")
 }
 
 // background runs cmd, a job, and returns its status and how long it would
@@ -1293,6 +1539,7 @@ func (s *Shell) cmd(ctx context.Context, cmd syntax.Command, f fds) int {
 		sub := s.sub(false)
 		sub.steps = s.steps
 		sub.stmts(ctx, c.Stmts, f)
+		sub.end(ctx, f)
 		s.steps = sub.steps
 		return sub.Status
 	case *syntax.IfClause:
@@ -1308,13 +1555,24 @@ func (s *Shell) cmd(ctx context.Context, cmd syntax.Command, f fds) int {
 			s.unsupported("anon_func", source(c))
 			return 2
 		}
+		if s.bourne() {
+			return s.bourneDefine(c.Name.Value, c.Body, f)
+		}
 		s.funcs[c.Name.Value] = c.Body
+		if s.ksh93 {
+			s.scoped = maps.Clone(s.scoped)
+			if s.scoped == nil {
+				s.scoped = make(map[string]bool)
+			}
+			s.scoped[c.Name.Value] = c.RsrvWord
+		}
 		return 0
 	case *syntax.ArithmCmd:
-		val, err := s.arith(ctx, c.X)
+		raw, _ := s.written(c.X, c.Left, c.Right, 2)
+		s.traceArith(raw)
+		val, err := s.arithBetween(ctx, c.X, c.Left, c.Right, 2)
 		if err != nil {
-			s.errorf(f.err, "%v", err)
-			return 1
+			return s.arithFailed(f.err, err)
 		}
 		if val == 0 {
 			return 1
@@ -1322,21 +1580,33 @@ func (s *Shell) cmd(ctx context.Context, cmd syntax.Command, f fds) int {
 		return 0
 	case *syntax.TestClause:
 		return s.testClause(ctx, c, f)
+	case *syntax.LetClause:
+		return s.letClause(ctx, c, f)
 	case *syntax.TimeClause:
 		start := time.Now()
-		if c.Stmt != nil {
+		if c.Stmt != nil && (!c.PosixFormat || !s.ksh93) {
 			s.stmt(ctx, c.Stmt, f)
 		}
-		elapsed := time.Since(start)
-		userDur, sysDur := splitTimeUsage(elapsed)
-		if c.PosixFormat {
-			printf(f.err, "real %.2f\nuser %.2f\nsys %.2f\n",
-				elapsed.Seconds(), userDur.Seconds(), sysDur.Seconds())
-		} else {
-			printf(f.err, "\nreal\t%s\nuser\t%s\nsys\t%s\n",
-				formatBashDuration(elapsed), formatBashDuration(userDur), formatBashDuration(sysDur))
+		if c.PosixFormat && s.ksh93 { // which has no such option, but runs the program time
+			if call, ok := c.Stmt.Cmd.(*syntax.CallExpr); ok {
+				args, err := s.fields(ctx, call.Args)
+				if err != nil {
+					return s.failed(f.err, err)
+				}
+				return s.exec(ctx, append([]string{"time", "-p"}, args...), s.env(), f)
+			}
 		}
+		elapsed := time.Since(start)
+		if c.Stmt == nil && s.ksh93 {
+			elapsed = -1
+		}
+		s.timed(f.err, elapsed, c.PosixFormat)
 		return s.Status
+	case *syntax.CoprocClause:
+		if s.Dialect != DialectBash {
+			return s.notFound(f, "coproc", vfs.ErrNotExist)
+		}
+		return s.coproc(ctx, c, f)
 	default:
 		s.unsupported("cmd", fmt.Sprintf("%T: %s", cmd, source(cmd)))
 		s.errorf(f.err, "syntax error")
@@ -1344,131 +1614,12 @@ func (s *Shell) cmd(ctx context.Context, cmd syntax.Command, f fds) int {
 	}
 }
 
-func (s *Shell) declClause(ctx context.Context, c *syntax.DeclClause, f fds) int {
-	if c.Variant == nil {
-		return 2
-	}
-	variant := c.Variant.Value
-	markExport := variant == "export"
-	unExport := false
-	isLocal := variant == "local"
-	markRO := variant == "readonly"
-	printMode := false
-	hasArgs := false
-	if isLocal && len(s.localScopes) == 0 {
-		return s.localOutsideFunction(f.err)
-	}
-	// declare applies its arguments one at a time and stops at the first
-	// readonly variable it cannot assign.
-	apply := func(name, val string, hasVal, appendVal bool) int {
-		if s.readonly[name] && (hasVal || isLocal) {
-			return s.assignReadonly(f.err, variant, name, false)
-		}
-		s.applyDecl(name, val, hasVal, appendVal, isLocal, markExport, unExport)
-		if markRO {
-			s.markReadonly(name)
-		}
-		return -1
-	}
-
-	for _, assign := range c.Args {
-		if assign.Naked && assign.Name == nil && assign.Value != nil {
-			// It is no assignment yet, so it splits: export $(cat env).
-			flags, err := s.fields(ctx, []*syntax.Word{assign.Value})
-			if err != nil {
-				s.errorf(f.err, "%v", err)
-				return 1
-			}
-			for _, flag := range flags {
-				switch {
-				case flag == "-p":
-					printMode = true
-				case flag == "+x":
-					unExport = true
-					markExport = false
-				case strings.HasPrefix(flag, "-") && strings.ContainsAny(flag, "xr"):
-					markExport = markExport || strings.Contains(flag, "x")
-					markRO = markRO || strings.Contains(flag, "r")
-				case strings.HasPrefix(flag, "-") || strings.HasPrefix(flag, "+"):
-					// Flags such as -r, -i, -g are accepted.
-				default:
-					name, val, hasEq := strings.Cut(flag, "=")
-					if !syntax.ValidName(name) {
-						s.errorf(f.err, "%s: `%s': not a valid identifier", variant, flag)
-						return 1
-					}
-					hasArgs = true
-					if st := apply(name, val, hasEq, false); st >= 0 {
-						return st
-					}
-				}
-			}
-			continue
-		}
-		if assign.Name == nil {
-			continue
-		}
-		hasArgs = true
-		name := assign.Name.Value
-		if assign.Array != nil {
-			if err := s.assignArray(ctx, name, assign.Array, assign.Append); err != nil {
-				s.errorf(f.err, "%v", err)
-				return 1
-			}
-			continue
-		}
-		var val string
-		if !assign.Naked {
-			var err error
-			if val, err = s.literal(ctx, assign.Value); err != nil {
-				s.errorf(f.err, "%v", err)
-				return 1
-			}
-		}
-		if st := apply(name, val, !assign.Naked, assign.Append); st >= 0 {
-			return st
-		}
-	}
-
-	if !hasArgs || printMode {
-		switch {
-		case variant == "readonly" || markRO && variant != "local":
-			s.printVars(f.out, "readonly")
-		case variant == "export" || variant == "declare" || variant == "typeset":
-			s.printVars(f.out, "export")
-		default:
-		}
-	}
-	return 0
-}
-
-func (s *Shell) applyDecl(name, val string, hasVal, appendVal, isLocal, markExport, unExport bool) {
-	if isLocal && len(s.localScopes) > 0 {
-		scope := s.localScopes[len(s.localScopes)-1]
-		if _, saved := scope[name]; !saved {
-			oldVal, existed := s.Vars[name]
-			scope[name] = savedVar{val: oldVal, existed: existed, exported: s.Export[name]}
-		}
-	}
-	if hasVal {
-		if appendVal {
-			s.setVar(name, s.Vars[name]+val)
-		} else {
-			s.setVar(name, val)
-		}
-	}
-	if markExport {
-		s.Export[name] = true
-	}
-	if unExport {
-		delete(s.Export, name)
-	}
-}
-
 func (s *Shell) binary(ctx context.Context, c *syntax.BinaryCmd, f fds) int {
 	switch c.Op {
 	case syntax.AndStmt, syntax.OrStmt:
+		s.unchecked++
 		s.stmt(ctx, c.X, f)
+		s.unchecked--
 		if (s.Status == 0) == (c.Op == syntax.AndStmt) && !s.halted(ctx) {
 			s.stmt(ctx, c.Y, f)
 		}
@@ -1479,20 +1630,43 @@ func (s *Shell) binary(ctx context.Context, c *syntax.BinaryCmd, f fds) int {
 		buf := &limitedBuffer{max: vfs.MaxBytes, lines: headLines(c.Y)}
 		left := f
 		left.out = buf
+		var statuses []int
 		if c.Op == syntax.PipeAll {
 			left.err = buf
 		}
 		first, clk := clock.Track(ctx)
-		s.stmt(first, c.X, left)
+		failed := s.stage(first, c.X, left)
+		statuses = append(statuses, s.pipeStatus...)
 		second, met := clock.Alongside(ctx, clk.Slept())
 		right := f
 		right.in = pipeEnd{&buf.Buffer, met}
-		s.stmt(second, c.Y, right)
-		return s.Status
+		var status int
+		if s.Dialect == DialectKsh || s.korn || s.pdksh { // the last stage of a ksh's is the shell itself
+			s.stmt(second, c.Y, right)
+			status = s.Status
+		} else {
+			status = s.stage(second, c.Y, right)
+		}
+		s.pipeStatus = append(statuses, s.pipeStatus...)
+		if status == 0 && s.option("pipefail", false) {
+			status = failed
+		}
+		return status
 	default:
 		s.unsupported("binary_cmd", c.Op.String())
 		return 2
 	}
+}
+
+// stage runs st, part of a pipeline, in a process of its own, and returns its
+// status.
+func (s *Shell) stage(ctx context.Context, st *syntax.Stmt, f fds) int {
+	sub := s.sub(false)
+	sub.steps = s.steps
+	sub.stmt(ctx, st, f)
+	sub.end(ctx, f)
+	s.steps, s.pipeStatus = sub.steps, sub.pipeStatus
+	return sub.Status
 }
 
 // headLines returns how many lines st reads if it is head, which ends what
@@ -1525,7 +1699,9 @@ func headLines(st *syntax.Stmt) int {
 func (s *Shell) ifClause(ctx context.Context, c *syntax.IfClause, f fds) int {
 	for ; c != nil; c = c.Else {
 		if len(c.Cond) > 0 { // "else" has no condition
+			s.unchecked++
 			s.stmts(ctx, c.Cond, f)
+			s.unchecked--
 			if s.Status != 0 || s.halted(ctx) {
 				continue
 			}
@@ -1544,8 +1720,15 @@ func (s *Shell) whileClause(ctx context.Context, c *syntax.WhileClause, f fds) i
 	_, captured := f.out.(*limitedBuffer)
 	daemon := isDaemonSleepLoop(c)
 	status := 0
+	s.loops++
+	defer func() { s.loops-- }()
 	for !s.halted(ctx) {
+		s.unchecked++
 		s.stmts(ctx, c.Cond, f)
+		s.unchecked--
+		if s.Exited {
+			return s.Status
+		}
 		if (s.Status == 0) == c.Until || s.halted(ctx) {
 			break
 		}
@@ -1625,13 +1808,42 @@ func (s *Shell) forClause(ctx context.Context, c *syntax.ForClause, f fds) int {
 		if loop.InPos.IsValid() {
 			var err error
 			if items, err = s.fields(ctx, loop.Items); err != nil {
-				s.errorf(f.err, "%v", err)
-				return 1
+				return s.failed(f.err, err)
 			}
 		}
+		if !syntax.ValidName(loop.Name.Value) {
+			switch s.Dialect {
+			case DialectBash:
+				s.errorf(f.err, "`%s': not a valid identifier", loop.Name.Value)
+			case DialectKsh:
+				return s.failed(f.err, &fatalError{fmt.Errorf("%s: invalid variable name", loop.Name.Value), false})
+			default:
+				s.errorf(f.err, "%s: is not an identifier", loop.Name.Value)
+			}
+			return 1
+		}
+		if c.Select {
+			return s.selectClause(ctx, c, loop, items, f)
+		}
 		status := 0
+		s.loops++
+		defer func() { s.loops-- }()
 		for _, v := range items {
-			s.Vars[loop.Name.Value] = v
+			switch name := loop.Name.Value; {
+			case s.bourne():
+				if err := s.bourneAssign(name, v); err != nil {
+					return s.failed(f.err, err)
+				}
+			case s.readonly[name]:
+				return s.assignReadonly(f.err, "", name, s.Dialect != DialectKsh && s.Dialect != DialectAsh)
+			default:
+			}
+			s.setVar(loop.Name.Value, v)
+			if loop.InPos.IsValid() {
+				s.tracef("for %s in %s", loop.Name.Value, sources(loop.Items))
+			} else {
+				s.tracef("for %s in \"$@\"", loop.Name.Value)
+			}
 			s.stmts(ctx, c.Do, f)
 			status = s.Status
 			if s.loopDone() || s.halted(ctx) {
@@ -1649,20 +1861,22 @@ func (s *Shell) forClause(ctx context.Context, c *syntax.ForClause, f fds) int {
 }
 
 func (s *Shell) cStyleFor(ctx context.Context, loop *syntax.CStyleLoop, body []*syntax.Stmt, f fds) int {
+	s.loops++
+	defer func() { s.loops-- }()
 	if loop.Init != nil {
+		s.traceArith(arithText(loop.Init))
 		if _, err := s.arith(ctx, loop.Init); err != nil {
-			s.errorf(f.err, "%v", err)
-			return 1
+			return s.arithFailed(f.err, err)
 		}
 	}
 	status := 0
 	for !s.halted(ctx) {
 		s.steps++
 		if loop.Cond != nil {
+			s.traceArith(arithText(loop.Cond))
 			cond, err := s.arith(ctx, loop.Cond)
 			if err != nil {
-				s.errorf(f.err, "%v", err)
-				return 1
+				return s.arithFailed(f.err, err)
 			}
 			if cond == 0 {
 				break
@@ -1674,9 +1888,9 @@ func (s *Shell) cStyleFor(ctx context.Context, loop *syntax.CStyleLoop, body []*
 			break
 		}
 		if loop.Post != nil {
+			s.traceArith(arithText(loop.Post))
 			if _, err := s.arith(ctx, loop.Post); err != nil {
-				s.errorf(f.err, "%v", err)
-				return 1
+				return s.arithFailed(f.err, err)
 			}
 		}
 	}
@@ -1700,24 +1914,47 @@ func (s *Shell) loopDone() bool {
 	return false
 }
 
+// caseMatches reports whether the pattern w of a case matches word.
+func (s *Shell) caseMatches(ctx context.Context, w *syntax.Word, word string) (bool, error) {
+	if s.bourne() {
+		return s.bourneMatches(ctx, w, word)
+	}
+	pat, err := s.pattern(ctx, w)
+	return err == nil && match(pat, word), err
+}
+
 func (s *Shell) caseClause(ctx context.Context, c *syntax.CaseClause, f fds) int {
 	word, err := s.literal(ctx, c.Word)
 	if err != nil {
-		s.errorf(f.err, "%v", err)
-		return 1
+		return s.failed(f.err, err)
 	}
+	s.tracef("case %s in", source(c.Word))
+	fell := false // through from the item before
 	for _, item := range c.Items {
+		matched := fell
 		for _, w := range item.Patterns {
-			pat, err := s.pattern(ctx, w)
-			if err != nil {
-				s.errorf(f.err, "%v", err)
-				return 1
+			if matched {
+				break
 			}
-			if match(pat, word) {
-				s.stmts(ctx, item.Stmts, f)
-				return s.Status
+			var err error
+			if matched, err = s.caseMatches(ctx, w, word); err != nil {
+				return s.failed(f.err, err)
 			}
 		}
+		if !matched {
+			continue
+		}
+		if len(item.Stmts) == 0 {
+			s.Status = 0
+		}
+		s.stmts(ctx, item.Stmts, f)
+		if item.Op == syntax.Break || s.halted(ctx) {
+			return s.Status
+		}
+		fell = item.Op == syntax.Fallthrough
+	}
+	if fell {
+		return s.Status
 	}
 	return 0
 }

@@ -36,7 +36,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	for name, fn := range portable {
 		reg(fn, "/usr/bin/"+name, "/bin/"+name)
 	}
-	reg(shell.POSIXSh, "/bin/sh", "/bin/ksh", "/bin/csh")
+	reg(shell.AshSh, "/bin/sh")
+	reg(shell.POSIXSh, "/bin/ksh")
+	reg(shell.CshSh, "/bin/csh")
 	if fn := portable["chown"]; fn != nil {
 		reg(fn, "/sbin/chown")
 	}
@@ -719,5 +721,5 @@ func (e *Env) cmdSu(ctx context.Context, p *shell.Proc) int {
 	child := *p
 	child.Sh, child.Env = &parent, vars
 	child.Args = append([]string{usr.Shell}, args...)
-	return shell.POSIXSh(ctx, &child)
+	return shell.AshSh(ctx, &child)
 }

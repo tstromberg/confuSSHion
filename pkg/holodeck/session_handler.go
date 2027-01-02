@@ -2,6 +2,7 @@ package holodeck
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -475,13 +476,16 @@ func (h *Holodeck) handlePersona(
 			initEnv["SSH_CONNECTION"] = fmt.Sprintf("%s %s %s 22", sess.RemoteIP, rPort, serverIP)
 		}
 	}
+	if hasPTY {
+		initEnv["SSH_TTY"] = "/dev/" + cmp.Or(curEnv.Info().TTY, "pts/0")
+	}
 	sh := shell.New(fsys, nextSessionPID(curEnv, fsys, sess.SID), home, initEnv)
 	defer func() { noteSessionPID(fsys, sh.LastPID()) }()
 	sh.Stdin = session
 	sh.Stdout = session
 	sh.Stderr = session.Stderr()
 	sh.Cmds = curEnv.Commands()
-	setBash(curEnv, sh, initEnv["SHELL"])
+	equip(curEnv, sh, initEnv["SHELL"])
 	sh.ExecDelay = curEnv.ExecDelay
 	sh.OnCommandStart = onStart
 	sh.OnCommand = onCmd
@@ -518,14 +522,19 @@ func (h *Holodeck) handlePersona(
 	}
 	logAcceptedLogin(curEnv, fsys, sess, usr, sshdPID, session.RemoteAddr().String())
 	if sess.LoginCommand != "" {
+		if hasPTY {
+			logout := env.RecordLogin(fsys, env.LoginRecord{ID: sess.SID, User: usr.Name, From: sess.RemoteIP, Start: sh.Login})
+			defer func() { logout(time.Now().UTC()) }()
+		}
 		curEnv.LoginDelay(ctx, false)
 		outBuf := &cappedBuffer{max: maxExecCapture}
 		errBuf := &cappedBuffer{max: maxExecCapture}
 		combinedBuf := &cappedBuffer{max: maxExecCapture}
 		sh.Stdout = io.MultiWriter(outBuf, combinedBuf, session)
 		sh.Stderr = io.MultiWriter(errBuf, combinedBuf, session.Stderr())
-		if _, _, hasPTY := session.Pty(); hasPTY { // ssh -tt
+		if hasPTY { // ssh -tt
 			sh.AttachTerminal(session)
+			sh.Stderr = io.MultiWriter(errBuf, combinedBuf, session) // a terminal has one stream
 			sh.Stdout = &shell.TerminalWriter{Writer: sh.Stdout}
 			sh.Stderr = &shell.TerminalWriter{Writer: sh.Stderr}
 		}
@@ -545,7 +554,7 @@ func (h *Holodeck) handlePersona(
 		h.harvestInputURLs(ctx, sess, sess.LoginCommand, sess.LoginCommand, 0)
 	} else {
 		curEnv.LoginDelay(ctx, true)
-		ptyReq, winCh, hasPTY := session.Pty()
+		ptyReq, winCh, _ := session.Pty()
 		if hasPTY {
 			sh.Resize(ptyReq.Window.Width, ptyReq.Window.Height)
 			go func() {
@@ -772,6 +781,9 @@ func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY, te
 		} else {
 			banner = jitterSyntheticLastLogin(banner, now.In(loc), curEnv.Info().Hostname+":"+fsys.User)
 		}
+	}
+	if telnet {
+		return loginProgramBanner(curEnv.Info().Name, banner, loc)
 	}
 	return banner
 }

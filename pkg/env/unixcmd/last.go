@@ -53,7 +53,7 @@ func Last(h *Host, prior func(now time.Time) []env.LoginRecord) shell.Command {
 		}
 
 		recs := slices.Concat(prior(h.Now()), env.Logins(p.Sh.FS))
-		if p.Sh.TTY != nil && !slices.ContainsFunc(recs, func(r env.LoginRecord) bool { return r.End.IsZero() }) {
+		if p.Sh.OnTerminal() && !slices.ContainsFunc(recs, func(r env.LoginRecord) bool { return r.End.IsZero() }) {
 			recs = append(recs, env.LoginRecord{User: p.Sh.LoginUser, From: h.From(p), Start: h.Login(p)})
 		}
 		slices.SortStableFunc(recs, func(a, b env.LoginRecord) int { return b.Start.Compare(a.Start) })
@@ -114,7 +114,7 @@ func Lastlog(h *Host, prior func(now time.Time) []env.LoginRecord) shell.Command
 			}
 		}
 		recs := slices.Concat(prior(h.Now()), env.Logins(p.Sh.FS))
-		if p.Sh.TTY != nil {
+		if p.Sh.OnTerminal() {
 			recs = append(recs, env.LoginRecord{User: p.Sh.LoginUser, From: h.From(p), Start: h.Login(p)})
 		}
 		latest := make(map[string]env.LoginRecord)

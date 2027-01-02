@@ -17,6 +17,9 @@ var errArgExpected = errors.New("argument expected")
 
 // Test is test(1), also known as "[".
 func Test(_ context.Context, p *Proc) int {
+	if p.Sh.bourne() {
+		return v7Test(p)
+	}
 	args := p.Args[1:]
 	cmdName := path.Base(p.Args[0])
 	if cmdName == "[" {
@@ -27,9 +30,17 @@ func Test(_ context.Context, p *Proc) int {
 			case DialectDash:
 				p.Warnf("[: missing ]")
 			case DialectAsh:
+				if p.Sh.netbsd {
+					p.Warnf("[: missing ]")
+					break
+				}
 				p.Warnf("[: missing ']'")
+			case DialectBusyBox:
+				p.Warnf("[: missing ]")
+			case DialectKsh:
+				p.Warnf("[: ']' missing")
 			default:
-				p.Warnf("test: ] missing")
+				p.Warnf("[: missing ]")
 			}
 			return 2
 		}
@@ -39,10 +50,7 @@ func Test(_ context.Context, p *Proc) int {
 		return 1
 	}
 	tt := &tester{p: p, args: args}
-	ok, err := tt.or()
-	if err == nil && tt.idx < len(args) {
-		err = errors.New("too many arguments")
-	}
+	ok, err := tt.run()
 	if err != nil {
 		p.Warnf("%s: %v", cmdName, err)
 		return 2
@@ -70,6 +78,9 @@ func (s *Shell) evalTestExpr(ctx context.Context, expr syntax.TestExpr, f fds) (
 	switch ex := expr.(type) {
 	case *syntax.Word:
 		val, err := s.literal(ctx, ex)
+		if err == nil && s.option("xtrace", false) {
+			s.printTracef("[[ -n %s ]]", s.traceWord(val))
+		}
 		return val != "", err
 	case *syntax.ParenTest:
 		return s.evalTestExpr(ctx, ex.X, f)
@@ -99,6 +110,9 @@ func (s *Shell) evalUnaryTest(ctx context.Context, ex *syntax.UnaryTest, f fds) 
 	if ex.Op == syntax.TsVarSet {
 		_, set := s.param(arg)
 		return set, nil
+	}
+	if s.option("xtrace", false) {
+		s.printTracef("[[ %s %s ]]", ex.Op, s.traceWord(arg))
 	}
 	return s.evalUnaryOp(ex.Op.String(), arg, f.out == s.Stdout)
 }
@@ -130,6 +144,17 @@ func (s *Shell) evalBinaryTest(ctx context.Context, ex *syntax.BinaryTest, f fds
 		return false, err
 	}
 
+	if s.option("xtrace", false) {
+		op := ex.Op.String()
+		if op == "=" && s.Dialect == DialectKsh {
+			op = "=="
+		}
+		rhs, err := s.pattern(ctx, rw)
+		if err != nil {
+			return false, err
+		}
+		s.printTracef("[[ %s %s %s ]]", s.traceWord(lhs), op, rhs)
+	}
 	switch ex.Op {
 	case syntax.TsMatch, syntax.TsMatchShort:
 		pat, err := s.pattern(ctx, rw)
@@ -169,6 +194,64 @@ type tester struct {
 	p    *Proc
 	args []string
 	idx  int
+}
+
+// run evaluates the expression, where POSIX says what up to three arguments
+// mean whatever they look like.
+func (t *tester) run() (bool, error) {
+	a := t.args
+	sh := t.p.Sh
+	switch {
+	case len(a) == 1:
+		return a[0] != "", nil
+	case len(a) == 2 && a[0] == "!":
+		return a[1] == "", nil
+	case len(a) == 2 && !isUnaryTest(a[0]):
+		switch {
+		case sh.Dialect == DialectBash:
+			return false, fmt.Errorf("%s: unary operator expected", a[0])
+		case sh.Dialect == DialectBusyBox:
+			return false, fmt.Errorf("%s: unknown operand", a[0])
+		case sh.almquist():
+			return false, fmt.Errorf("%s: unexpected operator", a[0])
+		case sh.ksh93 && len(a[0]) == 2 && a[0][0] == '-':
+			return false, fmt.Errorf("%s: unknown operator", a[0])
+		default:
+			return false, errArgExpected
+		}
+	case len(a) == 3 && !isBinaryTest(a[1]) && a[1] != "-a" && a[1] != "-o" && a[0] != "!" && (a[0] != "(" || a[2] != ")"),
+		len(a) == 3 && a[1] == "==" && sh.Dialect == DialectDash:
+		switch {
+		case sh.Dialect == DialectBash:
+			return false, fmt.Errorf("%s: binary operator expected", a[1])
+		case sh.Dialect == DialectBusyBox:
+			return false, fmt.Errorf("%s: unknown operand", a[1])
+		case sh.almquist():
+			return false, fmt.Errorf("%s: unexpected operator", a[0])
+		default:
+			return false, fmt.Errorf("%s: unknown operator", a[1])
+		}
+	default:
+	}
+	ok, err := t.or()
+	if err == nil && t.idx < len(a) {
+		if sh.almquist() {
+			if sh.Dialect != DialectBusyBox {
+				t.idx-- // which has not got past the last
+			}
+			return false, fmt.Errorf("%s: unexpected operator", a[t.idx])
+		}
+		if sh.ksh93 {
+			return false, nil
+		}
+		err = errors.New("too many arguments")
+	}
+	return ok, err
+}
+
+// isUnaryTest reports whether op is a test of one operand.
+func isUnaryTest(op string) bool {
+	return len(op) == 2 && op[0] == '-' && strings.ContainsRune("earwxfdcbpugkszhtnLSOGvoNR", rune(op[1]))
 }
 
 func (t *tester) next() (string, bool) {
@@ -281,13 +364,22 @@ func (s *Shell) evalBinaryOp(lhs, op, rhs string) (bool, error) {
 		}
 		switch s.Dialect {
 		case DialectBash:
+			if s.Bash.atLeast(5, 3) {
+				return false, fmt.Errorf("%s: integer expected", bad)
+			}
 			return false, fmt.Errorf("%s: integer expression expected", bad)
 		case DialectDash:
 			return false, fmt.Errorf("Illegal number: %s", bad) //nolint:staticcheck // dash's wording
 		case DialectAsh:
+			if s.netbsd {
+				return false, fmt.Errorf("'%s': bad number", bad)
+			}
 			return false, fmt.Errorf("%s: bad number", bad)
+		case DialectBusyBox:
+			return false, fmt.Errorf("%s: bad number", bad)
+		case DialectKsh: // which takes the operands for expressions
 		default:
-			return false, errors.New("bad number")
+			return false, fmt.Errorf("%s: bad number", bad)
 		}
 	}
 	switch op {
@@ -327,7 +419,7 @@ func (s *Shell) evalFileBinary(lhs, op, rhs string) (bool, error) {
 			return false, nil
 		}
 		if !rOk {
-			return true, nil
+			return s.Dialect != DialectAsh, nil
 		}
 		return ln.MTime.After(rn.MTime), nil
 	case "-ot":

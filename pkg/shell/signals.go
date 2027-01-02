@@ -37,6 +37,13 @@ func (s *Shell) signalNames() []string {
 	names := []string{""}
 	mt := s.Bash.MachType
 	switch {
+	case s.uxLabels:
+		return append(names, "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "EMT", "FPE",
+			"KILL", "BUS", "SEGV", "SYS", "PIPE", "ALRM", "TERM", "USR1", "USR2", "CHLD",
+			"PWR", "WINCH", "URG", "POLL", "STOP", "TSTP", "CONT", "TTIN", "TTOU", "VTALRM",
+			"PROF", "XCPU", "XFSZ")
+	case s.bourne():
+		return append(names, bsdSignals...)
 	case strings.Contains(mt, "-linux"):
 		names = append(names, "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE",
 			"KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM", "STKFLT", "CHLD", "CONT",
@@ -67,6 +74,8 @@ func (s *Shell) signalList() string {
 	names := s.signalNames()
 	var b strings.Builder
 	switch {
+	case s.netbsd:
+		return s.netbsdSignals("")
 	case s.Dialect == DialectAsh:
 		// kill(1)'s printsignals: two lines, split at NSIG/2.
 		for n := 1; n < len(names); n++ {

@@ -81,7 +81,7 @@ func TestShellErrorWording(t *testing.T) {
 		},
 		{
 			func() (env.Persona, error) { return unixware.New(nil, unixware.Config{}) }, "cd /tmp; ./x",
-			"UX:sh: ERROR: ./x: Cannot execute\n",
+			"UX:sh (sh): ERROR: ./x: Cannot execute\n",
 		},
 	} {
 		p, err := tc.build()
@@ -102,7 +102,7 @@ func TestShellErrorWording(t *testing.T) {
 		}
 		initEnv := p.InitialEnv("root")
 		sh := shell.New(fsys, 100, "/tmp", initEnv)
-		setBash(p, sh, initEnv["SHELL"])
+		equip(p, sh, initEnv["SHELL"])
 		sh.Cmds = p.Commands()
 		var calls atomic.Int32
 		sh.Unknown = func(ctx context.Context, proc *shell.Proc) int {

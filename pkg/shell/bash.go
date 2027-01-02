@@ -83,7 +83,7 @@ func (s *Shell) SetBash(b BashInfo, bashPath string) {
 	s.Vars["MACHTYPE"] = b.MachType
 	s.Vars["HOSTTYPE"] = cpu
 	s.Vars["OSTYPE"] = ostype
-	s.Arrays["BASH_VERSINFO"] = append(strings.SplitN(b.Version, ".", 3), b.build(), "release", b.MachType)
+	s.arrays["BASH_VERSINFO"] = newArray(false, append(strings.SplitN(b.Version, ".", 3), b.build(), "release", b.MachType)...)
 	if s.posixMode() {
 		s.Vars["POSIXLY_CORRECT"] = "y"
 	}

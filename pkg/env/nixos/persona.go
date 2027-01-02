@@ -317,7 +317,7 @@ func (*Env) seedNixStoreAndBinaries(vh *vfsHelper) {
 		"pgrep", "pkill", "killall", "pidof", "w", "who", "last", "lastlog", "id", "whoami",
 		"logname", "groups", "getent", "df", "du", "mount", "umount", "findmnt", "stat",
 		"dd", "tar", "gzip", "gunzip", "grep", "egrep", "fgrep", "sed", "awk", "gawk",
-		"head", "tail", "wc", "sort", "uniq", "cut", "tr", "tee", "find", "xargs", "which",
+		"head", "tail", "wc", "sort", "uniq", "cut", "tr", "tty", "tee", "find", "xargs", "which",
 		"printenv", "date", "sleep", "readlink", "basename", "dirname", "seq", "file",
 		"strings", "true", "false", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum",
 		"nohup", "setsid", "nice", "ionice", "timeout", "test", "[", "stdbuf", "screen", "tmux", "unzip", "chattr",

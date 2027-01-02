@@ -139,6 +139,7 @@ func (e *Env) Info() env.Info {
 	return env.Info{
 		Base:            e.Base,
 		Name:            "haiku",
+		TTY:             sessionTTY,
 		OSDisplayName:   "Haiku R1/beta5 x86_64",
 		Hostname:        e.Config.Hostname,
 		IPv4:            e.Config.IPv4,

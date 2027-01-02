@@ -143,7 +143,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"find", "file", "strings", "dd", "tar", "gzip", "gunzip", "unzip",
 		"sha256sum", "sha512sum", "sha1sum", "md5sum", "base64", "openssl",
 		"head", "tail", "grep", "egrep", "fgrep", "wc", "sort", "uniq",
-		"cut", "tr", "sed", "awk", "date", "whoami", "logname", "groups",
+		"cut", "tr", "tty", "sed", "awk", "date", "whoami", "logname", "groups",
 		"man", "apropos", "whatis",
 		"uname", "sysinfo", "pkgman", "ps", "top", "vi", "vim", "view", "df", "mount", "mountvolume", "ifconfig", "route",
 		"netstat", "listdev", "listusb", "driveinfo", "listarea", "listsem", "listattr", "catattr",

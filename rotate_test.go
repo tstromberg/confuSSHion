@@ -420,11 +420,8 @@ func TestWorkstationStartupAliases(t *testing.T) {
 			if !isValidPersona(tc.name) || canonicalPersona(tc.alias) != tc.name {
 				t.Fatal("missing rotation registration")
 			}
-			p, err := loadSyntheticPersona(tc.alias, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if p == nil || p.Info().Name != tc.name || p.Info().SupportsTelnet() != tc.telnet {
+			p := loadTestPersona(t, tc.alias, nil)
+			if p.Info().Name != tc.name || p.Info().SupportsTelnet() != tc.telnet {
 				t.Fatalf("startup returned %#v", p)
 			}
 			legacy := personality.New(personality.NodeConfig{OS: tc.name})

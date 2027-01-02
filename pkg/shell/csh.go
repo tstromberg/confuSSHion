@@ -144,7 +144,7 @@ func (s *Shell) cshCommand(ctx context.Context, cmd string, f fds) bool {
 			return true
 		}
 	}
-	file, perr := parse(rewritten)
+	file, perr := s.parse(rewritten)
 	if perr != nil {
 		printf(f.err, "Invalid null command.\n")
 		s.Status = 1

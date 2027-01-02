@@ -157,7 +157,7 @@ func (h *Host) From(p *shell.Proc) string {
 // entry only when it allocates a pseudo-terminal, so a non-interactive exec
 // session is invisible to w(1) and who(1).
 func Users(p *shell.Proc) int {
-	if p.Sh.TTY == nil {
+	if !p.Sh.OnTerminal() {
 		return 0
 	}
 	return 1

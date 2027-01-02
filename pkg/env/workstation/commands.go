@@ -41,10 +41,16 @@ func (e *Env) Commands() map[string]shell.Command {
 			cmds["/bin/"+name] = fn
 		}
 	}
-	cmds["/bin/sh"] = shell.POSIXSh
-	if e.Profile.Name == "macos" {
+	switch e.Profile.Name {
+	case "macos":
 		// /bin/sh runs bash in POSIX mode unless sh has been pointed elsewhere.
 		cmds["/bin/sh"], cmds["/bin/bash"] = shell.Bash, shell.Bash
+	case "nextstep":
+		cmds["/bin/sh"], cmds["/bin/csh"] = shell.V7Sh, shell.CshSh
+	case "irix":
+		cmds["/bin/sh"], cmds["/bin/ksh"], cmds["/bin/csh"] = shell.Sh, shell.Sh, shell.CshSh
+	default: // Rhapsody
+		cmds["/bin/sh"] = shell.POSIXSh
 	}
 	for _, name := range []string{"uname", "hostname", "id", "file"} {
 		if name == "uname" && e.Profile.Name == "nextstep" {

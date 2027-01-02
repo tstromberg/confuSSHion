@@ -347,6 +347,13 @@ func (a *App) Daemons() []webapp.Daemon {
 // Respond implements webapp.App.
 func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
 	a.keepEvidence(r, run)
+	if size := max(r.ContentLength, int64(len(body))); size > 1<<20 && !a.IIS { // nginx's own limit
+		const status = "413 Request Entity Too Large"
+		resp := a.reply(http.StatusRequestEntityTooLarge, "text/html", "<html>\r\n<head><title>"+status+"</title></head>\r\n<body>\r\n<center><h1>"+
+			status+"</h1></center>\r\n<hr><center>"+a.ServerHeader+"</center>\r\n</body>\r\n</html>\r\n", false)
+		resp.Header["Connection"] = []string{"close"}
+		return resp
+	}
 	if resp, ok := leftovers.Respond(r, body, a.User, run); ok {
 		return resp
 	}

@@ -2,6 +2,7 @@ package posixcmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/md5"  //nolint:gosec // simulated md5(1) tool
 	"crypto/sha1" //nolint:gosec // simulated sha1(1) tool
@@ -517,9 +518,9 @@ func cmdTTY(_ context.Context, p *shell.Proc) int {
 			silent = true
 		}
 	}
-	if p.Terminal() {
+	if p.StdinIsTerminal() {
 		if !silent {
-			p.Printf("/dev/pts/0\n")
+			p.Printf("/dev/%s\n", cmp.Or(p.Sh.Line, "pts/0"))
 		}
 		return 0
 	}

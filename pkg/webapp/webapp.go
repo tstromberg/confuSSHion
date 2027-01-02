@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -21,6 +22,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -417,6 +419,35 @@ func SiteAt(host Host, port int) (Site, bool) {
 	return Site{}, false
 }
 
+// requestedRange returns the part of resp that r asks for with one byte range
+// and its Content-Range, if the server advertises ranges. A server may send
+// the whole instead, which is the answer to any other range.
+func requestedRange(r *http.Request, status int, resp Response) (part []byte, contentRange string) {
+	spec, ok := strings.CutPrefix(r.Header.Get("Range"), "bytes=")
+	first, last, dash := strings.Cut(strings.TrimSpace(spec), "-")
+	if !ok || !dash || status != http.StatusOK || r.Method != http.MethodGet && r.Method != http.MethodHead ||
+		r.Header.Get("If-Range") != "" || resp.Header.Get("Accept-Ranges") != "bytes" {
+		return nil, ""
+	}
+	size := len(resp.Body)
+	from, err := strconv.ParseUint(first, 10, 31)
+	to, toErr := strconv.ParseUint(last, 10, 31)
+	start, end := int(from), min(int(to), size-1)
+	switch {
+	case first == "" && toErr == nil: // the last bytes
+		start, end = max(size-int(to), 0), size-1
+	case err != nil || last != "" && toErr != nil:
+		return nil, ""
+	case last == "":
+		end = size - 1
+	default:
+	}
+	if start > end {
+		return nil, ""
+	}
+	return resp.Body[start : end+1], fmt.Sprintf("bytes %d-%d/%d", start, end, size)
+}
+
 // Loopback reports whether addr is a loopback address.
 func Loopback(addr string) bool {
 	ip := net.ParseIP(addr)
@@ -551,6 +582,11 @@ func Write(w http.ResponseWriter, r *http.Request, resp Response) int64 {
 	status := resp.Status
 	if status == 0 {
 		status = http.StatusOK
+	}
+	if part, contentRange := requestedRange(r, status, resp); contentRange != "" {
+		status, resp.Body = http.StatusPartialContent, part
+		h["Content-Range"] = []string{contentRange}
+		h["Content-Length"] = []string{strconv.Itoa(len(part))}
 	}
 	w.WriteHeader(status)
 	if r.Method == http.MethodHead {

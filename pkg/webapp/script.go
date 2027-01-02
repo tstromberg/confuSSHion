@@ -23,6 +23,8 @@ const (
 
 	// MaxScriptBytes bounds any decompressed or decoded script artifact.
 	MaxScriptBytes = 1 << 20
+	// maxBlobBytes bounds the base64 text of a binary.
+	maxBlobBytes = 8 << 20
 
 	// maxSubArtifacts bounds nested sub-scripts extracted from a single body.
 	maxSubArtifacts = 8
@@ -143,7 +145,7 @@ func ExtractEmbeddedScripts(parentName string, data []byte) []Artifact {
 // merely embed a base64 literal return ok=false so the script itself is
 // uploaded intact.
 func DecodeBase64Blob(name string, data []byte) (Artifact, bool) {
-	if len(data) < 44 || len(data) > MaxScriptBytes || LooksLikeScript(data) || !isPureBase64(data) {
+	if len(data) < 44 || len(data) > maxBlobBytes || LooksLikeScript(data) || !isPureBase64(data) {
 		return Artifact{}, false
 	}
 	compact := strings.Join(strings.Fields(string(data)), "")
@@ -158,11 +160,11 @@ func DecodeBase64Blob(name string, data []byte) (Artifact, bool) {
 			break
 		}
 	}
-	if err != nil || len(decoded) < MinScriptBytes || len(decoded) > MaxScriptBytes {
+	if err != nil || len(decoded) < MinScriptBytes {
 		return Artifact{}, false
 	}
 	stem := artifactStem(name)
-	if isPrintableUTF8(decoded) {
+	if len(decoded) <= MaxScriptBytes && isPrintableUTF8(decoded) {
 		return Artifact{Name: stem + SniffScriptExt(decoded, ".txt"), Data: decoded}, true
 	}
 	if art, ok := DecompressScript(name, decoded); ok {

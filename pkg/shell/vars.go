@@ -1,10 +1,11 @@
 package shell
 
 import (
+	"fmt"
 	"io"
-	"maps"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // assignReadonly reports an attempt by cmd (empty for a plain assignment)
@@ -30,8 +31,16 @@ func (s *Shell) assignReadonly(w io.Writer, cmd, name string, prefixOnly bool) i
 		}
 		return 1
 	}
+	if s.Dialect == DialectKsh {
+		if prefixOnly {
+			return 0 // and says nothing
+		}
+		printf(w, "%s%s: is read only\n", s.prefix(builtin), name)
+		s.abandon(1)
+		return 1
+	}
 	printf(w, "%s%s%s: is read only\n", s.prefix(builtin), cmd, name)
-	if !s.interactive {
+	if !s.interactive && (!prefixOnly || s.Dialect != DialectAsh) {
 		s.Exited = true
 	}
 	return 2
@@ -55,33 +64,28 @@ func (s *Shell) localOutsideFunction(w io.Writer) int {
 		printf(w, "%slocal: Not in a function\n", s.prefix(true))
 	default:
 		printf(w, "%slocal: not in a function\n", s.prefix(true))
+		if s.Dialect == DialectDash {
+			s.abandon(2)
+		}
 	}
 	return 2
 }
 
 // printVars lists the exported (kind "export") or readonly variables as
 // export -p and readonly -p do, in a form the shell could read back.
-func (s *Shell) printVars(w io.Writer, kind string) {
-	set := s.Export
-	if kind == "readonly" {
-		set = s.readonly
-	}
-	for _, k := range slices.Sorted(maps.Keys(set)) {
+func (s *Shell) printVars(w io.Writer, kind string, names []string) {
+	for _, k := range names {
 		val, hasVal := s.Vars[k]
 		switch {
 		case s.Dialect == DialectBash && !s.posixMode():
-			flags := ""
-			if s.readonly[k] {
-				flags += "r"
-			}
-			if s.Export[k] {
-				flags += "x"
-			}
-			printf(w, "declare -%s %s", flags, k)
-			if hasVal {
-				printf(w, "=%s", bashQuote(val))
-			}
+			text, _ := s.declared(k)
+			printf(w, "%s", text)
+		case s.Dialect == DialectBash && s.arrays[k] != nil:
+			printf(w, "%s -a %s=%s", kind, k, s.arrayValue(s.arrays[k], bashQuote))
 		case s.Dialect == DialectBash:
+			if !hasVal {
+				val, hasVal = s.dynamic(k)
+			}
 			printf(w, "%s %s", kind, k)
 			if hasVal {
 				printf(w, "=%s", bashQuote(val))
@@ -89,7 +93,7 @@ func (s *Shell) printVars(w io.Writer, kind string) {
 		case s.Dialect == DialectAsh:
 			printf(w, "%s %s", kind, k)
 			if hasVal {
-				printf(w, "=%s", ashQuote(val))
+				printf(w, "=%s", s.ashQuote(val))
 			}
 		case s.Dialect == DialectDash || s.Dialect == DialectBusyBox:
 			printf(w, "%s %s", kind, k)
@@ -106,8 +110,52 @@ func (s *Shell) printVars(w io.Writer, kind string) {
 	}
 }
 
+// readonlyWords is what the shell says of a variable it cannot assign.
+func (s *Shell) readonlyWords() string {
+	if s.Dialect == DialectBash {
+		return "readonly variable"
+	}
+	return "is read only"
+}
+
+// assignmentQuote quotes v as set lists it.
+func (s *Shell) assignmentQuote(v string) string {
+	switch {
+	case s.Dialect == DialectBash && v == "":
+		return ""
+	case s.Dialect == DialectBash && strings.ContainsFunc(v, unicode.IsControl):
+		return ansiQuote(v)
+	case s.Dialect == DialectBash && !strings.ContainsAny(v, " \t\n'\"\\|&;()<>!{}*[]?^$`~#="):
+		return v
+	case s.Dialect == DialectBash:
+		return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
+	default:
+		return shellQuote(v)
+	}
+}
+
+// ansiQuote quotes v, which holds control characters, as $'...'.
+func ansiQuote(v string) string {
+	var b strings.Builder
+	b.WriteString("$'")
+	for i := range len(v) {
+		c := v[i]
+		if j := strings.IndexByte("\a\b\x1b\f\n\r\t\v'\\", c); j >= 0 {
+			b.WriteString(`\` + `abEfnrtv'\`[j:j+1])
+		} else if c < ' ' || c == 0x7f {
+			fmt.Fprintf(&b, `\%03o`, c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String() + "'"
+}
+
 // bashQuote double-quotes v as bash's declare -p does.
 func bashQuote(v string) string {
+	if strings.ContainsFunc(v, unicode.IsControl) {
+		return ansiQuote(v)
+	}
 	var b strings.Builder
 	b.WriteByte('"')
 	for _, r := range v {
@@ -123,8 +171,10 @@ func bashQuote(v string) string {
 // ashQuote quotes v as the FreeBSD shell's export -p does: bare when no
 // character is special, in $'...' when it holds a single quote, otherwise
 // in single quotes.
-func ashQuote(v string) string {
+func (s *Shell) ashQuote(v string) string {
 	switch {
+	case s.netbsd:
+		return netbsdQuote(v)
 	case v == "":
 		return "''"
 	case !strings.ContainsAny(v, "|&;<>()$`\\\"' \t\n*?[~#=%"):
@@ -247,6 +297,8 @@ var (
 		{"s", "stdin"},
 		{"x", "xtrace"},
 		{"v", "verbose"},
+		{"V", "vi"},
+		{"E", "emacs"},
 		{"C", "noclobber"},
 		{"a", "allexport"},
 		{"b", "notify"},
@@ -278,12 +330,45 @@ func (s *Shell) flags() string {
 			}
 		}
 	default:
+		if !s.ksh93 {
+			break
+		}
+		var set strings.Builder
+		set.WriteByte('B')
+		for _, f := range almquistFlags {
+			if s.option(f.name, false) && f.letter != "V" && f.letter != "E" {
+				set.WriteString(f.letter)
+			}
+		}
+		switch {
+		case s.interactive:
+			set.WriteString("imsE")
+		case s.cmdString:
+			set.WriteString("chs")
+		case s.script:
+			set.WriteString("h")
+		default:
+			set.WriteString("hs")
+		}
+		all := strings.Split(set.String(), "")
+		slices.SortFunc(all, func(a, b string) int {
+			lower := func(c string) int { return int(c[0] & 0x20) }
+			if d := lower(b) - lower(a); d != 0 {
+				return d
+			}
+			return strings.Compare(a, b)
+		})
+		return strings.Join(slices.Compact(all), "")
 	}
 	return letters.String()
 }
 
 // printOptions is set -o's output, or set +o's (as commands) if on is false.
 func (s *Shell) printOptions(w io.Writer, on bool) {
+	if s.netbsd {
+		printf(w, "%s", s.netbsdSettings(!on))
+		return
+	}
 	onOff := func(on bool) string {
 		if on {
 			return "on"
@@ -303,12 +388,41 @@ func (s *Shell) printOptions(w io.Writer, on bool) {
 		}
 		return
 	}
-	if !on {
+	if s.ksh93 {
+		s.ksh93Options(w, on)
 		return
 	}
 	names := dashOptions
 	if s.Dialect == DialectAsh {
 		names = ashOptions
+	}
+	if !on && s.Dialect == DialectAsh {
+		for i, name := range strings.Fields(names) {
+			switch {
+			case i == 0:
+				printf(w, "set")
+			case i%6 == 0:
+				printf(w, "\nset")
+			default:
+			}
+			sign := "+"
+			if s.option(name, false) {
+				sign = "-"
+			}
+			printf(w, " %so %s", sign, name)
+		}
+		printf(w, "\n")
+		return
+	}
+	if !on {
+		for name := range strings.FieldsSeq(names) {
+			sign := "+"
+			if s.option(name, false) {
+				sign = "-"
+			}
+			printf(w, "set %so %s\n", sign, name)
+		}
+		return
 	}
 	printf(w, "Current option settings\n")
 	for name := range strings.FieldsSeq(names) {

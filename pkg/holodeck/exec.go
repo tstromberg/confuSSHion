@@ -435,7 +435,7 @@ func (h *Holodeck) runCmd(
 		sh.Stdout = outBuf
 		sh.Stderr = errBuf
 		sh.Cmds = cmds
-		setBash(curEnv, sh, shellPath)
+		equip(curEnv, sh, shellPath)
 		if view != nil && view.BusyBox != "" {
 			sh.BusyBox = view.BusyBox
 		}
@@ -928,10 +928,11 @@ func (h *Holodeck) OverlayFS(ctx context.Context, remoteAddr, user string) *vfs.
 	return &vfs.FS{Base: curBase, Over: h.overlayForEnv(ctx, hostIP(remoteAddr), curEnv), User: user, Group: user}
 }
 
-// setBash gives sh the bash build or the BusyBox release curEnv ships, when
-// the persona names one. shellPath is the login shell, which bash reports as
-// $BASH.
-func setBash(curEnv env.Persona, sh *shell.Shell, shellPath string) {
+// equip gives sh the terminal's name and the bash build or BusyBox release of
+// curEnv, when the persona names them. shellPath is the login shell, which bash
+// reports as $BASH.
+func equip(curEnv env.Persona, sh *shell.Shell, shellPath string) {
+	sh.Line = curEnv.Info().TTY
 	if bp, ok := curEnv.(env.BashProvider); ok {
 		sh.SetBash(bp.Bash(), shellPath)
 	}

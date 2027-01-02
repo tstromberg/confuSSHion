@@ -96,6 +96,7 @@ func (e *Env) Info() env.Info {
 	return env.Info{
 		Base:          e.Base,
 		Name:          "ultrix",
+		TTY:           "ttyp0",
 		OSDisplayName: "DEC ULTRIX V4.5 RISC (DECstation 5000/240)",
 		Hostname:      e.Config.Hostname,
 		IPv4:          e.Config.IPv4,
@@ -337,8 +338,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"sh", "sh5", "csh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "ln",
 		"echo", "pwd", "hostname", "uname", "ps", "df", "dd", "date", "sleep", "kill", "tar",
 		"grep", "egrep", "fgrep", "sed", "awk", "head", "tail", "wc", "sort", "uniq",
-		"cut", "tr", "tee", "find", "xargs", "env", "printenv", "touch", "du", "nohup",
-		"true", "false", "passwd", "su", "who", "id",
+		"cut", "tr", "tty", "tee", "find", "xargs", "env", "printenv", "touch", "du", "nohup",
+		"true", "false", "test", "[", "expr", "passwd", "su", "who", "id",
 	} {
 		putExec("/bin/" + name)
 	}

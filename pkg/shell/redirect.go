@@ -145,19 +145,27 @@ func isSocket(r io.Reader) bool {
 	return ok
 }
 
+// A descriptor is an open file, for reading, writing or, as a socket, both.
+type descriptor struct {
+	in   io.Reader
+	out  io.Writer
+	sock *socket
+}
+
 // opened holds what one command's redirections opened.
 type opened struct {
-	fds   map[int]*socket // descriptors above 2, such as 5<>/dev/tcp/HOST/PORT
-	files []*fileWriter
-	socks []*socket
+	traced []string            // the redirections, as ksh traces them
+	fds    map[int]*descriptor // descriptors above 2, such as 5<>/dev/tcp/HOST/PORT; nil where closed
+	files  []*fileWriter
+	socks  []*socket
 }
 
 // closeSockets closes the sockets the command opened, except those kept,
 // which exec without a command keeps open for the rest of the shell.
-func (op *opened) closeSockets(kept map[int]*socket) {
+func (op *opened) closeSockets(kept map[int]*descriptor) {
 	keep := slices.Collect(maps.Values(kept))
 	for _, sk := range op.socks {
-		if !slices.Contains(keep, sk) {
+		if !slices.ContainsFunc(keep, func(d *descriptor) bool { return d != nil && d.sock == sk }) {
 			_ = sk.Close() //nolint:errcheck // nothing to report on a simulated socket
 		}
 	}
@@ -193,28 +201,54 @@ func (s *Shell) connect(ctx context.Context, op *opened, f fds, name, host, port
 	return sk, nil
 }
 
-// fdSocket returns the socket open on descriptor name, if any.
-func (s *Shell) fdSocket(op *opened, f fds, name string) *socket {
-	n, err := strconv.Atoi(name)
+// descriptor returns what is open as descriptor n, or nil.
+func (s *Shell) descriptor(op *opened, f fds, n int) *descriptor {
+	d := &descriptor{}
 	var v any
-	switch {
-	case err != nil:
-		return nil
-	case n == 0:
-		v = f.in
-	case n == 1:
-		v = f.out
-	case n == 2:
-		v = f.err
-	case op.fds[n] != nil:
-		return op.fds[n]
+	switch n {
+	case 0:
+		d.in, v = f.in, f.in
+	case 1:
+		d.out, v = f.out, f.out
+	case 2:
+		d.out, v = f.err, f.err
 	default:
-		return s.sockets[n]
+		if open, ok := op.fds[n]; ok {
+			return open
+		}
+		return s.descs[n]
 	}
 	if sk, ok := v.(*socket); ok {
-		return sk
+		d.in, d.out, d.sock = sk, sk, sk
 	}
-	return nil
+	return d
+}
+
+// bind opens d as descriptor fd, or closes that if d is nil. A socket reads
+// and writes, so 0 through 2 all hold it.
+func (op *opened) bind(f *fds, fd int, d *descriptor) {
+	switch fd {
+	case 0:
+		f.in = strings.NewReader("")
+		if d != nil && d.in != nil {
+			f.in = d.in
+		}
+	case 1, 2:
+		out := io.Discard
+		if d != nil && d.out != nil {
+			out = d.out
+		}
+		if fd == 1 {
+			f.out = out
+		} else {
+			f.err = out
+		}
+	default:
+		if op.fds == nil {
+			op.fds = make(map[int]*descriptor)
+		}
+		op.fds[fd] = d
+	}
 }
 
 // redirect applies redirs, in order, to f. What it opens is returned, to be
@@ -222,6 +256,9 @@ func (s *Shell) fdSocket(op *opened, f fds, name string) *socket {
 func (s *Shell) redirect(ctx context.Context, redirs []*syntax.Redirect, f fds) (fds, *opened, error) {
 	op := &opened{}
 	for _, redir := range redirs {
+		if s.ksh93 && s.option("xtrace", false) {
+			op.traced = append(op.traced, tracedRedirect(redir))
+		}
 		fd := -1 // the operator's default
 		if redir.N != nil {
 			if n, err := strconv.Atoi(redir.N.Value); err == nil {
@@ -231,27 +268,43 @@ func (s *Shell) redirect(ctx context.Context, redirs []*syntax.Redirect, f fds) 
 
 		switch redir.Op {
 		case syntax.Hdoc, syntax.DashHdoc:
+			if s.Dialect == DialectBash && !redir.ClosePos.IsValid() && !s.atPrompt && s.Bash.atLeast(4, 0) {
+				start := int(redir.Pos().Line())
+				end := start + 1
+				if redir.Hdoc != nil {
+					end = max(end, int(redir.Hdoc.End().Line()))
+				}
+				printf(f.err, "%s: line %d: warning: here-document at line %d delimited by end-of-file (wanted `%s')\n",
+					s.Params[0], s.lineBase+end, s.lineBase+start, unescape(strings.Trim(source(redir.Word), `'"`)))
+			}
 			body, err := s.heredoc(ctx, redir.Word, redir.Hdoc)
+			if s.Dialect == DialectBash && body != "" && !strings.HasSuffix(body, "\n") {
+				body += "\n" // as where the input ends in the middle of it
+			}
 			if err != nil {
 				return f, op, err
 			}
-			f.in = strings.NewReader(body)
+			op.bind(&f, max(fd, 0), &descriptor{in: strings.NewReader(body)})
 			continue
 		case syntax.WordHdoc:
 			body, err := s.literal(ctx, redir.Word)
 			if err != nil {
 				return f, op, err
 			}
-			f.in = strings.NewReader(body + "\n")
+			op.bind(&f, max(fd, 0), &descriptor{in: strings.NewReader(body + "\n")})
 			continue
 		case syntax.DplIn:
-			// Only a socket changes what duplicated input reads.
 			name, err := s.literal(ctx, redir.Word)
 			if err != nil {
 				return f, op, err
 			}
-			if sk := s.fdSocket(op, f, name); sk != nil && fd <= 0 {
-				f.in = sk
+			if s.bourne() && name != "-" {
+				if n, err := strconv.Atoi(name); err != nil || s.descriptor(op, f, n) == nil {
+					continue // a descriptor that is not open changes nothing
+				}
+			}
+			if err := s.duplicate(op, &f, max(fd, 0), name); err != nil {
+				return f, op, err
 			}
 			continue
 		case syntax.RdrIn, syntax.RdrInOut:
@@ -264,14 +317,17 @@ func (s *Shell) redirect(ctx context.Context, redirs []*syntax.Redirect, f fds) 
 				if err != nil {
 					return f, op, err
 				}
-				op.bindSocket(&f, fd, sk)
+				op.bind(&f, max(fd, 0), &descriptor{sk, sk, sk})
 				continue
 			}
 			data, err := s.FS.ReadFile(s.abs(name))
+			if errors.Is(err, vfs.ErrNotExist) && redir.Op == syntax.RdrInOut { // which creates it
+				err = s.FS.WriteFile(s.abs(name), nil, 0o644, true)
+			}
 			if err != nil {
 				return f, op, s.redirOpenError(name, err)
 			}
-			f.in = bytes.NewReader(data)
+			op.bind(&f, max(fd, 0), &descriptor{in: bytes.NewReader(data)})
 			continue
 		default: // output redirection handled below
 		}
@@ -284,22 +340,25 @@ func (s *Shell) redirect(ctx context.Context, redirs []*syntax.Redirect, f fds) 
 		if err != nil {
 			return f, op, err
 		}
+		if out == nil { // closed
+			op.bind(&f, max(fd, 1), nil)
+			continue
+		}
 
 		if both {
 			f.out = out
 			f.err = out
 			continue
 		}
-		if sk, ok := out.(*socket); ok && (fd == 0 || fd >= 3) {
-			op.bindSocket(&f, fd, sk) // such as 0>&1 once 1 is a socket
+		if fd < 0 {
+			fd = 1
+		}
+		if sk, ok := out.(*socket); ok {
+			op.bind(&f, fd, &descriptor{sk, sk, sk}) // such as 0>&1 once 1 is a socket
 			continue
 		}
-		switch fd {
-		case 2:
-			f.err = out
-		case -1, 1:
-			f.out = out
-		default: // programs here have no other descriptors
+		if fd > 0 {
+			op.bind(&f, fd, &descriptor{out: out})
 		}
 	}
 	return f, op, nil
@@ -313,25 +372,51 @@ func (s *Shell) output(ctx context.Context, op *opened, f fds, rop syntax.RedirO
 	switch rop {
 	case syntax.DplOut:
 		host, port, tcp := s.tcpTarget(name)
+		n, err := strconv.Atoi(name)
+		if s.bourne() && name != "-" {
+			if n, err = bourneNumber(name); err != nil {
+				return nil, false, err
+			}
+			if n >= 10 {
+				return nil, false, failure(name, "bad file number")
+			}
+			if d := s.descriptor(op, f, n); d == nil || d.out == nil {
+				out = f.out // a descriptor that is not open changes nothing
+				if fd == 2 {
+					out = f.err
+				}
+				return out, false, nil
+			}
+		}
 		switch {
-		case name == "1":
-			out = f.out
-		case name == "2":
-			out = f.err
 		case name == "-":
-			out = io.Discard
-		case s.fdSocket(op, f, name) != nil:
-			out = s.fdSocket(op, f, name)
+			return nil, false, nil
 		case tcp && fd == -1: // >& /dev/tcp/HOST/PORT: stdout and stderr
 			sk, err := s.connect(ctx, op, f, name, host, port)
 			if err != nil {
 				return nil, false, err
 			}
-			out, both = sk, true
-		case s.Dialect == DialectBash || s.Dialect == DialectDash || s.Dialect == DialectAsh:
-			return nil, false, fmt.Errorf("%s: Bad file descriptor", name)
+			return sk, true, nil
+		case err != nil && s.Dialect == DialectBash && (fd == -1 || fd == 1): // >& file
+			return s.output(ctx, op, f, syntax.RdrAll, fd, name)
+		case err != nil && s.Dialect == DialectBash:
+			return nil, false, fmt.Errorf("%s: ambiguous redirect", name)
+		case err != nil && s.plainAsh():
+			return nil, false, errors.New("Bad fd number") //nolint:staticcheck // as dash says it
 		default:
-			return nil, false, fmt.Errorf("%s: bad file unit number", name)
+		}
+		d := s.descriptor(op, f, n)
+		switch {
+		case err != nil || d == nil || n == 0 && d.sock == nil && s.TTY == nil:
+			return nil, false, s.badDescriptor(name)
+		case d.sock != nil:
+			out = d.sock
+		case d.out == nil && n == 0:
+			out = f.out // the terminal, which stdin is too
+		case d.out == nil:
+			out = io.Discard
+		default:
+			out = d.out
 		}
 	case syntax.RdrOut, syntax.RdrClob, syntax.AppOut, syntax.RdrAll, syntax.AppAll:
 		both = rop == syntax.RdrAll || rop == syntax.AppAll
@@ -363,33 +448,67 @@ func (s *Shell) output(ctx context.Context, op *opened, f fds, rop syntax.RedirO
 	return out, both, nil
 }
 
-// bindSocket opens sk on descriptor fd, where -1 is the operator's default
-// of stdin. A socket reads and writes, so 0 through 2 all hold it.
-func (op *opened) bindSocket(f *fds, fd int, sk *socket) {
-	switch fd {
-	case -1, 0:
-		f.in = sk
-	case 1:
-		f.out = sk
-	case 2:
-		f.err = sk
-	default:
-		if op.fds == nil {
-			op.fds = make(map[int]*socket)
+// duplicate makes descriptor fd another of the one name numbers, or closes it
+// if that is -.
+func (s *Shell) duplicate(op *opened, f *fds, fd int, name string) error {
+	if name == "-" {
+		op.bind(f, fd, nil)
+		return nil
+	}
+	n, err := strconv.Atoi(strings.TrimSuffix(name, "-"))
+	if err != nil {
+		switch s.Dialect {
+		case DialectBash:
+			return fmt.Errorf("%s: ambiguous redirect", name)
+		case DialectKsh:
+			return s.badDescriptor(name)
+		default:
+			return errors.New("Bad fd number") //nolint:staticcheck // as dash says it
 		}
-		op.fds[fd] = sk
+	}
+	d := s.descriptor(op, *f, n)
+	if d == nil {
+		return s.badDescriptor(name)
+	}
+	if d.in == nil && fd == 0 || d.out == nil && (fd == 1 || fd == 2) {
+		if d.in == nil {
+			return nil // a terminal, perhaps, which the one below reads
+		}
+		d = &descriptor{in: d.in, out: io.Discard}
+	}
+	op.bind(f, fd, d)
+	return nil
+}
+
+// badDescriptor reports a descriptor that is not open.
+func (s *Shell) badDescriptor(name string) error {
+	switch {
+	case s.Dialect == DialectBash || s.plainAsh():
+		return fmt.Errorf("%s: Bad file descriptor", name)
+	case s.Dialect == DialectBusyBox:
+		return fmt.Errorf("dup2(%s,1): Bad file descriptor", name)
+	case s.ksh93:
+		return fmt.Errorf("%s: cannot open [Bad file descriptor]", name)
+	default:
+		return fmt.Errorf("%s: bad file unit number", name)
 	}
 }
 
 func (s *Shell) redirOpenError(name string, err error) error {
 	switch {
+	case s.bourne():
+		return failure(name, "cannot open")
 	case s.zos:
 		return fmt.Errorf("%s: %s", name, zosErrText(err))
+	case s.ksh93:
+		return fmt.Errorf("%s: cannot open [%s]", name, Strerror(err))
 	case s.Dialect == DialectKsh:
 		return fmt.Errorf("%s: cannot open", name)
 	case s.Dialect == DialectDash && errors.Is(err, vfs.ErrNotExist):
 		return fmt.Errorf("cannot open %s: No such file", name)
-	case s.Dialect == DialectDash || s.Dialect == DialectAsh:
+	case s.netbsd:
+		return fmt.Errorf("cannot open %s: %s", name, netbsdErrmsg(err, "no such file"))
+	case s.plainAsh():
 		return fmt.Errorf("cannot open %s: %s", name, Strerror(err))
 	case s.Dialect == DialectBusyBox:
 		return fmt.Errorf("can't open %s: %s", name, ashErrmsg(err, "no such file"))
@@ -402,13 +521,19 @@ func (s *Shell) redirOpenError(name string, err error) error {
 
 func (s *Shell) redirCreateError(name string, err error) error {
 	switch {
+	case s.bourne():
+		return failure(name, "cannot create")
 	case s.zos:
 		return fmt.Errorf("%s: %s", name, zosErrText(err))
+	case s.ksh93:
+		return fmt.Errorf("%s: cannot create [%s]", name, Strerror(err))
 	case s.Dialect == DialectKsh:
 		return fmt.Errorf("%s: cannot create", name)
 	case s.Dialect == DialectDash && errors.Is(err, vfs.ErrNotExist):
 		return fmt.Errorf("cannot create %s: Directory nonexistent", name)
-	case s.Dialect == DialectDash || s.Dialect == DialectAsh:
+	case s.netbsd:
+		return fmt.Errorf("cannot create %s: %s", name, netbsdErrmsg(err, "directory nonexistent"))
+	case s.plainAsh():
 		return fmt.Errorf("cannot create %s: %s", name, Strerror(err))
 	case s.Dialect == DialectBusyBox:
 		return fmt.Errorf("can't create %s: %s", name, ashErrmsg(err, "nonexistent directory"))
@@ -467,4 +592,18 @@ func Strerror(err error) string {
 	default:
 		return err.Error()
 	}
+}
+
+// tracedRedirect returns redir as ksh93 traces it, its descriptor first.
+func tracedRedirect(redir *syntax.Redirect) string {
+	fd := "1"
+	switch redir.Op {
+	case syntax.RdrIn, syntax.DplIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+		fd = "0"
+	default:
+	}
+	if redir.N != nil {
+		fd = redir.N.Value
+	}
+	return fd + redir.Op.String() + " " + source(redir.Word)
 }

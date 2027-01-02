@@ -135,6 +135,7 @@ func (e *Env) Info() env.Info {
 	return env.Info{
 		Base:          e.Base,
 		Name:          "hurd",
+		TTY:           "ttyp0",
 		OSDisplayName: "Debian GNU/Hurd 0.9 (GNU Mach 1.8 i686-AT386)",
 		Hostname:      e.Config.Hostname,
 		IPv4:          e.Config.IPv4,
@@ -457,7 +458,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"w", "who", "last", "lastlog", "id", "whoami", "logname", "groups", "getent",
 		"df", "du", "mount", "stat", "dd", "tar", "gzip", "gunzip",
 		"grep", "egrep", "fgrep", "sed", "awk", "gawk", "head", "tail", "wc", "sort", "uniq",
-		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
+		"cut", "tr", "tty", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
 		"true", "false", "base64", "md5sum", "sha256sum", "crontab", "nohup",
 		"showtrans", "settrans", "fsysopts", "portinfo", "vminfo", "storeinfo", "rpctrace",
 		"apt", "apt-get", "apt-cache", "dpkg", "dpkg-query", "python3", "python3.12", "git", "make", "gcc", "mig", "vi", "less",

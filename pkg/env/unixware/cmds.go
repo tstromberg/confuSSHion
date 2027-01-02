@@ -37,7 +37,9 @@ func (e *Env) Commands() map[string]shell.Command {
 		reg(fn, "/usr/ucb/whoami")
 	}
 
-	reg(shell.POSIXSh, "/sbin/sh", "/usr/bin/sh", "/bin/sh", "/usr/bin/ksh", "/bin/ksh", "/usr/bin/csh", "/bin/csh")
+	reg(shell.SVR4Sh, "/sbin/sh", "/usr/bin/sh", "/bin/sh")
+	reg(shell.Sh, "/usr/bin/ksh", "/bin/ksh")
+	reg(shell.CshSh, "/usr/bin/csh", "/bin/csh")
 	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(posixcmd.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/usr/local/sbin/sshd")

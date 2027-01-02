@@ -10,19 +10,37 @@ import (
 	"mime/multipart"
 	"net/http"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
-// Uploads have a separate evidence budget. Ordinary application requests
-// continue to use the smaller parser budget.
 const (
-	maxUploadBody  = 1 << 20
+	// maxBody is the most of a request that is read. The servers simulated take
+	// more, so a longer body is answered as well, unseen.
+	maxBody        = 8 << 20
 	maxUploadParts = 16
 	maxNativeBody  = 3 << 20 // the Kubernetes API server's limit
+	// maxRecordedBody is the most of a body a request record keeps: the master
+	// takes no record larger than ingest.MaxPayloadBytes once encoded.
+	maxRecordedBody = 1 << 20
+	// maxScannedBody is how much of a body is searched for injections.
+	maxScannedBody = 1 << 20
 )
+
+// largeBodies holds a token for each request whose body may go over smallBody,
+// which bounds the memory they take together.
+var largeBodies = make(chan struct{}, 16)
+
+const smallBody = 1 << 20
+
+// base64Run matches base64 long enough to be a file, in a form, where some of
+// it may be percent-encoded, or in JSON, which may escape slashes.
+var base64Run = regexp.MustCompile(`(?:[A-Za-z0-9+/_-]|%2[BbFf]|\\/){256,}(?:=|%3[Dd]){0,2}`)
+
+var base64Unescape = strings.NewReplacer("%2B", "+", "%2b", "+", "%2F", "/", "%2f", "/", "%3D", "=", "%3d", "=", `\/`, "/")
 
 func uploadFormat(r *http.Request) (kind, boundary string) {
 	switch r.Method {
@@ -49,16 +67,24 @@ func uploadFormat(r *http.Request) (kind, boundary string) {
 	return "", ""
 }
 
-// readRequest reads r's body, up to the limit its content type allows, or
-// that of a webapp.TLSServer.
-func readRequest(w http.ResponseWriter, r *http.Request, native bool) ([]byte, error) {
-	limit := int64(webapp.MaxBody)
+// readRequest reads r's body, up to maxBody or what a webapp.TLSServer takes,
+// and less while many others are large. The caller calls done when through with
+// the body.
+func readRequest(w http.ResponseWriter, r *http.Request, native bool) (body []byte, done func(), err error) {
+	limit, done := int64(maxBody), func() {}
 	if native {
 		limit = maxNativeBody
-	} else if kind, _ := uploadFormat(r); kind != "" {
-		limit = maxUploadBody
 	}
-	return io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if r.ContentLength < 0 || r.ContentLength > smallBody {
+		select {
+		case largeBodies <- struct{}{}:
+			done = func() { <-largeBodies }
+		default:
+			limit = smallBody
+		}
+	}
+	body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	return body, done, err
 }
 
 // uploadArtifacts returns the files carried by r's body, which is partial if
@@ -99,7 +125,13 @@ func uploadArtifacts(r *http.Request, body []byte, partial bool) (files []holode
 			}
 		}
 	default:
-		return nil, ""
+		for _, run := range base64Run.FindAll(body, maxUploadParts) {
+			blob, ok := webapp.DecodeBase64Blob("upload", []byte(base64Unescape.Replace(string(run))))
+			if ok && (webapp.LooksLikeScript(blob.Data) || path.Ext(blob.Name) != ".txt") {
+				files = append(files, holodeck.HTTPArtifact{Name: blob.Name, Data: blob.Data, Partial: partial})
+			}
+		}
+		return expandUploadArtifacts(files), ""
 	}
 }
 

@@ -1084,7 +1084,7 @@ func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
 		},
 		{
 			name: "plan9", persona: p9Env, user: "glenda",
-			check: sshExecCheck{cmd: cmd, wantErr: "rc: df: 'df' does not exist", wantRC: 0},
+			check: sshExecCheck{cmd: cmd, wantErr: "rc: df: 'df' does not exist", wantRC: 1}, /* any failure in a pipeline fails it */
 		},
 		{
 			name: "inferno", persona: infEnv, user: "inferno",
@@ -1178,7 +1178,6 @@ func TestSSHExecAntiHoneypotProbeAllPOSIXPersonas(t *testing.T) {
 		{name: "netbsd-vax", user: "root", persona: mustPersona(netbsdvax.New(nil, netbsdvax.Config{}))},
 		{name: "haiku", user: "user", persona: mustPersona(haiku.New(nil, haiku.Config{}))},
 		{name: "aix", user: "root", persona: mustPersona(aix73.New(nil, aix73.Config{}))},
-		{name: "ultrix", user: "root", persona: mustPersona(ultrix.New(nil, ultrix.Config{}))},
 		{name: "unicos", user: "dkowalsk", persona: mustPersona(unicos.New(nil, unicos.Config{}))},
 		{name: "zos", user: "kmorgan", persona: mustPersona(zos.New(nil, zos.Config{}))},
 		{name: "os400", user: "dmueller", persona: mustPersona(os400.New(nil, os400.Config{}))},
@@ -1195,6 +1194,19 @@ func TestSSHExecAntiHoneypotProbeAllPOSIXPersonas(t *testing.T) {
 			verifySSHExecPersona(t, tc.name, tc.persona, tc.user, tc.persona.Info().SSHBanner, checks)
 		})
 	}
+}
+
+// TestSSHExecAntiHoneypotProbeUltrix sends the same probe to ULTRIX, whose
+// Bourne shell knows neither functions nor $(( )), and which has no printf.
+func TestSSHExecAntiHoneypotProbeUltrix(t *testing.T) {
+	p, err := ultrix.New(nil, ultrix.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifySSHExecPersona(t, "ultrix", p, "root", p.Info().SSHBanner, []sshExecCheck{
+		{cmd: `sh -c 'printf '\''\n%s|%s\n'\'' '\''probe_math'\'' "$((295*949+64))"'`, wantErr: "printf: not found", wantRC: 1},
+		{cmd: `sh -c 'f_chk() { echo "$1|$#"; }; f_chk val1'`, wantErr: "syntax error", wantRC: 2},
+	})
 }
 
 func TestSSHExecChronologicalStdStreams(t *testing.T) {

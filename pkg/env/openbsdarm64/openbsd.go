@@ -128,6 +128,7 @@ func (e *Env) Info() env.Info {
 	return env.Info{
 		Base:            e.Base,
 		Name:            "openbsd-arm64",
+		TTY:             "ttyp0",
 		OSDisplayName:   "OpenBSD 8.0 arm64",
 		Hostname:        e.Config.Hostname,
 		IPv4:            e.Config.IPv4,

@@ -46,14 +46,14 @@ func newProbeShell(t *testing.T, dist string) (*shell.Shell, *bytes.Buffer) {
 
 // TestBotTopProbe checks the probe passes where the release ships a top
 // that takes -b and fails elsewhere: macOS and Haiku top reject -b,
-// DragonFly's root csh sends "2>&1" output to a file named 1, and the
-// others ship no top.
+// DragonFly's root csh sends "2>&1" output to a file named 1, UnixWare's
+// Bourne shell has no $( ), and the others ship no top.
 func TestBotTopProbe(t *testing.T) {
 	want := map[string]bool{
 		"irix": true, "debian-amd64": true, "debian-riscv": true, "ubuntu-amd64": true, "endeavouros": true,
 		"nixos": true, "fedora": true, "openeuler-loongarch": true, "opensuse-leap": true, "almalinux-ua": true,
 		"astra-linux": true, "redstar": true, "openwrt": true, "freebsd-amd64": true, "freebsd-arm64": true,
-		"openbsd-arm64": true, "netbsd-vax": true, "haiku": false, "unixware": true, "raspios": true, "hurd": true,
+		"openbsd-arm64": true, "netbsd-vax": true, "haiku": false, "unixware": false, "raspios": true, "hurd": true,
 		"netlink-gpon": true, "hisilicon-dvr": true, "wolfi": true,
 		"macos": false, "rhapsody": false, "nextstep": false, "aix": false, "ultrix": false, "dragonflybsd": false,
 	}

@@ -1000,7 +1000,12 @@ func assertPlatformProcAndFiles(t *testing.T, ts testShell, name string, exp *pl
 
 func assertPlatformCredAndPersistCmds(t *testing.T, ts testShell, name string, exp *platformExpect, chpasswdHeredoc, combinedSSHDrop string) {
 	t.Helper()
-	assertCmd(t, ts, name, chpasswdHeredoc, 0, "__RP_A__\n", "")
+	if name == "freebsd-amd64" { // whose sh has no history option, and ends over it
+		assertCmd(t, ts, name, chpasswdHeredoc, 2, "", "")
+		ts.sh.Exited = false // as in the next session
+	} else {
+		assertCmd(t, ts, name, chpasswdHeredoc, 0, "__RP_A__\n", "")
+	}
 	assertCmd(t, ts, name, `echo "root:3cj7XJuuYWsQ"|chpasswd|bash`, 0, "", "")
 	if exp.hasChpasswd && ts.stderr.String() != "" {
 		t.Errorf("%s: chpasswd unexpected stderr=%q", name, ts.stderr.String())

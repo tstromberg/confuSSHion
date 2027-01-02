@@ -437,6 +437,8 @@ type FS struct {
 	// Interrupted is set once the connection carrying this view's transfers
 	// has failed, so the files it then saves hold only what had arrived.
 	Interrupted bool
+
+	pipes map[string]*Node // by name, the pipes of process substitutions
 }
 
 // readOnly reports whether the resolved path rp is on a read-only
@@ -792,6 +794,13 @@ func (f *FS) write(p string, data []byte, mode fs.FileMode, app bool) (changeEve
 		return changeEvent{}, ErrPerm
 	case rp == fullDevice && len(data) > 0:
 		return changeEvent{}, ErrNoSpace
+	case f.pipes[rp] == n:
+		if len(data) > MaxBytes-len(n.Data) {
+			return changeEvent{}, ErrNoSpace
+		}
+		n.Data = slices.Concat(n.Data, data)
+		n.Size = int64(len(n.Data))
+		return changeEvent{}, nil
 	case !n.Mode.IsRegular():
 		return changeEvent{}, nil
 	default:
@@ -1072,6 +1081,9 @@ func (f *FS) walk(p string, follow bool) (resolved string, node *Node, err error
 		if rest, ok := strings.CutPrefix(p, from); ok && (rest == "" || rest[0] == '/') {
 			p = path.Join(to, rest)
 		}
+	}
+	if n := f.pipes[p]; n != nil {
+		return p, n, nil
 	}
 restart:
 	for range maxLinks {

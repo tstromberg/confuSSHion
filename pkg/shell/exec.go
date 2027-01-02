@@ -4,98 +4,215 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"io/fs"
 	"maps"
-	"mvdan.cc/sh/v3/syntax"
 	"path"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 func (s *Shell) call(ctx context.Context, c *syntax.CallExpr, f fds) int {
 	s.steps++
+	if s.bourne() {
+		return s.bourneCall(ctx, c, f)
+	}
 	if s.aliasCall(ctx, c, f) {
 		return s.Status
 	}
 	args, err := s.fields(ctx, c.Args)
 	if err != nil {
-		s.errorf(f.err, "%v", err)
-		return 1
+		return s.failed(f.err, err)
 	}
 	vars := make(map[string]string, len(c.Assigns))
+	before := make(map[string]savedVar, len(c.Assigns))
+	var order []tracedAssign // as written
+	if s.Dialect == DialectAsh && len(c.Assigns) > 1 {
+		// Here one does not see what those before it assign.
+		c = &syntax.CallExpr{Assigns: slices.Clone(c.Assigns), Args: c.Args}
+		for i, assign := range c.Assigns {
+			v, err := s.assigned(ctx, assign.Value)
+			if err != nil {
+				return s.failed(f.err, err)
+			}
+			settled := *assign
+			settled.Value = &syntax.Word{Parts: []syntax.WordPart{&syntax.SglQuoted{Value: v}}}
+			c.Assigns[i] = &settled
+		}
+	}
 	for _, assign := range c.Assigns {
 		if assign.Name == nil {
 			s.unsupported("array_assign", source(assign))
 			continue
 		}
-		if assign.Array != nil {
-			if err := s.assignArray(ctx, assign.Name.Value, assign.Array, assign.Append); err != nil {
-				s.errorf(f.err, "%v", err)
-				return 1
+		name := assign.Name.Value
+		var v string
+		if assign.Array == nil {
+			if v, err = s.assigned(ctx, assign.Value); err != nil {
+				return s.failed(f.err, err)
+			}
+		}
+		if s.readonly[name] {
+			status := s.assignReadonly(f.err, "", name, len(args) > 0)
+			if s.Dialect == DialectBash && len(args) > 0 && !s.posixMode() {
+				continue // as it runs the command all the same
+			}
+			return status
+		}
+		traced := tracedAssign{name: name, val: v, op: "="}
+		if assign.Append {
+			traced.op = "+="
+		}
+		switch {
+		case assign.Array != nil:
+			traced.val, traced.verbatim = s.elements(assign.Array), true
+		case assign.Index != nil:
+			traced.name += "[" + arithText(assign.Index) + "]"
+		default:
+		}
+		order = append(order, traced)
+		if assign.Array != nil || assign.Index != nil {
+			arg := declArg{name: name, val: v, index: assign.Index, arr: assign.Array, assigns: true, appended: assign.Append}
+			if err := s.assign(ctx, name, arg); err != nil {
+				s.traceCall(order[:len(order)-1], nil)
+				return s.failed(f.err, &fatalError{err, false})
 			}
 			continue
 		}
-		v, err := s.literal(ctx, assign.Value)
-		if err != nil {
-			s.errorf(f.err, "%v", err)
-			return 1
+		if v, err = s.attributed(ctx, name, s.Vars[name], v, assign.Append); err != nil {
+			return s.failed(f.err, err)
 		}
-		if s.readonly[assign.Name.Value] {
-			return s.assignReadonly(f.err, "", assign.Name.Value, len(args) > 0)
+		if _, again := vars[name]; !again {
+			old, existed := s.Vars[name]
+			before[name] = savedVar{val: old, existed: existed, exported: s.Export[name], arr: s.arrays[name], attrs: s.attrs[name]}
 		}
-		if assign.Append {
-			vars[assign.Name.Value] = s.Vars[assign.Name.Value] + v
-		} else {
-			vars[assign.Name.Value] = v
-		}
+		vars[name] = v
+		s.setVar(name, v) // at once, as the next may refer to it
 	}
+	s.traceCall(order, args)
 	if len(args) == 0 {
-		for k, v := range vars {
-			s.setVar(k, v)
+		if s.option("allexport", false) {
+			for name := range vars {
+				s.Export[name] = true
+			}
 		}
 		return s.substStatus
 	}
 
-	if body := s.funcs[args[0]]; body != nil {
-		if s.depth >= maxDepth {
-			s.errorf(f.err, "%s: maximum function nesting level exceeded", args[0])
-			return 1
+	// Otherwise the assignments are for the command alone, unless it is a
+	// special builtin.
+	if s.Dialect == DialectBash && strings.HasPrefix(args[0], "%") {
+		args = append([]string{"fg"}, args...)
+	}
+	body := s.funcs[args[0]]
+	b := s.builtin(args[0])
+	if body == nil && b == nil {
+		s.restore(before)
+		env := s.env()
+		maps.Copy(env, vars)
+		return s.exec(ctx, args, env, f)
+	}
+	special := specialBuiltins[args[0]]
+	outlast := special && s.strict()
+	if body != nil {
+		outlast = s.Dialect == DialectKsh && !s.scoped[args[0]]
+	}
+	if !outlast {
+		for name := range vars {
+			s.Export[name] = true
 		}
-		savedParams := s.Params
-		s.Params = append([]string{s.Params[0]}, args[1:]...)
+		defer s.restore(before)
+	}
+	if body != nil {
+		return s.callFunc(ctx, body, args, f)
+	}
+	status := b(ctx, &Proc{Sh: s, Args: args, Env: s.env(), Stdin: f.in, Stdout: f.out, Stderr: f.err, PID: s.PID})
+	if special && s.strict() && s.endsShell(args[0], status) {
+		s.abandon(status)
+	}
+	return s.wrote(f, args[0], true, status)
+}
+
+// elements returns the source of an array, as a trace has it.
+func (s *Shell) elements(arr *syntax.ArrayExpr) string {
+	words := make([]string, len(arr.Elems))
+	for i, elem := range arr.Elems {
+		if elem.Index != nil {
+			words[i] = "[" + arithText(elem.Index) + "]="
+		}
+		if elem.Value != nil {
+			word := source(elem.Value)
+			if s.Dialect == DialectKsh && !strings.ContainsAny(word, "$`") {
+				word = s.traceWord(strings.Trim(word, `"'`))
+			}
+			words[i] += word
+		}
+	}
+	return "(" + strings.Join(words, " ") + ")"
+}
+
+// callFunc runs body, the function args[0], with the other args.
+func (s *Shell) callFunc(ctx context.Context, body *syntax.Stmt, args []string, f fds) int {
+	if s.depth >= maxDepth {
+		s.errorf(f.err, "%s: maximum function nesting level exceeded", args[0])
+		return 1
+	}
+	savedParams, loops := s.Params, s.loops
+	frames, shellName := s.frames, s.shellName
+	if !s.bourne() && s.Dialect != DialectAsh {
+		s.loops = 0 // as break does not reach out of a function
+	}
+	s.Params = append([]string{s.Params[0]}, args[1:]...)
+	if s.scoped[args[0]] {
+		s.shellName = s.arg0()
+		s.Params[0] = args[0]
+		s.frames = append(slices.Clone(s.frames), frame{args[0], s.lineno})
+	}
+	scopes := s.localScopes
+	if !s.ksh93 || s.scoped[args[0]] {
 		s.localScopes = append(s.localScopes, make(map[string]savedVar))
-		s.depth++
-		s.stmt(ctx, body, f)
-		s.depth--
-		scope := s.localScopes[len(s.localScopes)-1]
-		s.localScopes = s.localScopes[:len(s.localScopes)-1]
-		for k, old := range scope {
-			if old.existed {
-				s.Vars[k] = old.val
-			} else {
-				delete(s.Vars, k)
-			}
-			if old.exported {
-				s.Export[k] = true
-			} else {
-				delete(s.Export, k)
-			}
-		}
-		s.Params, s.ret = savedParams, false
-		return s.Status
 	}
-	if b := s.builtin(args[0]); b != nil {
-		for k, v := range vars {
-			s.setVar(k, v)
-		}
-		status := b(ctx, &Proc{Sh: s, Args: args, Env: s.env(), Stdin: f.in, Stdout: f.out, Stderr: f.err, PID: s.PID})
-		return s.wrote(f, args[0], true, status)
+	funcLine := s.funcLine
+	s.funcLine = s.lineBase + int(body.Pos().Line())
+	s.calls = append(s.calls, args[0])
+	s.depth++
+	s.stmt(ctx, body, f)
+	s.depth--
+	s.calls = s.calls[:len(s.calls)-1]
+	if len(s.localScopes) > len(scopes) {
+		s.restore(s.localScopes[len(s.localScopes)-1])
+		s.localScopes = scopes
 	}
-	env := s.env()
-	maps.Copy(env, vars)
-	return s.exec(ctx, args, env, f)
+	s.frames, s.shellName = frames, shellName
+	s.Params, s.ret, s.loops, s.funcLine = savedParams, false, loops, funcLine
+	return s.Status
+}
+
+// restore gives variables back the values they had.
+func (s *Shell) restore(vars map[string]savedVar) {
+	for name, old := range vars {
+		delete(s.arrays, name)
+		if old.arr != nil {
+			s.arrays[name] = old.arr
+		}
+		delete(s.attrs, name)
+		if old.attrs != "" {
+			s.attrs[name] = old.attrs
+		}
+		if old.existed {
+			s.Vars[name] = old.val
+		} else {
+			delete(s.Vars, name)
+		}
+		if old.exported {
+			s.Export[name] = true
+		} else {
+			delete(s.Export, name)
+		}
+	}
 }
 
 // exec runs the program named by args[0].
@@ -120,6 +237,9 @@ func (s *Shell) execNamed(ctx context.Context, name string, args []string, env m
 	}
 	if !s.canExecute(progPath, node.Mode) {
 		return s.notFound(f, name, vfs.ErrPerm)
+	}
+	if !strings.Contains(name, "/") && s.Dialect != DialectCsh {
+		s.hashed[name]++
 	}
 	proc := &Proc{Sh: s, Path: progPath, Args: args, Env: env, Stdin: f.in, Stdout: f.out, Stderr: f.err, PID: s.fork()}
 	if (node.Data == nil && node.Size > 0) || node.Origin != "" { // not overwritten (or moved/copied base binary)
@@ -369,6 +489,16 @@ func Sh(ctx context.Context, p *Proc) int {
 	return runSubShell(ctx, p, DialectKsh, "")
 }
 
+// V7Sh is 4.3BSD's /bin/sh, the Seventh Edition's Bourne shell, as a program.
+func V7Sh(ctx context.Context, p *Proc) int {
+	return runSubShell(ctx, p, DialectV7, "")
+}
+
+// SVR4Sh is System V's Bourne shell as a program.
+func SVR4Sh(ctx context.Context, p *Proc) int {
+	return runSubShell(ctx, p, DialectSVR4, "")
+}
+
 // POSIXSh is BSD /bin/sh (or OpenBSD /bin/ksh) as a program.
 func POSIXSh(ctx context.Context, p *Proc) int {
 	return runSubShell(ctx, p, DialectPOSIX, "")
@@ -448,7 +578,7 @@ func hasBusyBox(fsys *vfs.FS) bool {
 // ExecFailureStatus adapts a shell-generated command lookup or execution
 // failure to the shell's conventions.
 func (s *Shell) ExecFailureStatus(status int) int {
-	if s.Dialect == DialectCsh || (s.ultrix && s.Dialect == DialectPOSIX) {
+	if s.Dialect == DialectCsh || s.bourne() {
 		return 1
 	}
 	return status
@@ -458,9 +588,29 @@ func (s *Shell) ExecFailureStatus(status int) int {
 // shell words it, and returns the resulting status.
 func (s *Shell) notFound(f fds, name string, err error) int {
 	switch {
+	case s.bourne():
+		why := "not found"
+		switch {
+		case errors.Is(err, vfs.ErrPerm) && s.Dialect == DialectSVR4:
+			why = "execute permission denied"
+		case errors.Is(err, vfs.ErrPerm), errors.Is(err, vfs.ErrIsDir):
+			why = "cannot execute"
+		default:
+		}
+		s.complain(f.err, failure(name, why))
+		return 1
+	case s.netbsd:
+		return s.netbsdNotFound(f, name, err)
 	case s.Dialect == DialectCsh:
 		printf(f.err, "%s: %s\n", name, cshExecError(err))
 		return s.ExecFailureStatus(127)
+	case s.ksh93 && (errors.Is(err, vfs.ErrPerm) || errors.Is(err, vfs.ErrIsDir) && strings.Contains(name, "/")):
+		why := "Permission denied"
+		if errors.Is(err, vfs.ErrIsDir) {
+			why = "Is a directory"
+		}
+		s.errorf(f.err, "%s: cannot execute [%s]", name, why)
+		return 126
 	case errors.Is(err, vfs.ErrPerm):
 		switch s.Dialect {
 		case DialectBash, DialectDash, DialectAsh, DialectBusyBox:
@@ -469,8 +619,11 @@ func (s *Shell) notFound(f fds, name string, err error) int {
 			s.errorf(f.err, "%s: cannot execute", name)
 		}
 		return s.ExecFailureStatus(126)
+	case name == "" && s.Dialect == DialectAsh:
+		s.errorf(f.err, ": Permission denied")
+		return 126
 	case strings.Contains(name, "/") && errors.Is(err, vfs.ErrIsDir):
-		if s.Dialect == DialectDash || s.Dialect == DialectAsh || s.Dialect == DialectBusyBox {
+		if s.almquist() {
 			s.errorf(f.err, "%s: Permission denied", name)
 		} else {
 			s.errorf(f.err, "%s: %s", name, s.isDirText())
@@ -478,7 +631,7 @@ func (s *Shell) notFound(f fds, name string, err error) int {
 		return s.ExecFailureStatus(126)
 	case s.Dialect != DialectBash:
 		s.errorf(f.err, "%s: %s", name, s.notFoundWords())
-	case strings.Contains(name, "/"):
+	case strings.Contains(name, "/") || s.Vars["PATH"] == "":
 		s.errorf(f.err, "%s: No such file or directory", name)
 	default:
 		s.errorf(f.err, "%s: command not found", name)
@@ -541,51 +694,9 @@ func (s *Shell) setVar(name, val string) {
 		val = val[:maxVarBytes]
 	}
 	s.Vars[name] = val
-}
-
-func (s *Shell) assignArray(ctx context.Context, name string, arr *syntax.ArrayExpr, appendElems bool) error {
-	if s.Arrays == nil {
-		s.Arrays = make(map[string][]string)
+	if a := s.arrays[name]; a != nil {
+		a.elems["0"] = val
 	}
-	var elems []string
-	if appendElems {
-		elems = slices.Clone(s.Arrays[name])
-	}
-	for _, elem := range arr.Elems {
-		if elem.Value == nil {
-			continue
-		}
-		if elem.Index != nil {
-			idx, err := s.arith(ctx, elem.Index)
-			if err != nil {
-				return err
-			}
-			if idx < 0 || idx > 4096 {
-				continue
-			}
-			val, err := s.literal(ctx, elem.Value)
-			if err != nil {
-				return err
-			}
-			for int64(len(elems)) <= idx {
-				elems = append(elems, "")
-			}
-			elems[idx] = val
-			continue
-		}
-		fields, err := s.fields(ctx, []*syntax.Word{elem.Value})
-		if err != nil {
-			return err
-		}
-		elems = append(elems, fields...)
-	}
-	s.Arrays[name] = elems
-	if len(elems) > 0 {
-		s.setVar(name, elems[0])
-	} else {
-		delete(s.Vars, name)
-	}
-	return nil
 }
 
 func splitTimeUsage(elapsed time.Duration) (user, sys time.Duration) {

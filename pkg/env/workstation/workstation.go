@@ -188,6 +188,7 @@ func (e *Env) Info() env.Info {
 		Hostname:      e.Config.Hostname,
 		IPv4:          e.Config.IPv4,
 		Arch:          p.Arch,
+		TTY:           e.host().TTY,
 		SSHBanner:     p.SSHBanner,
 	}
 	if p.Telnet {

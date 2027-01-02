@@ -153,6 +153,7 @@ func (e *Env) Info() env.Info {
 	return env.Info{
 		Base:          e.Base,
 		Name:          "zos",
+		TTY:           "ttyp0000",
 		OSDisplayName: "IBM z/OS 3.1 (z16 LPAR, z/OS UNIX System Services)",
 		Hostname:      e.Config.Hostname,
 		IPv4:          e.Config.IPv4,

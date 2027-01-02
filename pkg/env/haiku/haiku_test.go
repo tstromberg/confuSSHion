@@ -274,6 +274,9 @@ func TestHaikuDynamicUserAndProfile(t *testing.T) {
 		sh.Stdout = &outBuf
 		sh.Stderr = &errBuf
 		sh.Cmds = e.Commands()
+		if cmd == "who" { // which lists logins on a terminal
+			sh.AttachTerminal(&outBuf)
+		}
 		c := sh.RunCommand(t.Context(), cmd)
 		return outBuf.String(), errBuf.String(), c
 	}

@@ -54,7 +54,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 	reg(linuxcmd.CmdWhich, "/usr/bin/which")
 	reg(shell.Bash, "/usr/bin/bash", "/usr/bin/rbash")
-	reg(shell.AshSh, "/usr/bin/dash", "/usr/bin/sh")
+	reg(shell.DashSh, "/usr/bin/dash", "/usr/bin/sh")
 	reg(linuxcmd.CmdLs, "/usr/bin/ls")
 	reg(linuxcmd.Stat("9.12"), "/usr/bin/stat")
 	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar")

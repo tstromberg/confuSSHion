@@ -16,6 +16,14 @@ import (
 
 const stagingProbeInitCmd = `id -u; echo "@"; cd && pwd; command -v base64 >/dev/null && echo B64; command -v gzip >/dev/null && echo GZ; S=""; [ "$(id -u)" = 0 ] || { sudo -n true 2>/dev/null && S="sudo -n"; } || { sudo true </dev/null 2>/dev/null && S="sudo"; }; echo "S=$S"`
 
+// stagingProbeErrors are the complaints of the Bourne shells, which know no
+// command builtin.
+var stagingProbeErrors = map[string]string{
+	"ultrix":   strings.Repeat("sh: command: not found\n", 2),
+	"nextstep": strings.Repeat("sh: command: not found\n", 2),
+	"unixware": strings.Repeat("UX:sh (sh): ERROR: command: Not found\n", 2),
+}
+
 var stagingCandidateDirs = []string{
 	"/jffs/.x",
 	"/usr/lib/.cache/.sd",
@@ -137,7 +145,7 @@ func TestStagingProbeSessionB22B8316(t *testing.T) {
 
 			// Step 1: initial recon probe.
 			out, errOut, rc := runExec(stagingProbeInitCmd)
-			if rc != 0 || errOut != "" {
+			if rc != 0 || errOut != stagingProbeErrors[dist] {
 				t.Errorf("init probe: rc=%d stderr=%q stdout=%q", rc, errOut, out)
 			}
 			lines := strings.Split(strings.TrimRight(out, "\n"), "\n")

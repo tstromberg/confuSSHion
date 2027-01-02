@@ -173,6 +173,7 @@ func (e *Env) Info() env.Info {
 	return env.Info{
 		Base:          e.Base,
 		Name:          "unicos",
+		TTY:           sessionTTY,
 		OSDisplayName: "Cray UNICOS " + release + " (" + model + ")",
 		Hostname:      e.Config.Hostname,
 		IPv4:          e.Config.IPv4,

@@ -719,7 +719,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 		user := p.Sh.FS.User
 		sessPID := max(p.Sh.PID-1, sshdPID+2)
 		sshdArg := fmt.Sprintf("sshd: %s@notty", user)
-		if p.Sh.TTY != nil {
+		if p.Sh.OnTerminal() {
 			sshdArg = fmt.Sprintf("sshd: %s@pts/0", user)
 		}
 		sshdParent := sshdPID

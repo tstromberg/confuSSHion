@@ -52,6 +52,7 @@ type Info struct {
 	Arch            string // e.g. "sparc", "riscv64"
 	SSHBanner       string // e.g. "SSH-2.0-Sun_SSH_2.2"
 	MOTD            string
+	TTY             string // a session's terminal, such as "ttyp0"; "" means "pts/0"
 	UseLegacySunSSH bool
 	// PIDAt, if set, returns the last process ID handed out by t, so that
 	// sessions and logs of any client share one sequence.

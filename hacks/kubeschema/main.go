@@ -52,7 +52,7 @@ func main() {
 	if len(os.Args) != 2 {
 		log.Fatal("usage: kubeschema openapi-v2.json")
 	}
-	raw, err := os.ReadFile(os.Args[1])
+	raw, err := os.ReadFile(os.Args[1]) //nolint:gosec // the file the caller names
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -87,7 +87,8 @@ func main() {
 	g := &generator{out: bufio.NewWriter(os.Stdout), defs: doc.Definitions, seen: map[reflect.Type]bool{}}
 	var kinds []string
 	for gvk, t := range s.AllKnownTypes() {
-		if !served[gvk.Group+"/"+gvk.Version+"/"+gvk.Kind] || strings.HasSuffix(gvk.Kind, "List") || strings.HasPrefix(t.PkgPath(), "k8s.io/apimachinery") {
+		if !served[gvk.Group+"/"+gvk.Version+"/"+gvk.Kind] || strings.HasSuffix(gvk.Kind, "List") ||
+			strings.HasPrefix(t.PkgPath(), "k8s.io/apimachinery") {
 			continue
 		}
 		kinds = append(kinds, fmt.Sprintf("K %s/%s/%s %s", gvk.Group, gvk.Version, gvk.Kind, name(t)))
@@ -95,13 +96,15 @@ func main() {
 	}
 	slices.Sort(kinds)
 	for _, k := range kinds {
-		fmt.Fprintln(g.out, k)
+		g.print(k)
 	}
 	slices.SortFunc(g.work, func(a, b reflect.Type) int { return strings.Compare(name(a), name(b)) })
 	for len(g.work) > 0 {
 		t := g.work[0]
 		g.work = g.work[1:]
-		g.emit(t)
+		if err := g.emit(t); err != nil {
+			log.Fatal(err)
+		}
 	}
 	if err := g.out.Flush(); err != nil {
 		log.Fatal(err)
@@ -177,22 +180,29 @@ func (g *generator) definitionOf(t reflect.Type) definition {
 	return g.defs[p+"."+t.Name()]
 }
 
-func (g *generator) emit(t reflect.Type) {
+// print writes a line of the schema. A failure shows when main flushes.
+func (g *generator) print(line string) {
+	_, _ = g.out.WriteString(line + "\n") //nolint:errcheck // bufio keeps the error for Flush
+}
+
+// emit prints t and its fields.
+func (g *generator) emit(t reflect.Type) error {
 	def := g.definitionOf(t)
 	line := "T " + name(t)
 	if def.MapType == "atomic" {
 		line += " atomic"
 	}
-	fmt.Fprintln(g.out, line)
+	g.print(line)
 	raw, err := json.Marshal(reflect.New(t).Interface())
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	var zero map[string]any
 	if err := json.Unmarshal(raw, &zero); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	g.fields(t, def, zero, "")
+	return nil
 }
 
 // protoNumber returns f's number in the type's protobuf message, if it has one.
@@ -249,6 +259,6 @@ func (g *generator) fields(t reflect.Type, def definition, zero map[string]any, 
 		if num != "" && !strings.HasPrefix(num, "-") {
 			line += " pb=" + num
 		}
-		fmt.Fprintln(g.out, line)
+		g.print(line)
 	}
 }

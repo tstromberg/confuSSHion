@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"mvdan.cc/sh/v3/syntax"
@@ -36,7 +34,40 @@ func builtin(name string, dialect Dialect) Command {
 	switch name {
 	case "wait":
 		return waitBuiltin
-	case ":", "hash", "trap", "true":
+	case "trap":
+		return trapBuiltin
+	case "bg", "fg":
+		return foreground
+	case "getopts":
+		return getopts
+	case "local":
+		if dialect == DialectKsh {
+			return nil
+		}
+		return export
+	case "setvar", "chdir", "fc", "bind", "wordexp", "freebsd_wordexp":
+		switch {
+		case dialect != DialectAsh:
+		case name == "setvar":
+			return setvar
+		case name == "chdir":
+			return cd
+		default: // which have nothing to say to a script
+			return func(context.Context, *Proc) int { return 0 }
+		}
+		if dialect == DialectBash {
+			return bashBuiltin(name)
+		}
+		return nil
+	case "let":
+		if dialect == DialectAsh {
+			return ashLet
+		}
+		if dialect == DialectBash || dialect == DialectKsh || dialect == DialectBusyBox {
+			return let
+		}
+		return nil
+	case ":", "true":
 		return func(context.Context, *Proc) int { return 0 }
 	case "disown":
 		if dialect == DialectBash {
@@ -51,7 +82,7 @@ func builtin(name string, dialect Dialect) Command {
 	case ".":
 		return dot
 	case "source":
-		if dialect == DialectBash {
+		if dialect == DialectBash || dialect == DialectKsh || dialect == DialectBusyBox {
 			return dot
 		}
 		return nil
@@ -80,6 +111,8 @@ func builtin(name string, dialect Dialect) Command {
 		return exit
 	case "export", "readonly":
 		return export
+	case "hash":
+		return hash
 	case "history":
 		if dialect == DialectBash {
 			return historyBuiltin
@@ -101,11 +134,6 @@ func builtin(name string, dialect Dialect) Command {
 		return set
 	case "shift":
 		return shift
-	case "shopt":
-		if dialect == DialectBash {
-			return func(context.Context, *Proc) int { return 0 }
-		}
-		return nil
 	case "times":
 		return times
 	case "type":
@@ -117,17 +145,44 @@ func builtin(name string, dialect Dialect) Command {
 	case "unset":
 		return unset
 	default:
+		if dialect == DialectBash {
+			return bashBuiltin(name)
+		}
 		return nil
 	}
 }
 
 func pwd(_ context.Context, p *Proc) int {
+	if len(p.Args) > 1 && len(p.Args[1]) > 1 && p.Args[1][0] == '-' && strings.Trim(p.Args[1], "-LP") != "" {
+		opt := p.Args[1][:2]
+		if p.Sh.ksh93 {
+			printf(p.Stderr, "pwd: %s: unknown option\nUsage: pwd [-LP]\n", opt)
+			return 2
+		}
+		if p.Sh.Dialect == DialectBash || p.Sh.plainAsh() {
+			return p.usage(opt, "pwd [-LP]")
+		}
+	}
 	p.Printf("%s\n", p.Sh.Dir)
 	return 0
 }
 
 func times(_ context.Context, p *Proc) int {
-	p.Printf("0m0.04s 0m0.07s\n0m0.12s 0m0.21s\n")
+	// A little more with everything that ran.
+	secs := func(base, steps int) float64 { return float64(base+p.Sh.steps/steps) / 1000 }
+	user, sys := secs(1, 90), secs(2, 120)
+	format := "0m%.3fs 0m%.3fs\n"
+	switch {
+	case p.Sh.ksh93:
+		p.Printf("user\t0m%.2fs\nsys\t0m%.2fs\n", user, sys)
+		return 0
+	case p.Sh.Dialect == DialectDash:
+		format = "0m%.6fs 0m%.6fs\n"
+	case p.Sh.Dialect != DialectBash && p.Sh.Dialect != DialectAsh:
+		format = "0m%.2fs 0m%.2fs\n"
+	default:
+	}
+	p.Printf(format+format, user, sys, secs(0, 20), secs(0, 30))
 	return 0
 }
 
@@ -154,6 +209,10 @@ func (p *Proc) number(def int) (int, bool) {
 		case DialectBash:
 			p.Warnf("%s: %s: numeric argument required", p.Args[0], p.Args[1])
 		case DialectDash, DialectAsh:
+			if p.Sh.netbsd {
+				p.Warnf("%s: Invalid number: '%s'", p.Args[0], p.Args[1])
+				return 0, false
+			}
 			p.Warnf("%s: Illegal number: %s", p.Args[0], p.Args[1])
 		default:
 			p.Warnf("%s: bad number", p.Args[0])
@@ -166,6 +225,18 @@ func (p *Proc) number(def int) (int, bool) {
 func cd(_ context.Context, proc *Proc) int {
 	sh := proc.Sh
 	args := proc.Args[1:]
+	if len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-' && strings.Trim(args[0], "-LPe@") != "" {
+		switch {
+		case sh.almquist():
+			return proc.usage(args[0][:2], "")
+		case sh.Dialect == DialectBash:
+			return proc.usage(args[0][:2], sh.cdUsage())
+		case sh.ksh93:
+			proc.Warnf("cd: %s: unknown option\nUsage: cd [-LP] [directory]\n   Or: cd [ options ] old new", args[0][:2])
+			return 2
+		default:
+		}
+	}
 	for len(args) > 0 && (args[0] == "-L" || args[0] == "-P" || args[0] == "--") {
 		if args[0] == "--" {
 			args = args[1:]
@@ -191,25 +262,55 @@ func cd(_ context.Context, proc *Proc) int {
 		if dir == "-" {
 			dir = sh.Vars["OLDPWD"]
 			if dir == "" {
+				switch {
+				case sh.Dialect == DialectAsh:
+				case sh.ksh93:
+					proc.Warnf("cd: bad directory")
+					return 1
+				case sh.Dialect == DialectDash, sh.Dialect == DialectBusyBox: // as good as cd ""
+					proc.Printf("%s\n", sh.Dir)
+					return 0
+				default:
+				}
 				proc.Warnf("cd: OLDPWD not set")
 				return 1
 			}
-			printDir = true
+			printDir = sh.Dialect != DialectAsh || sh.interactive
 		}
 	default:
 		switch sh.Dialect {
 		case DialectBash:
 			proc.Warnf("cd: too many arguments")
+			if sh.Bash.atLeast(5, 3) {
+				return 2
+			}
 			return 1
 		case DialectAsh:
 			proc.Warnf("cd: too many arguments")
 			return 2
+		case DialectKsh:
+			proc.Warnf("cd: bad substitution")
+			return 1
 		default:
 			proc.Warnf("cd: bad argument count")
 			return 1
 		}
 	}
 
+	if dir == "" {
+		switch {
+		case sh.Dialect == DialectAsh:
+			proc.Warnf("cd: : No such file or directory")
+			return 2
+		case sh.Dialect == DialectBash && sh.Bash.atLeast(5, 3):
+			proc.Warnf("cd: null directory")
+			return 1
+		case sh.Dialect == DialectKsh:
+			proc.Warnf("cd: bad directory")
+			return 1
+		default:
+		}
+	}
 	rp, err := sh.FS.Real(proc.Abs(dir))
 	var node vfs.Node
 	if err == nil {
@@ -241,6 +342,8 @@ func cd(_ context.Context, proc *Proc) int {
 			return 2
 		case sh.pdksh:
 			proc.Warnf("cd: %s - %s", dir, Strerror(err))
+		case sh.ksh93:
+			proc.Warnf("cd: %s: [%s]", dir, Strerror(err))
 		case errors.Is(err, vfs.ErrNotDir):
 			proc.Warnf("cd: %s: not a directory", dir)
 		case errors.Is(err, vfs.ErrPerm):
@@ -267,6 +370,19 @@ func cd(_ context.Context, proc *Proc) int {
 // Apple's bash as sh (no options, escapes always on).
 func Echo(_ context.Context, p *Proc) int {
 	args := p.Args[1:]
+	switch p.Sh.Dialect {
+	case DialectSVR4:
+		p.Printf("%s", svr4Echo(args))
+		return 0
+	case DialectV7:
+		if len(args) > 0 && args[0] == "-n" {
+			p.Printf("%s", strings.Join(args[1:], " "))
+		} else {
+			p.Printf("%s\n", strings.Join(args, " "))
+		}
+		return 0
+	default:
+	}
 	noNewline := false
 	d := p.Sh.Dialect
 	apple := p.Sh.posixMode() && p.Sh.Bash.apple()
@@ -304,7 +420,12 @@ func Echo(_ context.Context, p *Proc) int {
 			}
 			args = args[1:]
 		}
-	case DialectPOSIX, DialectAsh:
+	case DialectAsh: // which takes the one option
+		if len(args) > 0 && (args[0] == "-n" || args[0] == "-e") {
+			noNewline, escapes = args[0] == "-n", args[0] == "-e"
+			args = args[1:]
+		}
+	case DialectPOSIX:
 		for len(args) > 0 && (args[0] == "-n" || args[0] == "-e") {
 			if args[0] == "-n" {
 				noNewline = true
@@ -448,25 +569,62 @@ func dot(ctx context.Context, p *Proc) int {
 	}
 	for _, dir := range dirs {
 		if data, err := s.FS.ReadFile(s.abs(path.Join(dir, name))); err == nil {
-			s.depth++
-			s.eval(ctx, string(data), fds{in: p.Stdin, out: p.Stdout, err: p.Stderr})
-			s.depth--
-			return s.Status
+			return s.source(ctx, p, name, string(data))
 		}
 	}
+	status := 1
 	switch s.Dialect {
 	case DialectBash:
-		p.Warnf("%s: %s: No such file or directory", p.Args[0], name)
+		s.errorf(p.Stderr, "%s: No such file or directory", name)
 	case DialectDash:
-		p.Warnf("%s: cannot open %s: No such file", p.Args[0], name)
-		return 2
+		if strings.Contains(name, "/") {
+			p.Warnf("%s: cannot open %s: No such file", p.Args[0], name)
+		} else {
+			p.Warnf("%s: %s: not found", p.Args[0], name)
+		}
+		status = 2
 	case DialectAsh:
 		p.Warnf("%s: cannot open %s: No such file or directory", p.Args[0], name)
-		return 127
+		status = 127
+	case DialectBusyBox:
+		p.Warnf(".: can't open '%s': No such file or directory", name)
+		status = 2
+	case DialectKsh:
+		p.Warnf("%s: %s: cannot open [No such file or directory]", p.Args[0], name)
 	default:
 		p.Warnf("%s: not found", name)
 	}
-	return 1
+	if s.strict() && p.Args[0] == "." && !p.command {
+		s.abandon(status)
+	}
+	return status
+}
+
+// source runs src, the contents of the file name, with any arguments given.
+func (s *Shell) source(ctx context.Context, p *Proc, name, src string) int {
+	command, evaluating, cmdString, script := s.commandName, s.evaluating, s.cmdString, s.script
+	params, base := s.Params, s.lineBase
+	file := s.sourceFile
+	frames := s.frames
+	if s.ksh93 {
+		s.frames = append(slices.Clone(s.frames), frame{".", s.lineno})
+	}
+	s.commandName, s.sourceFile, s.evaluating, s.cmdString, s.lineBase = name, name, false, cmdString && s.ksh93, 0
+	if len(p.Args) > 2 && s.Dialect != DialectDash {
+		s.Params = append([]string{s.Params[0]}, p.Args[2:]...)
+	}
+	s.depth++
+	s.sourced++
+	s.eval(ctx, src, fds{in: p.Stdin, out: p.Stdout, err: p.Stderr})
+	s.sourced--
+	s.depth--
+	if len(p.Args) > 2 && s.Dialect != DialectDash {
+		s.Params = params
+	}
+	s.sourceFile, s.frames = file, frames
+	s.commandName, s.evaluating, s.cmdString, s.script, s.lineBase = command, evaluating, cmdString, script, base
+	s.ret = false
+	return s.Status
 }
 
 func eval(ctx context.Context, p *Proc) int {
@@ -474,32 +632,86 @@ func eval(ctx context.Context, p *Proc) int {
 		p.Warnf("eval: maximum recursion depth exceeded")
 		return 1
 	}
-	p.Sh.depth++
-	p.Sh.eval(ctx, strings.Join(p.Args[1:], " "), fds{in: p.Stdin, out: p.Stdout, err: p.Stderr})
-	p.Sh.depth--
-	return p.Sh.Status
+	s := p.Sh
+	name, evaluating, cmdString := s.commandName, s.evaluating, s.cmdString
+	s.commandName, s.evaluating = "eval", true
+	frames, base := s.frames, s.lineBase
+	switch {
+	case s.ksh93:
+		s.frames, s.lineBase = append(slices.Clone(s.frames), frame{"eval", s.lineno}), 0
+	case s.Dialect == DialectBash && s.Bash.atLeast(5, 1):
+		s.lineBase = max(s.lineno, 1) - 1 // as its lines count on
+	case s.Dialect == DialectBash:
+		s.lineBase = max(s.lineno, 0)
+	default:
+	}
+	s.depth++
+	s.traceDepth++
+	s.eval(ctx, strings.Join(p.Args[1:], " "), fds{in: p.Stdin, out: p.Stdout, err: p.Stderr})
+	s.traceDepth--
+	s.depth--
+	s.frames, s.lineBase = frames, base
+	s.commandName, s.evaluating, s.cmdString = name, evaluating, cmdString
+	return s.Status
 }
 
 func execBuiltin(ctx context.Context, p *Proc) int {
 	if len(p.Args) < 2 {
 		return 0
 	}
+	if _, err := p.Sh.lookPath(p.Args[1]); err != nil && p.Sh.Dialect == DialectBash && !strings.Contains(p.Args[1], "/") {
+		p.Warnf("exec: %s: not found", p.Args[1])
+		p.Sh.Exited = !p.Sh.atPrompt
+		return 127
+	}
+	if p.Sh.atPrompt { // where one that is not there leaves the shell
+		if _, err := p.Sh.lookPath(p.Args[1]); err != nil {
+			return p.Sh.exec(ctx, p.Args[1:], p.Env, fds{in: p.Stdin, out: p.Stdout, err: p.Stderr})
+		}
+	}
+	command := p.Sh.commandName
+	p.Sh.commandName = "exec"
+	if strings.Contains(p.Args[1], "/") && p.Sh.Dialect == DialectBash {
+		p.Sh.commandName = ""
+	}
+	defer func() { p.Sh.commandName = command }()
+	p.Sh.traps = nil // the program takes the place of the shell that set them
 	status := p.Sh.exec(ctx, p.Args[1:], p.Env, fds{in: p.Stdin, out: p.Stdout, err: p.Stderr})
 	p.Sh.Exited = true
 	return status
 }
 
-func exit(_ context.Context, p *Proc) int {
+func exit(ctx context.Context, p *Proc) int {
+	if p.Sh.ksh93 && len(p.Args) > 1 { // which takes any expression
+		n, err := p.Sh.evaluate(ctx, p.Args[1])
+		if err != nil {
+			n = 0
+		}
+		p.Sh.Exited = true
+		return int(n & 0xff)
+	}
 	if p.Sh.atPrompt && p.Sh.Dialect == DialectBash {
 		printf(p.Stderr, "%s\n", p.Sh.exitWord())
 	}
 	n, ok := p.number(p.Sh.Status)
+	if ok && len(p.Args) > 2 && p.Sh.Dialect == DialectBash {
+		p.Warnf("exit: too many arguments")
+		p.Sh.abandon(1)
+		return 1
+	}
+	if ok && n < 0 && p.Sh.plainAsh() {
+		p.Warnf("exit: Illegal number: %s", p.Args[1])
+		ok = false
+	}
+	if !ok && p.Sh.Dialect == DialectBash && p.Sh.Bash.atLeast(5, 3) && !p.Sh.posixMode() {
+		return 2 // and goes on
+	}
 	p.Sh.Exited = true
 	if !ok {
 		switch {
 		case p.Sh.Dialect == DialectBash && !p.Sh.Bash.atLeast(4, 0):
 			return 255
-		case p.Sh.Dialect == DialectBash || p.Sh.Dialect == DialectDash || p.Sh.Dialect == DialectAsh:
+		case p.Sh.Dialect == DialectBash || p.Sh.plainAsh():
 			return 2
 		default:
 			return 1
@@ -509,19 +721,84 @@ func exit(_ context.Context, p *Proc) int {
 }
 
 func ret(_ context.Context, p *Proc) int {
+	if p.Sh.Dialect == DialectBash && len(p.Sh.localScopes) == 0 && p.Sh.sourced == 0 {
+		p.Warnf("return: can only `return' from a function or sourced script")
+		if !p.Sh.Bash.atLeast(4, 4) {
+			return 1
+		}
+		return 2
+	}
 	n, ok := p.number(p.Sh.Status)
 	if !ok {
+		if p.Sh.Dialect == DialectAsh {
+			p.Sh.abandon(2)
+		}
 		return 2
 	}
 	p.Sh.ret = true
 	return n & 0xff
 }
 
+// setvar is FreeBSD's other way to assign a variable.
+func setvar(_ context.Context, p *Proc) int {
+	s := p.Sh
+	switch {
+	case len(p.Args) < 2:
+		return 0
+	case len(p.Args) > 3:
+		p.Warnf("setvar: too many arguments")
+		return 2
+	case !syntax.ValidName(p.Args[1]):
+		return p.badName(p.Args[1], p.Args[1])
+	case s.readonly[p.Args[1]]:
+		return s.assignReadonly(p.Stderr, "setvar", p.Args[1], false)
+	case len(p.Args) == 2:
+		delete(s.Vars, p.Args[1])
+	default:
+		s.setVar(p.Args[1], p.Args[2])
+	}
+	return 0
+}
+
+// ashLet is FreeBSD's let, which makes one expression of its arguments and
+// prints what it comes to.
+func ashLet(ctx context.Context, p *Proc) int {
+	expr := strings.Join(p.Args[1:], " ")
+	n, err := p.Sh.expandArith(ctx, strings.ReplaceAll(expr, "$", `\$`))
+	if err != nil {
+		p.Warnf("let: %v", err)
+		// It has evaluated what comes before the trouble.
+		if i := strings.IndexByte(expr, ' '); strings.Contains(err.Error(), "expecting EOF") && i > 0 {
+			_, _ = p.Sh.expandArith(ctx, expr[:i]) //nolint:errcheck // already reported
+		}
+		return 2
+	}
+	p.Printf("%d\n", n)
+	if n == 0 {
+		return 1
+	}
+	return 0
+}
+
 func loopControl(_ context.Context, p *Proc) int {
+	s := p.Sh
+	if s.Dialect == DialectAsh {
+		if _, ok := p.number(1); !ok {
+			s.abandon(2)
+			return 2
+		}
+	}
+	if s.loops == 0 {
+		if s.Dialect == DialectBash && !s.posixMode() {
+			p.Warnf("%s: only meaningful in a `for', `while', or `until' loop", p.Args[0])
+		}
+		return 0
+	}
 	n, ok := p.number(1)
 	if !ok || n <= 0 {
 		return 1
 	}
+	n = min(n, s.loops)
 	if p.Args[0] == "break" {
 		p.Sh.brk = n
 	} else {
@@ -530,41 +807,24 @@ func loopControl(_ context.Context, p *Proc) int {
 	return 0
 }
 
-// export handles export/readonly when invoked indirectly (e.g. via builtin).
-func export(_ context.Context, p *Proc) int {
-	s := p.Sh
-	if len(p.Args) == 1 {
-		s.printVars(p.Stdout, p.Args[0])
-		return 0
+// badName reports name, in the argument arg, which cannot be a variable's,
+// and returns the builtin's status.
+func (p *Proc) badName(name, arg string) int {
+	switch {
+	case p.Sh.Dialect == DialectBash:
+		p.Warnf("%s: `%s': not a valid identifier", p.Args[0], arg)
+	case p.Sh.almquist():
+		p.Warnf("%s: %s: bad variable name", p.Args[0], name)
+		return 2
+	case p.Args[0] == "unset":
+		p.Warnf("unset: %s: invalid variable name", name)
+	default:
+		p.Warnf("%s: %s: is not an identifier", p.Args[0], arg)
 	}
-	status := 0
-	for _, arg := range p.Args[1:] {
-		if arg == "-p" {
-			s.printVars(p.Stdout, p.Args[0])
-			continue
-		}
-		name, val, hasEq := strings.Cut(arg, "=")
-		if !syntax.ValidName(name) {
-			p.Warnf("%s: `%s': not a valid identifier", p.Args[0], arg)
-			status = 1
-			continue
-		}
-		if hasEq && s.readonly[name] {
-			return s.assignReadonly(p.Stderr, p.Args[0], name, false)
-		}
-		if hasEq {
-			s.Vars[name] = val
-		}
-		if p.Args[0] == "export" {
-			s.Export[name] = true
-		} else {
-			s.markReadonly(name)
-		}
-	}
-	return status
+	return 1
 }
 
-func unset(_ context.Context, p *Proc) int {
+func unset(ctx context.Context, p *Proc) int {
 	funcsOnly := false
 	varsOnly := false
 	args := p.Args[1:]
@@ -577,15 +837,32 @@ func unset(_ context.Context, p *Proc) int {
 		case "--":
 			args = args[1:]
 			goto doneFlags
+		case "-n":
 		default:
+			if p.Sh.Dialect == DialectKsh {
+				p.Warnf("unset: %s: unknown option", args[0][:2])
+				printf(p.Stderr, "Usage: unset [-nfv] name...\n")
+				return 2
+			}
+			return p.usage(args[0][:min(2, len(args[0]))], "unset [-f] [-v] [-n] [name ...]")
 		}
 		args = args[1:]
 	}
 doneFlags:
 	sh := p.Sh
 	for _, k := range args {
+		if name, _, _ := strings.Cut(k, "["); !funcsOnly && !syntax.ValidName(name) && sh.Dialect != DialectBash && sh.Dialect != DialectAsh {
+			return p.badName(k, k)
+		}
+		if name, index, ok := subscripted(k); ok && !funcsOnly {
+			sh.unsetElem(ctx, name, index)
+			continue
+		}
 		if !funcsOnly && sh.readonly[k] {
 			switch sh.Dialect {
+			case DialectKsh:
+				p.Warnf("unset: warning: %s: is read only", k)
+				return 1
 			case DialectBash:
 				p.Warnf("unset: %s: cannot unset: readonly variable", k)
 				return 1
@@ -596,65 +873,53 @@ doneFlags:
 			}
 		}
 		if !funcsOnly {
-			delete(p.Sh.Vars, k)
-			delete(p.Sh.Arrays, k)
-			delete(p.Sh.Export, k)
+			delete(sh.Vars, k)
+			delete(sh.arrays, k)
+			delete(sh.attrs, k)
+			delete(sh.Export, k)
 		}
-		if !varsOnly {
+		if _, known := sh.funcs[k]; known && !varsOnly {
 			delete(p.Sh.funcs, k)
 		}
 	}
 	return 0
 }
 
-func set(_ context.Context, p *Proc) int {
-	s := p.Sh
-	args := p.Args[1:]
-	if len(args) == 0 {
-		for _, k := range slices.Sorted(maps.Keys(s.Vars)) {
-			printf(p.Stdout, "%s=%s\n", k, s.Vars[k])
-		}
-		return 0
-	}
-	sawDashDash := false
-	for len(args) > 0 && len(args[0]) > 1 && (args[0][0] == '-' || args[0][0] == '+') {
-		if args[0] == "--" {
-			sawDashDash = true
-			args = args[1:]
-			break
-		}
-		on := args[0][0] == '-'
-		if args[0] == "-o" || args[0] == "+o" {
-			if len(args) < 2 {
-				s.printOptions(p.Stdout, on)
-				return 0
-			}
-			s.setOption(args[1], on)
-			args = args[2:]
-			continue
-		}
-		for _, c := range []byte(args[0][1:]) {
-			if name := optionLetters[c]; name != "" {
-				s.setOption(name, on)
-			}
-		}
-		args = args[1:]
-	}
-	if len(args) > 0 || sawDashDash {
-		s.Params = append([]string{s.Params[0]}, args...)
-	}
-	return 0
-}
-
 func shift(_ context.Context, p *Proc) int {
 	n, ok := p.number(1)
-	if !ok || n < 0 {
-		return 1
-	}
 	s := p.Sh
+	switch {
+	case !ok && s.Dialect == DialectBash && s.Bash.atLeast(5, 3), !ok && s.Dialect == DialectDash, !ok && s.Dialect == DialectAsh:
+		return 2
+	case ok && n < 0 && s.Dialect == DialectBash:
+		p.Warnf("shift: %d: shift count out of range", n)
+		return 1
+	case ok && n < 0 && s.Dialect == DialectDash:
+		p.Warnf("shift: Illegal number: %d", n)
+		return 2
+	case !ok || n < 0:
+		return 1
+	default:
+	}
 	if n > len(s.Params)-1 {
 		switch s.Dialect {
-		case DialectBash, DialectAsh:
+		case DialectBash:
+			if s.posixMode() {
+				p.Warnf("shift: %s: shift count out of range", p.Args[min(1, len(p.Args)-1)])
+			}
+			return 1
+		case DialectAsh:
+			if s.netbsd {
+				p.Warnf("shift: can't shift that many")
+				return 2
+			}
+			return 1
+		case DialectKsh:
+			if len(p.Args) < 2 {
+				p.Warnf("shift: (null): bad number")
+				return 1
+			}
+			p.Warnf("shift: %d: bad number", n)
 			return 1
 		case DialectDash:
 			p.Warnf("shift: can't shift that many")
@@ -668,85 +933,55 @@ func shift(_ context.Context, p *Proc) int {
 	return 0
 }
 
-func read(_ context.Context, p *Proc) int {
-	args := p.Args[1:]
-	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
-		if args[0] == "-p" && len(args) >= 2 {
-			args = args[2:]
-			continue
-		}
-		if args[0] == "--" {
-			args = args[1:]
-			break
-		}
-		args = args[1:] // -r, -s, etc.
+func typ(ctx context.Context, p *Proc) int {
+	if p.Sh.Dialect == DialectBash {
+		return bashType(p)
 	}
-
-	var line []byte
-	var ch [1]byte
-	var err error
-	for { // one byte at a time, so as not to consume input past the line
-		var n int
-		n, err = p.Stdin.Read(ch[:])
-		if n == 1 {
-			if ch[0] == '\n' {
-				break
-			}
-			line = append(line, ch[0])
-		}
-		if err != nil {
-			break
-		}
+	if p.Sh.korn {
+		q := *p
+		q.Args = append([]string{"whence", "-v"}, p.Args[1:]...)
+		return whence(ctx, &q)
 	}
-
-	names := args
-	if len(names) == 0 {
-		names = []string{"REPLY"}
-	}
-	fields := strings.FieldsFunc(string(line), func(r rune) bool { return strings.ContainsRune(p.Sh.Vars["IFS"], r) })
-	for i, k := range names {
-		switch {
-		case i == len(names)-1 && i < len(fields):
-			p.Sh.Vars[k] = strings.Join(fields[i:], " ")
-		case i < len(fields):
-			p.Sh.Vars[k] = fields[i]
-		default:
-			p.Sh.Vars[k] = ""
-		}
-	}
-	if err != nil && len(line) == 0 {
-		return 1
-	}
-	return 0
-}
-
-func typ(_ context.Context, p *Proc) int {
 	status := 0
 	for _, name := range p.Args[1:] {
-		if strings.HasPrefix(name, "-") {
+		if strings.HasPrefix(name, "-") && !p.Sh.almquist() {
 			continue
 		}
 		value, aliased := p.Sh.Aliases[name]
 		switch file, err := p.Sh.lookPath(name); {
-		case aliased:
+		case aliased && p.Sh.Dialect == DialectBash:
 			printf(p.Stdout, "%s is aliased to `%s'\n", name, value)
+		case aliased:
+			printf(p.Stdout, "%s is an alias for %s\n", name, value)
 		case p.Sh.funcs[name] != nil:
-			printf(p.Stdout, "%s is a function\n", name)
+			switch p.Sh.Dialect {
+			case DialectBash:
+				printf(p.Stdout, "%s is a function\n%s", name, p.Sh.functionText(name))
+			case DialectDash, DialectAsh:
+				printf(p.Stdout, "%s is a shell function\n", name)
+			default:
+				printf(p.Stdout, "%s is a function\n", name)
+			}
 		case p.Sh.builtin(name) != nil:
+			if p.Sh.Dialect == DialectAsh && specialBuiltins[name] {
+				printf(p.Stdout, "%s is a special shell builtin\n", name)
+				continue
+			}
 			printf(p.Stdout, "%s is a shell builtin\n", name)
 		case syntax.IsKeyword(name):
-			if p.Sh.Dialect == DialectBash {
+			if p.Sh.almquist() {
 				printf(p.Stdout, "%s is a shell keyword\n", name)
 			} else {
 				printf(p.Stdout, "%s is a keyword\n", name)
 			}
 		case err == nil:
-			printf(p.Stdout, "%s is %s\n", name, file)
+			if _, hashed := p.Sh.hashed[name]; hashed && p.Sh.almquist() {
+				printf(p.Stdout, "%s is a tracked alias for %s\n", name, file)
+			} else {
+				printf(p.Stdout, "%s is %s\n", name, file)
+			}
 		default:
 			switch p.Sh.Dialect {
-			case DialectBash:
-				p.Warnf("type: %s: not found", name)
-				status = 1
 			case DialectDash, DialectAsh:
 				printf(p.Stdout, "%s: not found\n", name)
 				status = 127
@@ -757,6 +992,129 @@ func typ(_ context.Context, p *Proc) int {
 		}
 	}
 	return status
+}
+
+// bashType is bash's type.
+func bashType(p *Proc) int {
+	all, word, files, noFuncs := false, false, false, false
+	args := p.Args[1:]
+	for len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-' {
+		for _, c := range args[0][1:] {
+			switch c {
+			case 'a':
+				all = true
+			case 't':
+				word = true
+			case 'p':
+				files = true
+			case 'P':
+				files, noFuncs = true, true
+			case 'f':
+				noFuncs = true
+			default:
+				return p.usage("-"+string(c), "type [-afptP] name [name ...]")
+			}
+		}
+		args = args[1:]
+	}
+	status := 0
+	for _, name := range args {
+		if p.bashTypeOf(name, all, word, files, noFuncs) {
+			continue
+		}
+		if !word && !files {
+			p.Warnf("%s: %s: not found", p.Args[0], name)
+		}
+		status = 1
+	}
+	return status
+}
+
+// bashTypeOf prints what name is, as type's options ask for, and reports
+// whether it is anything.
+func (p *Proc) bashTypeOf(name string, all, word, files, noFuncs bool) (found bool) {
+	s := p.Sh
+	say := func(kind, text string) {
+		if found && !all {
+			return
+		}
+		found = true
+		switch {
+		case word:
+			p.Printf("%s\n", kind)
+		case !files:
+			p.Printf("%s is %s", name, text)
+		default:
+		}
+	}
+	if files && noFuncs {
+		all = true // as files are all that count
+	} else {
+		if value, ok := s.Aliases[name]; ok && s.shopt("expand_aliases") {
+			say("alias", "aliased to `"+value+"'\n")
+		}
+		if syntax.IsKeyword(name) {
+			say("keyword", "a shell keyword\n")
+		}
+		if s.funcs[name] != nil && !noFuncs {
+			say("function", "a function\n"+s.functionText(name))
+		}
+		if s.builtin(name) != nil || slices.Contains(bashBuiltinNames, name) {
+			say("builtin", "a shell builtin\n")
+		}
+	}
+	for _, file := range s.allPaths(name) {
+		if found && !all {
+			break
+		}
+		found = true
+		switch {
+		case word:
+			p.Printf("file\n")
+		case files:
+			p.Printf("%s\n", file)
+		default:
+			if _, hashed := s.hashed[name]; hashed && !all {
+				file = "hashed (" + file + ")"
+			}
+			p.Printf("%s is %s\n", name, file)
+		}
+		if files && noFuncs {
+			break
+		}
+	}
+	return found
+}
+
+// allPaths returns every program PATH has for name.
+func (s *Shell) allPaths(name string) []string {
+	if strings.Contains(name, "/") {
+		if file, err := s.lookPath(name); err == nil {
+			return []string{file}
+		}
+		return nil
+	}
+	var out []string
+	for dir := range strings.SplitSeq(s.Vars["PATH"], ":") {
+		if orig, _, err := s.lookPathResolved(name, dir); err == nil {
+			out = append(out, orig)
+		}
+	}
+	return out
+}
+
+// cdUsage is bash's synopsis of cd.
+func (s *Shell) cdUsage() string {
+	switch {
+	case s.Bash.atLeast(5, 3):
+		return "cd [-L|[-P [-e]]] [-@] [dir]"
+	case s.Bash.atLeast(4, 3):
+		return "cd [-L|[-P [-e]] [-@]] [dir]"
+	case s.Bash.atLeast(4, 2):
+		return "cd [-L|[-P [-e]]] [dir]"
+	default:
+		return "cd [-L|-P] [dir]"
+	}
 }
 
 func commandBuiltin(ctx context.Context, p *Proc) int {
@@ -771,15 +1129,44 @@ func commandBuiltin(ctx context.Context, p *Proc) int {
 		case "--":
 			args = args[1:]
 			goto runCmd
-		default: // -p and unknown flags
+		case "-p", "-x":
+		default:
+			opt := args[0][:min(2, len(args[0]))]
+			if strings.Trim(args[0], "-pvV") == "" {
+				mode = strings.Trim(args[0], "-p")[:1]
+				break
+			}
+			if p.Sh.ksh93 {
+				p.Warnf("command: %s: unknown option", opt)
+				printf(p.Stderr, "Usage: command [-pvxV] [command [arg ...]]\n")
+				return 2
+			}
+			if p.Sh.almquist() || p.Sh.Dialect == DialectBash {
+				return p.usage(opt, "command [-pVv] command [arg ...]")
+			}
 		}
 		args = args[1:]
 	}
 runCmd:
+	if mode != "" && p.Sh.netbsd {
+		return p.netbsdDescribe(args, mode == "v")
+	}
+	if mode != "" && len(args) != 1 && p.Sh.Dialect == DialectAsh {
+		p.Warnf("command: wrong number of arguments")
+		return 2
+	}
 	if len(args) == 0 {
 		return 0
 	}
+	if mode == "V" && p.Sh.Dialect == DialectBash {
+		q := *p
+		q.Args = append([]string{"command"}, args...)
+		return bashType(&q)
+	}
 	if mode == "v" || mode == "V" {
+		if p.Sh.Dialect == DialectDash || p.Sh.Dialect == DialectBusyBox {
+			args = args[:1] // the rest it ignores
+		}
 		status := 0
 		for _, name := range args {
 			file, err := p.Sh.lookPath(name)
@@ -802,20 +1189,29 @@ runCmd:
 				if mode == "v" {
 					printf(p.Stdout, "%s\n", name)
 				} else {
-					printf(p.Stdout, "%s is a shell keyword\n", name)
+					what := "shell keyword"
+					if p.Sh.ksh93 {
+						what = "keyword"
+					}
+					printf(p.Stdout, "%s is a %s\n", name, what)
 				}
 			case err == nil:
 				if mode == "v" {
 					printf(p.Stdout, "%s\n", file)
 				} else {
+					if _, hashed := p.Sh.hashed[name]; hashed && (p.Sh.almquist() && p.Sh.Dialect != DialectAsh || p.Sh.ksh93) {
+						file = "a tracked alias for " + file
+					}
 					printf(p.Stdout, "%s is %s\n", name, file)
 				}
 			default:
-				if mode == "V" {
+				if mode == "V" && p.Sh.Dialect == DialectAsh {
+					p.Printf("%s: not found\n", name)
+				} else if mode == "V" {
 					p.Warnf("command: %s: not found", name)
 				}
 				status = 1
-				if p.Sh.Dialect == DialectDash || p.Sh.Dialect == DialectAsh {
+				if p.Sh.plainAsh() {
 					status = 127
 				}
 			}
@@ -824,7 +1220,9 @@ runCmd:
 	}
 	if b := p.Sh.builtin(args[0]); b != nil {
 		sub := *p
-		sub.Args = args
+		sub.Args, sub.command = args, true
+		defer func(was bool) { p.Sh.viaCommand = was }(p.Sh.viaCommand)
+		p.Sh.viaCommand = args[0] != "eval" && args[0] != "."
 		return b(ctx, &sub)
 	}
 	return p.Sh.exec(ctx, args, p.Env, fds{in: p.Stdin, out: p.Stdout, err: p.Stderr})
@@ -836,6 +1234,10 @@ func builtinCmd(ctx context.Context, p *Proc) int {
 	}
 	b := p.Sh.builtin(p.Args[1])
 	if b == nil {
+		if p.Sh.Dialect == DialectAsh {
+			p.Warnf("%s: not found", p.Args[1])
+			return 127
+		}
 		p.Warnf("builtin: %s: not a shell builtin", p.Args[1])
 		return 1
 	}
@@ -847,45 +1249,32 @@ func builtinCmd(ctx context.Context, p *Proc) int {
 // builtin returns the shell's builtin command name, or nil. Korn shells
 // (ksh, and the UNICOS and z/OS shells built on it) add whence and history.
 func (s *Shell) builtin(name string) Command {
-	if s.ultrix && s.Dialect == DialectPOSIX && name == "printf" {
-		return nil // neither ULTRIX Bourne shell has a printf builtin
+	if s.bourne() {
+		return s.bourneCommand(name)
+	}
+	if s.netbsd {
+		if b := netbsdBuiltin(name); b != nil {
+			return b
+		}
+	}
+	if (name == "alias" || name == "unalias") && s.Dialect != DialectCsh {
+		if s.Aliases == nil {
+			return nil
+		}
+		return aliasBuiltin
 	}
 	if s.korn {
 		switch name {
 		case "whence":
 			return whence
-		case "history":
+		case "print":
+			return kshPrint
+		case "history", "hist":
 			return kshHistory
 		default:
 		}
 	}
 	return builtin(name, s.Dialect)
-}
-
-// whence is ksh's whence: with -v it answers as type does; otherwise it
-// prints what the name runs, a path for programs, and nothing if unknown.
-func whence(ctx context.Context, p *Proc) int {
-	if slices.Contains(p.Args[1:], "-v") {
-		return typ(ctx, p)
-	}
-	status := 0
-	for _, name := range p.Args[1:] {
-		if strings.HasPrefix(name, "-") {
-			continue
-		}
-		value, aliased := p.Sh.Aliases[name]
-		switch file, err := p.Sh.lookPath(name); {
-		case aliased:
-			printf(p.Stdout, "%s\n", value)
-		case p.Sh.funcs[name] != nil || p.Sh.builtin(name) != nil || syntax.IsKeyword(name):
-			printf(p.Stdout, "%s\n", name)
-		case err == nil:
-			printf(p.Stdout, "%s\n", file)
-		default:
-			status = 1
-		}
-	}
-	return status
 }
 
 // kshHistory is ksh's history alias, fc -l: the last 16 commands from
@@ -901,14 +1290,16 @@ func kshHistory(_ context.Context, p *Proc) int {
 	return 0
 }
 
-func killBuiltin(_ context.Context, p *Proc) int {
-	args := p.Args[1:]
+func killBuiltin(ctx context.Context, proc *Proc) int {
+	args := proc.Args[1:]
 	if len(args) == 0 {
-		p.Warnf("kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]")
-		return 2
+		return proc.killUsage()
+	}
+	if args[0] == "-l" && len(args) > 1 {
+		return proc.signalNamed(args[1:])
 	}
 	if args[0] == "-l" {
-		p.Printf("%s", p.Sh.signalList())
+		proc.Printf("%s", proc.Sh.signalList())
 		return 0
 	}
 	sig := "TERM"
@@ -925,22 +1316,27 @@ func killBuiltin(_ context.Context, p *Proc) int {
 		args = args[1:]
 	}
 	if number, err := strconv.Atoi(sig); err == nil && number > 0 {
-		names := p.Sh.signalNames()
+		names := proc.Sh.signalNames()
 		if number < len(names) && names[number] != "" {
 			sig = names[number]
 		}
 	}
-	svc, _ := p.Sh.FS.Meta("session:service") // matches env.MetaService
+	if proc.Sh.signalNumber(sig) < 0 && proc.Sh.trapName(sig) == "" {
+		return proc.badSignal(sig)
+	}
+	if len(args) == 0 {
+		return proc.killUsage()
+	}
 	status := 0
 	for _, arg := range args {
 		pid, err := strconv.Atoi(arg)
 		if strings.HasPrefix(arg, "%") {
-			j := p.Sh.job(arg)
+			j := proc.Sh.job(arg)
 			if j == nil {
-				if p.Sh.Dialect == DialectBash {
-					p.Warnf("kill: %s: no such job", arg)
+				if proc.Sh.Dialect == DialectBash {
+					proc.Warnf("kill: %s: no such job", arg)
 				} else {
-					p.Warnf("kill: No such job: %s", arg)
+					proc.Warnf("kill: No such job: %s", arg)
 				}
 				status = 1
 				continue
@@ -948,38 +1344,73 @@ func killBuiltin(_ context.Context, p *Proc) int {
 			pid, err = j.PID, nil
 		}
 		if err != nil {
-			p.Warnf("kill: %s: arguments must be process or job IDs", arg)
+			switch sh := proc.Sh; {
+			case sh.Dialect == DialectBash && sh.Bash.atLeast(5, 3):
+				proc.Warnf("kill: `%s': not a pid or valid job spec", arg)
+			case sh.Dialect == DialectDash:
+				proc.Warnf("kill: Illegal number: %s", arg)
+				return 2
+			case sh.Dialect == DialectAsh:
+				proc.Warnf("kill: illegal process id: %s", arg)
+				return 2
+			case sh.Dialect == DialectBusyBox:
+				proc.Warnf("kill: invalid number '%s'", arg)
+			case sh.Dialect == DialectKsh:
+				proc.Warnf("kill: %s: Arguments must be %%job, process ids, or job pool names", arg)
+			default:
+				proc.Warnf("kill: %s: arguments must be process or job IDs", arg)
+			}
 			status = 1
 			continue
 		}
-		if found, failure := p.Sh.FS.Workload().Signal(pid, sig, p.Sh.FS.User, p.Sh.FS.Superuser()); found {
-			if failure != "" {
-				p.Sh.killFailed(p, pid, failure)
-				status = 1
-			}
-			continue
+		if why := proc.Sh.signal(ctx, pid, sig); why != "" {
+			proc.Sh.killFailed(proc, pid, why)
+			status = 1
 		}
-		switch {
-		case p.Sh.kill(pid, sig):
-		case pid == p.Sh.PID:
-			if killSigTerminatesShell(sig, p.Sh.TTY != nil) {
-				p.Sh.Exited = true
-			}
-		case pid == p.Sh.PID-1 && svc == "ssh":
-			if killSigTerminatesDaemon(sig) {
-				p.Sh.Exited = true
-			}
-		case pid == 1 && p.Sh.FS.Superuser():
-			// init exists everywhere and ignores signals it has no handler for.
-		case pid == 1:
-			p.Sh.killFailed(p, pid, "Operation not permitted")
-			status = 1
-		default:
-			p.Sh.killFailed(p, pid, "No such process")
-			status = 1
+		if proc.Sh.Exited { // by the signal, or the trap it ran
+			return proc.Sh.Status
 		}
 	}
 	return status
+}
+
+// signal sends the signal sig to the process pid and returns why it could
+// not, or "".
+func (s *Shell) signal(ctx context.Context, pid int, sig string) string {
+	if found, why := s.FS.Workload().Signal(pid, sig, s.FS.User, s.FS.Superuser()); found {
+		return why
+	}
+	svc, _ := s.FS.Meta("session:service") // matches env.MetaService
+	switch {
+	case s.kill(pid, sig):
+	case pid == s.PID && s.forked: // from a subshell
+		if _, trapped := s.inherited[sig]; !trapped && killSigTerminatesShell(sig, s.TTY != nil) {
+			if s.procs.ended == nil {
+				s.procs.ended = make(map[int]int)
+			}
+			s.procs.ended[pid] = 128 + max(s.signalNumber(sig), 1)
+		}
+	case pid == s.PID || pid == s.forkPID && pid > 0:
+		if cmd, trapped := s.traps[sig]; trapped && sig != "KILL" && sig != "STOP" {
+			s.runTrap(ctx, cmd, fds{in: s.Stdin, out: s.Stdout, err: s.Stderr})
+		} else if killSigTerminatesShell(sig, s.TTY != nil) {
+			s.Exited, s.Status = true, 128+max(s.signalNumber(sig), 1)
+			if sig == "KILL" || s.Dialect != DialectBash && s.Dialect != DialectKsh {
+				delete(s.traps, "EXIT")
+			}
+		}
+	case pid == s.PID-1 && svc == "ssh":
+		if killSigTerminatesDaemon(sig) {
+			s.Exited = true
+		}
+	case pid == 1 && s.FS.Superuser():
+		// init exists everywhere and ignores signals it has no handler for.
+	case pid == 1:
+		return "Operation not permitted"
+	default:
+		return "No such process"
+	}
+	return ""
 }
 
 func normalizeKillSig(s string) string {
@@ -1019,7 +1450,7 @@ func killSigTerminatesDaemon(sig string) bool {
 
 func killSigTerminatesShell(sig string, interactive bool) bool {
 	switch sig {
-	case "KILL", "HUP", "ABRT", "ALRM", "SEGV", "BUS":
+	case "KILL", "HUP", "ABRT", "ALRM", "SEGV", "BUS", "USR1", "USR2", "PIPE", "FPE", "ILL", "TRAP", "SYS", "XCPU", "XFSZ", "VTALRM", "PROF":
 		return true
 	case "TERM", "INT", "QUIT":
 		return !interactive
@@ -1035,317 +1466,121 @@ func (s *Shell) killFailed(p *Proc, pid int, why string) {
 		p.Errorf("%d: %s.", pid, why)
 	case DialectBusyBox:
 		p.Warnf("kill: can't kill pid %d: %s", pid, why)
-	default:
+	case DialectBash:
 		p.Warnf("kill: (%d) - %s", pid, why)
-	}
-}
-
-func printfBuiltin(_ context.Context, proc *Proc) int {
-	args := proc.Args[1:]
-	var targetVar string
-	for len(args) > 0 {
-		switch {
-		case args[0] == "--":
-			args = args[1:]
-			goto parsedOpts
-		case args[0] == "-v" && len(args) >= 2:
-			targetVar = args[1]
-			args = args[2:]
-		default:
-			goto parsedOpts
-		}
-	}
-parsedOpts:
-	if len(args) == 0 {
-		return 0
-	}
-	format := args[0]
-	vals := args[1:]
-	valIdx := 0
-	nextVal := func() string {
-		if valIdx < len(vals) {
-			v := vals[valIdx]
-			valIdx++
-			return v
-		}
-		return ""
-	}
-	var bad []string // arguments that are not the numbers their conversions need
-	num := func() int64 {
-		v := nextVal()
-		n, ok := parsePrintfInt(v)
-		if !ok {
-			bad = append(bad, v)
-		}
-		return n
-	}
-	var out strings.Builder
-	// POSIX printf repeats the format string until all arguments are consumed.
-	for range 1024 {
-		startIdx := valIdx
-		stopped := runPrintfFormat(&out, format, nextVal, num)
-		if stopped || valIdx >= len(vals) || valIdx == startIdx {
-			break
-		}
-	}
-	status := 0
-	for _, v := range bad {
-		if proc.Sh.Dialect == DialectBash {
-			proc.Warnf("printf: %s: invalid number", v)
-		} else {
-			proc.Warnf("printf: %s: expected numeric value", v)
-		}
-		status = 1
-	}
-	if targetVar != "" {
-		proc.Sh.Vars[targetVar] = out.String()
-		return status
-	}
-	proc.Printf("%s", out.String())
-	return status
-}
-
-// runPrintfFormat writes format once to out, taking string arguments from
-// nextVal and numeric ones from num.
-func runPrintfFormat(out *strings.Builder, format string, nextVal func() string, num func() int64) bool {
-	for idx := 0; idx < len(format); idx++ {
-		switch format[idx] {
-		case '\\':
-			var stopped bool
-			idx, stopped = writePrintfEscape(out, format, idx)
-			if stopped {
-				return true
-			}
-		case '%':
-			if idx+1 >= len(format) {
-				out.WriteByte('%')
-				continue
-			}
-			if format[idx+1] == '%' {
-				out.WriteByte('%')
-				idx++
-				continue
-			}
-			var stopped bool
-			idx, stopped = writePrintfSpec(out, format, idx, nextVal, num)
-			if stopped {
-				return true
-			}
-		default:
-			out.WriteByte(format[idx])
-		}
-	}
-	return false
-}
-
-func writePrintfEscape(out *strings.Builder, format string, idx int) (nextIdx int, stopped bool) {
-	if idx+1 >= len(format) {
-		out.WriteByte('\\')
-		return idx, false
-	}
-	idx++
-	switch format[idx] {
-	case 'a':
-		out.WriteByte('\a')
-	case 'b':
-		out.WriteByte('\b')
-	case 'c':
-		return idx, true
-	case 'e', 'E':
-		out.WriteByte(0x1b)
-	case 'f':
-		out.WriteByte('\f')
-	case 'n':
-		out.WriteByte('\n')
-	case 'r':
-		out.WriteByte('\r')
-	case 't':
-		out.WriteByte('\t')
-	case 'v':
-		out.WriteByte('\v')
-	case '\\', '"', '\'':
-		out.WriteByte(format[idx])
-	case 'x':
-		end := idx + 1
-		for end < len(format) && end < idx+3 && isHex(format[end]) {
-			end++
-		}
-		if end > idx+1 {
-			if val, err := strconv.ParseUint(format[idx+1:end], 16, 8); err == nil {
-				out.WriteByte(byte(val))
-				return end - 1, false
-			}
-		}
-		out.WriteString(`\x`)
-	case '0', '1', '2', '3', '4', '5', '6', '7':
-		end := idx + 1
-		maxEnd := idx + 3
-		if format[idx] == '0' {
-			maxEnd = idx + 4
-		}
-		for end < len(format) && end < maxEnd && format[end] >= '0' && format[end] <= '7' {
-			end++
-		}
-		if val, err := strconv.ParseUint(format[idx:end], 8, 8); err == nil {
-			out.WriteByte(byte(val))
-			return end - 1, false
-		}
+	case DialectDash:
+		p.Warnf("kill: %s\n", why) // blank line and all
+	case DialectKsh:
+		printf(p.Stderr, "kill: %d: %s\n", pid, strings.ToLower(why[:1])+why[1:])
 	default:
-		out.WriteByte('\\')
-		out.WriteByte(format[idx])
+		p.Warnf("kill: %d: %s", pid, why)
 	}
-	return idx, false
 }
 
-func writePrintfSpec(out *strings.Builder, format string, start int, nextVal func() string, num func() int64) (nextIdx int, stopped bool) {
-	idx := start + 1
-	var specBuf strings.Builder
-	specBuf.WriteByte('%')
-	for idx < len(format) && strings.ContainsRune("-+ #0123456789.*", rune(format[idx])) {
-		if format[idx] == '*' {
-			w := num()
-			w = max(-4096, min(4096, w))
-			specBuf.WriteString(strconv.FormatInt(w, 10))
-		} else {
-			specBuf.WriteByte(format[idx])
-		}
-		idx++
-	}
-	if idx >= len(format) {
-		out.WriteString(format[start:])
-		return idx, false
-	}
-	verb := format[idx]
-	specBuf.WriteByte(verb)
-	spec := sanitizePrintfSpec(specBuf.String())
-	switch verb {
-	case 's':
-		fmt.Fprintf(out, spec, nextVal())
-	case 'b':
-		val := nextVal()
-		var sub strings.Builder
-		for j := 0; j < len(val); j++ {
-			if val[j] == '\\' {
-				var stop bool
-				j, stop = writePrintfEscape(&sub, val, j)
-				if stop {
-					out.WriteString(sub.String())
-					return idx, true
-				}
-			} else {
-				sub.WriteByte(val[j])
-			}
-		}
-		out.WriteString(sub.String())
-	case 'q':
-		out.WriteString(shellQuote(nextVal()))
-	case 'd', 'i':
-		goSpec := spec[:len(spec)-1] + "d"
-		fmt.Fprintf(out, goSpec, num())
-	case 'u':
-		goSpec := spec[:len(spec)-1] + "d"
-		fmt.Fprintf(out, goSpec, uint64(num())) //nolint:gosec // POSIX %u formats two's-complement unsigned
-	case 'x', 'X', 'o':
-		fmt.Fprintf(out, spec, uint64(num())) //nolint:gosec // POSIX hex/octal formats unsigned
-	case 'f', 'F', 'e', 'E', 'g', 'G':
-		f, _ := strconv.ParseFloat(strings.TrimSpace(nextVal()), 64) //nolint:errcheck // non-numeric formats as 0 in shell printf
-		fmt.Fprintf(out, spec, f)
-	case 'c':
-		v := nextVal()
-		if v != "" {
-			out.WriteByte(v[0])
-		}
+// killUsage prints the synopsis of kill and returns its status.
+func (p *Proc) killUsage() int {
+	switch p.Sh.Dialect {
+	case DialectBash:
+		printf(p.Stderr, "kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]\n")
+	case DialectDash:
+		p.Warnf("kill: Usage: kill [-s sigspec | -signum | -sigspec] [pid | job]... or\nkill -l [exitstatus]")
+	case DialectBusyBox:
+		p.Warnf("kill: you need to specify whom to kill")
+		return 1
+	case DialectAsh:
+		printf(p.Stderr, "usage: kill [-s signal_name] pid ...\n       kill -l [exit_status]\n"+
+			"       kill -signal_name pid ...\n       kill -signal_number pid ...\n")
+	case DialectKsh:
+		printf(p.Stderr, "Usage: kill [-lL] [-n signum] [-s signame] job ...\n   Or: kill [ options ] -l [arg ...]\n")
 	default:
-		out.WriteString(spec)
-	}
-	return idx, false
-}
-
-// parsePrintfInt reads a printf numeric argument, reporting whether it was
-// one. A missing argument counts as 0.
-func parsePrintfInt(raw string) (int64, bool) {
-	// POSIX printf: leading ' or " evaluates to the ASCII/Unicode code point of the following char.
-	if len(raw) >= 2 && (raw[0] == '\'' || raw[0] == '"') {
-		r, _ := utf8.DecodeRuneInString(raw[1:])
-		return int64(r), true
-	}
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return 0, true
-	}
-	if n, err := strconv.ParseInt(s, 0, 64); err == nil {
-		return n, true
-	}
-	if u, err := strconv.ParseUint(s, 0, 64); err == nil {
-		return int64(u), true //nolint:gosec // POSIX wraps large unsigned constants into 64-bit int
-	}
-	return 0, false
-}
-
-func isShellSafeRune(r rune) bool {
-	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || strings.ContainsRune("@%+=:,./-_", r)
-}
-
-func shellQuote(s string) string {
-	if s == "" {
-		return "''"
-	}
-	safe := true
-	for _, r := range s {
-		if !isShellSafeRune(r) {
-			safe = false
-			break
-		}
-	}
-	if safe {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-// sanitizePrintfSpec rejects excessive field widths or precisions so an
-// attacker cannot exhaust memory with e.g. printf '%999999999s' a.
-func sanitizePrintfSpec(spec string) string {
-	if len(spec) <= 2 {
-		return spec
-	}
-	inner := spec[1 : len(spec)-1]
-	for part := range strings.SplitSeq(inner, ".") {
-		digits := strings.TrimLeft(part, "-+ #0")
-		if len(digits) > 4 {
-			return "%" + spec[len(spec)-1:]
-		}
-	}
-	return spec
-}
-
-func umask(_ context.Context, p *Proc) int {
-	if len(p.Args) == 1 {
-		if p.Sh.Dialect == DialectBash || p.Sh.Dialect == DialectDash || p.Sh.Dialect == DialectAsh {
-			printf(p.Stdout, "%04o\n", p.Sh.Umask)
-		} else {
-			printf(p.Stdout, "%03o\n", p.Sh.Umask)
-		}
-		return 0
-	}
-	val, err := strconv.ParseUint(p.Args[1], 8, 12)
-	if err != nil {
-		p.Warnf("umask: %s: octal number out of range", p.Args[1])
+		p.Warnf("kill: usage: kill [ -s signame | -signum | -signame ] { job | pid | pgrp } ...\n\tkill -l [ exit_status ... ]")
 		return 1
 	}
-	p.Sh.Umask = int(val)
+	return 2
+}
+
+// badSignal reports the name of a signal there is none of and returns kill's
+// status.
+func (p *Proc) badSignal(sig string) int {
+	switch p.Sh.Dialect {
+	case DialectBash:
+		p.Warnf("kill: %s: invalid signal specification", sig)
+		return 1
+	case DialectDash:
+		p.Warnf("kill: Illegal option -%.1s", sig)
+	case DialectAsh:
+		p.Warnf("kill: unknown signal %s; valid signals:\n%s", sig, strings.TrimSuffix(p.Sh.signalList(), "\n"))
+	case DialectBusyBox:
+		p.Warnf("kill: bad signal name '%s'", sig)
+		return 1
+	case DialectKsh:
+		for _, c := range sig {
+			if !strings.ContainsRune("lLns", c) {
+				p.Warnf("kill: -%c: unknown option", c)
+			}
+		}
+		return p.killUsage()
+	default:
+		p.Warnf("kill: bad signal `%s'", sig)
+		return 1
+	}
+	return 2
+}
+
+// signalNamed prints the names of signals given by number, or by the exit
+// status they lead to, and the other way round.
+func (p *Proc) signalNamed(args []string) int {
+	names := p.Sh.signalNames()
+	for _, arg := range args {
+		n, err := strconv.Atoi(arg)
+		if err == nil && n > 128 {
+			n -= 128
+		}
+		switch {
+		case err == nil && n > 0 && n < len(names):
+			p.Printf("%s\n", names[n])
+		case err != nil && p.Sh.signalNumber(normalizeKillSig(arg)) > 0:
+			p.Printf("%d\n", p.Sh.signalNumber(normalizeKillSig(arg)))
+		default:
+			return p.badSignal(arg)
+		}
+	}
 	return 0
 }
 
-var bashBuiltinNames = []string{
-	".", ":", "[", "alias", "bg", "bind", "break", "builtin", "caller", "cd",
-	"command", "compgen", "complete", "compopt", "continue", "declare", "dirs",
-	"disown", "echo", "enable", "eval", "exec", "exit", "export", "false", "fc",
-	"fg", "getopts", "hash", "help", "history", "jobs", "kill", "let", "local",
-	"logout", "mapfile", "popd", "printf", "pushd", "pwd", "read", "readarray",
-	"readonly", "return", "set", "shift", "shopt", "source", "suspend", "test",
-	"times", "trap", "true", "type", "typeset", "ulimit", "umask", "unalias",
-	"unset", "wait",
+// backslashed quotes s as bash's printf %q does.
+func backslashed(s string) string {
+	if s == "" {
+		return "''"
+	}
+	plain := true
+	for i := range len(s) {
+		if s[i] < ' ' || s[i] >= 0x7f {
+			plain = false
+		}
+	}
+	var b strings.Builder
+	if !plain {
+		b.WriteString("$'")
+		for i := range len(s) {
+			c := s[i]
+			if j := strings.IndexByte("\a\b\x1b\f\n\r\t\v'\\", c); j >= 0 {
+				b.WriteString("\\" + `abEfnrtv'\`[j:j+1])
+			} else if c < ' ' || c >= 0x7f {
+				fmt.Fprintf(&b, "\\%03o", c)
+			} else {
+				b.WriteByte(c)
+			}
+		}
+		return b.String() + "'"
+	}
+	for i := range len(s) {
+		if strings.IndexByte(" \t'\"\\|&;()<>!{}*[]?^$`,", s[i]) >= 0 || (s[i] == '#' || s[i] == '~') && i == 0 {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 func enableBuiltin(_ context.Context, p *Proc) int {

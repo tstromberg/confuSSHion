@@ -490,7 +490,7 @@ func (h *Holodeck) runTelnetSession(
 		sh := shell.New(fsys, nextSessionPID(curEnv, fsys, sess.SID), home, initEnv)
 		defer func() { noteSessionPID(fsys, sh.LastPID()) }()
 		sh.Cmds = curEnv.Commands()
-		setBash(curEnv, sh, initEnv["SHELL"])
+		equip(curEnv, sh, initEnv["SHELL"])
 		sh.ExecDelay = curEnv.ExecDelay
 		sh.OnCommandStart = onStart
 		sh.OnCommand = onCmd

@@ -251,7 +251,7 @@ func (e *Env) sockets(p *shell.Proc) []sock {
 		peer = env.SubnetJumpIP(e.Config.IPv4, "10.32.4.2") + ":54102"
 	}
 	at := "notty"
-	if p.Sh.TTY != nil {
+	if p.Sh.OnTerminal() {
 		at = "pts/0"
 	}
 	return append(out, sock{

@@ -177,34 +177,38 @@ func (b BashInfo) ulimitUsage() string {
 	}
 }
 
+// wantedLimits prints the limits that the letters in wanted stand for.
+func wantedLimits(p *Proc, limits []limit, wanted string) int {
+	dash := p.Sh.almquist()
+	for _, opt := range []byte(wanted) {
+		for _, l := range limits {
+			flag := l.bashFlag
+			if dash {
+				flag = l.dashFlag
+			}
+			if flag != opt {
+				continue
+			}
+			unit := ""
+			if len(wanted) > 1 && !dash {
+				unit = fmt.Sprintf("(-%c) ", flag)
+				if l.units != "" {
+					unit = fmt.Sprintf("(%s, -%c) ", l.units, flag)
+				}
+				unit = fmt.Sprintf("%-20s %20s", l.desc, unit)
+			}
+			p.Printf("%s%s\n", unit, l.value)
+		}
+	}
+	return 0
+}
+
 // modelledUlimit is ulimit on a system whose limits are modelled, as bash or
 // dash reports them.
-func modelledUlimit(p *Proc, limits []limit) int {
-	dash := p.Sh.Dialect == DialectDash || p.Sh.Dialect == DialectAsh
-	flag := func(l limit) byte {
-		if dash {
-			return l.dashFlag
-		}
-		return l.bashFlag
-	}
-	opt := "f"
-	if len(p.Args) > 1 {
-		opt = strings.TrimLeft(p.Args[1], "-HS")
-	}
-	if opt != "a" {
-		for _, l := range limits {
-			if len(opt) == 1 && flag(l) == opt[0] {
-				p.Printf("%s\n", l.value)
-				return 0
-			}
-		}
-		if dash {
-			p.Warnf("ulimit: Illegal option %s", p.Args[1])
-			return 2
-		}
-		p.Warnf("ulimit: %s: invalid option", p.Args[1])
-		printf(p.Stderr, "ulimit: usage: %s\n", p.Sh.Bash.ulimitUsage())
-		return 2
+func modelledUlimit(p *Proc, limits []limit, wanted string, all bool) int {
+	dash := p.Sh.almquist()
+	if !all {
+		return wantedLimits(p, limits, wanted)
 	}
 	if p.Sh.Dialect == DialectAsh {
 		for _, c := range []byte(ashLimitOrder) {
@@ -253,29 +257,41 @@ func ulimit(_ context.Context, p *Proc) int {
 	if p.Sh.zos {
 		return zosUlimit(p)
 	}
-	if p.Sh.Dialect == DialectBash || p.Sh.Dialect == DialectDash || p.Sh.Dialect == DialectAsh {
-		if limits := p.Sh.limits(); limits != nil {
-			return modelledUlimit(p, limits)
+	s := p.Sh
+	letters := "SHabcdefiklmnpqrstuvxPRT"
+	switch {
+	case s.Dialect == DialectBash && !s.Bash.atLeast(5, 1):
+		letters, _, _ = strings.Cut(strings.TrimPrefix(s.Bash.ulimitUsage(), "ulimit [-"), "]")
+	case s.Dialect == DialectBash:
+	case s.Dialect == DialectDash:
+		letters = "HSa" + dashLimitOrder
+	case s.Dialect == DialectAsh:
+		letters = "HSa" + ashLimitOrder
+	default:
+		letters = ""
+		if opt := strings.TrimLeft(strings.Join(p.Args[1:], " "), "-"); s.ksh93 && len(p.Args) > 1 && p.Args[1][0] == '-' &&
+			strings.Trim(opt[:1], "HSaMctdfxlqenupmrbiswTv") != "" {
+			p.Warnf("ulimit: -%.1s: unknown option", opt)
+			printf(p.Stderr, "Usage: ulimit [-HSalimits] [limit]\n")
+			return 2
 		}
+		if len(p.Args) > 2 && s.Dialect == DialectKsh {
+			if val := p.Args[2]; s.ksh93 && val != "unlimited" && strings.Trim(val, "0123456789") != "" {
+				p.Warnf("ulimit: %s: parameter not set", val)
+				return 1
+			}
+			return 0
+		}
+	}
+	if letters != "" {
+		return s.ulimit(p, letters)
 	}
 	// Solaris 11 limits, the first system modelled.
 	switch {
 	case len(p.Args) == 1 || p.Args[1] == "-f":
 		printf(p.Stdout, "%s\n", "unlimited")
 	case p.Args[1] == "-a":
-		if p.Sh.Dialect == DialectBash {
-			printf(p.Stdout, "%s", `core file size          (blocks, -c) unlimited
-data seg size           (kbytes, -d) unlimited
-file size               (blocks, -f) unlimited
-open files                      (-n) 256
-pipe size            (512 bytes, -p) 10
-stack size              (kbytes, -s) 8192
-cpu time               (seconds, -t) unlimited
-max user processes              (-u) 29995
-virtual memory          (kbytes, -v) unlimited
-`)
-		} else {
-			printf(p.Stdout, "%s", `time(seconds)        unlimited
+		printf(p.Stdout, "%s", `time(seconds)        unlimited
 file(blocks)         unlimited
 data(kbytes)         unlimited
 stack(kbytes)        8192
@@ -283,12 +299,149 @@ coredump(blocks)     unlimited
 nofiles(descriptors) 256
 vmemory(kbytes)      unlimited
 `)
-		}
 	case p.Args[1] == "-n":
 		printf(p.Stdout, "%s\n", "256")
 	default: // the other limits are not reported singly
 	}
 	return 0
+}
+
+// currentLimits returns the soft limits, or the hard ones, as the script has
+// set them.
+func (s *Shell) currentLimits(hard bool) []limit {
+	limits := s.limits()
+	if limits == nil {
+		limits = append(limits, plainLimits...)
+	}
+	for i := range limits {
+		flag := limits[i].bashFlag
+		if s.almquist() {
+			flag = limits[i].dashFlag
+		}
+		if hard {
+			if v, known := hardLimits[flag]; known && strings.HasSuffix(s.Bash.MachType, "-gnu") {
+				limits[i].value = v
+			}
+			if v, set := s.ulimits["H"+string(flag)]; set {
+				limits[i].value = v
+			}
+		} else if v, set := s.ulimits[string(flag)]; set {
+			limits[i].value = v
+		}
+	}
+	return limits
+}
+
+// ulimit is the builtin of bash and the Almquist shells, whose options are
+// letters.
+func (s *Shell) ulimit(p *Proc, letters string) int {
+	var wanted string
+	var soft, hard, all bool
+	args := p.Args[1:]
+	for len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-' {
+		arg := args[0]
+		args = args[1:]
+		if arg == "--" {
+			break
+		}
+		for _, c := range arg[1:] {
+			switch {
+			case !strings.ContainsRune(letters, c):
+				return p.usage("-"+string(c), strings.TrimPrefix(s.Bash.ulimitUsage(), "ulimit: usage: "))
+			case c == 'H':
+				hard = true
+			case c == 'S':
+				soft = true
+			case c == 'a':
+				all = true
+			default:
+				wanted += string(c)
+			}
+		}
+	}
+	if wanted == "" {
+		wanted = "f"
+	}
+	if s.almquist() {
+		wanted = wanted[len(wanted)-1:] // the last is all it heeds
+	}
+	if len(args) > 1 && s.almquist() {
+		p.Warnf("ulimit: too many arguments")
+		return 2
+	}
+	limits := s.currentLimits(hard)
+	if len(args) == 0 || all {
+		return modelledUlimit(p, limits, wanted, all)
+	}
+	val := args[0]
+	if val == "soft" || val == "hard" {
+		return 0
+	}
+	if _, err := strconv.ParseUint(val, 10, 63); err != nil && val != "unlimited" {
+		if s.Dialect == DialectBash {
+			p.Warnf("ulimit: %s: invalid number", val)
+			return 1
+		}
+		p.Warnf("ulimit: bad number")
+		return 2
+	}
+	if s.ulimits == nil {
+		s.ulimits = make(map[string]string)
+	}
+	for _, c := range []byte(wanted) {
+		if c == 'n' && val == "unlimited" && strings.HasSuffix(s.Bash.MachType, "-gnu") || !s.FS.Superuser() && !s.lowers(c, val) {
+			if s.Dialect != DialectBash {
+				p.Warnf("ulimit: error setting limit (Operation not permitted)")
+				return 2
+			}
+			name := "file size"
+			for _, l := range limits {
+				if l.bashFlag == c {
+					name = l.desc
+				}
+			}
+			p.Warnf("ulimit: %s: cannot modify limit: Operation not permitted", name)
+			return 1
+		}
+		if soft || !hard {
+			s.ulimits[string(c)] = val
+		}
+		if hard || !soft {
+			s.ulimits["H"+string(c)] = val
+		}
+	}
+	return 0
+}
+
+// lowers reports whether val does not exceed the hard limit c.
+func (s *Shell) lowers(c byte, val string) bool {
+	top, set := s.ulimits["H"+string(c)]
+	if !set {
+		top = hardLimits[c]
+	}
+	limit, err := strconv.ParseUint(top, 10, 63)
+	if err != nil { // none
+		return true
+	}
+	n, err := strconv.ParseUint(val, 10, 63)
+	return err == nil && n <= limit
+}
+
+// hardLimits are those of Linux that differ from the soft ones, as systemd
+// sets them.
+var hardLimits = map[byte]string{'c': "unlimited", 'n': "524288", 's': "unlimited"}
+
+// plainLimits are the limits where nothing better is known.
+var plainLimits = []limit{
+	{"core file size", "blocks", "coredump(blocks)", "", "unlimited", 'c', 'c'},
+	{"data seg size", "kbytes", "data(kbytes)", "", "unlimited", 'd', 'd'},
+	{"file size", "blocks", "file(blocks)", "", "unlimited", 'f', 'f'},
+	{"open files", "", "nofiles", "", "256", 'n', 'n'},
+	{"pipe size", "512 bytes", "", "", "10", 'p', 0},
+	{"stack size", "kbytes", "stack(kbytes)", "", "8192", 's', 's'},
+	{"cpu time", "seconds", "time(seconds)", "", "unlimited", 't', 't'},
+	{"max user processes", "", "process", "", "29995", 'u', 'p'},
+	{"virtual memory", "kbytes", "vmemory(kbytes)", "", "unlimited", 'v', 'v'},
 }
 
 // zosUlimit is the z/OS UNIX shell's ulimit, whose limits come from BPXPRMxx:

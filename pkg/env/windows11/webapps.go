@@ -561,6 +561,9 @@ func (e *Env) MovableType() *movabletype.App { return e.mt }
 // Kestra returns the Kestra server this persona runs.
 func (e *Env) Kestra() *kestra.App { return e.kestra }
 
+// ScreenConnect returns the remote support server, nil on most editions.
+func (e *Env) ScreenConnect() *screenconnect.App { return e.sc }
+
 // PHPServer returns the web server that runs PHP itself, Windows XP's
 // Apache 2.2 with php-cgi, and the account PHP runs as; app is nil on
 // flavors without one.

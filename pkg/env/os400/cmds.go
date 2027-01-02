@@ -259,7 +259,7 @@ func (e *Env) paseProcs(p *shell.Proc) []paseProc {
 // sessionTTY is the session's terminal: a pty for a login, none for a
 // command run over ssh without one.
 func sessionTTY(p *shell.Proc) string {
-	if p.Sh.TTY == nil {
+	if !p.Sh.OnTerminal() {
 		return "-"
 	}
 	return "pts/0"

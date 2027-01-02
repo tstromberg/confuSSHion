@@ -34,6 +34,13 @@ Breaking: `--history` and `--prompt` are gone, Gemini is gone, and the default p
 
 - `grep`, `sed` and `expr` read basic regular expressions as such, so `\(…\)` groups and a literal `+` or `|` work; faulty patterns get the errors of GNU, BSD or BusyBox.
 - A shell without a terminal, as `ssh -T` starts, no longer prompts, echoes, or announces jobs; `$-`, `$0` and the line numbers of errors are those of bash, dash and FreeBSD sh.
+- Shells behave as the one each system ships, down to syntax errors, traces, traps, arrays and arithmetic: bash 5.3, dash, ksh93, FreeBSD and NetBSD `sh`, and the Bourne shells of 4.3BSD and System V, which have a parser of their own. Recordings of the real bash, dash, ksh93 and FreeBSD `sh` are part of the tests.
+- Descriptors that `exec` opens within `if` or braces stay open afterwards.
+- Telnet logins word the previous login as `login` does on each system, or say nothing, as current Linux does. `tty`, `who`, `ps` and `SSH_TTY` name the same terminal, `ssh -t host command` has one, and its errors arrive on it.
+- `ps` on the BSDs and macOS leaves out background work that has no terminal unless asked for it.
+- Requests of up to 8 MB reach the web applications, which answer longer ones too, rather than a 413 of our own; nginx keeps its 1 MB limit. Programs and scripts sent as base64 in forms and JSON are captured.
+- The ScreenConnect and MCP decoys carry the `Server` header of the host they are on. Servers that advertise byte ranges honor them.
+- A request with a large body no longer blocks the upload of every later one to the master.
 - `sleep` sleeps for exactly as long as it is told, over SSH, telnet, HTTP, PostgreSQL and Docker, until Ctrl-C or `timeout` ends it, and words its errors as each system does; it used to return at once. `Start-Sleep`, OpenVMS `WAIT` and `pg_sleep` do too. Once the client has left, what follows a sleep runs without delay, so payloads are still captured.
 - Windows `ping -n` and `timeout` take their time and print what the real ones do, statistics, countdown and errors included; `timeout` refuses to run without a terminal, and a key or Ctrl-C ends it. `cmd.exe` reads `<` and `^`, so `echo ^<?php … ^>>x.php` writes what it should.
 - `ping` sends an echo a second for as long as it is told to, or until Ctrl-C, and waits for hosts that do not answer; it used to stop after five at once. Options, output, errors and exit codes are those of each system's own program, from iputils 2007 to 2025 and the BSDs to Solaris, AIX and BusyBox. macOS, IRIX, Rhapsody and NeXTSTEP have one now, and the router answers. Ctrl-C also works in `ssh -t host command` and on ArcaOS.

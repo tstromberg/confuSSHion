@@ -363,7 +363,7 @@ func (e *Env) procEntries() []linuxfs.ProcEntry {
 // session's shell by: PAM starts a user manager, and for a terminal runs the
 // message-of-the-day scripts.
 func sshdGap(p *shell.Proc) int {
-	if p.Sh.TTY == nil {
+	if !p.Sh.OnTerminal() {
 		return 12
 	}
 	return 31
@@ -385,7 +385,7 @@ func sessionRows(p *shell.Proc) []unixcmd.Proc {
 	login, user := chain[0].PID, p.Sh.LoginUser
 	began, now := p.Sh.Login, time.Now()
 	tty, at, where := "?", "notty", ""
-	if p.Sh.TTY != nil {
+	if p.Sh.OnTerminal() {
 		tty, at, where = "pts/0", "pts/0", "+"
 	}
 	first := max(login-sshdGap(p), 813)

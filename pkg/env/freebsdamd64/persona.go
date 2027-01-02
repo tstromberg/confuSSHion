@@ -220,7 +220,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"apropos", "whatis", "md5sum", "more", "nc", "netstat", "nice", "nohup", "nproc", "openssl", "passwd", "pgrep", "pkill",
 		"readlink", "renice", "scp", "sed", "seq", "setsid", "sha1sum", "sha256sum", "sha512sum",
 		"sockstat", "sort", "ssh", "stat", "strings", "strip", "su", "tail", "tar", "telnet",
-		"timeout", "printf", "stdbuf", "top", "touch", "tr", "true", "uname", "uniq", "unzip", "uptime", "vi", "view", "vmstat", "w", "wc", "which",
+		"timeout", "printf", "stdbuf", "top", "touch", "tr", "true", "tty",
+		"uname", "uniq", "unzip", "uptime", "vi", "view", "vmstat", "w", "wc", "which",
 		"who", "whoami", "logname", "groups", "xargs",
 	})
 	installStubs("/usr/sbin", []string{

@@ -123,7 +123,7 @@ func (e *Env) processes(p *shell.Proc) []proc {
 	out := e.systemProcsFor(activeRequests(p.Sh.FS))
 	user := p.Sh.FS.User
 	tty := "?"
-	if p.Sh.TTY != nil {
+	if p.Sh.OnTerminal() {
 		tty = sessionTTY[3:]
 	}
 	jid := sessionJID(p)
